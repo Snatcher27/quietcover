@@ -23,5 +23,5 @@ jobs:
       # - run: npm run lint
       - run: npm run compile
       - run: npm run build:ts
-      - run: npm test
-      - run: npm run test:coverage
+      - run: npm test --script-shell=bash
+      - run: npm run test:coverage --script-shell=bash

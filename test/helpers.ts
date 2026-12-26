@@ -1,5 +1,6 @@
 // The only file that knows the FHEVM plugin's names. Tests import encryption, decryption,
 // time travel and the network connection from here.
+import type { ContractReturnType } from '@nomicfoundation/hardhat-viem/types';
 import { network } from 'hardhat';
 import type { Address, Hex } from 'viem';
 
@@ -56,6 +57,85 @@ export async function publicDecryptBool(handle: Hex): Promise<{ value: boolean; 
 export async function transactionHCU(hash: Hex): Promise<{ total: number; depth: number }> {
   const { globalHCU, maxHCUDepth } = await fhevm.computeTransactionHCU(hash);
   return { total: globalHCU, depth: maxHCUDepth };
+}
+
+export type Cover = ContractReturnType<'QuietCover'>;
+export type Token = ContractReturnType<'TestConfidentialToken'>;
+
+/** One token, or one dollar of cover, in the token's 6 decimals. */
+export const UNIT = 1_000_000n;
+
+/** Deploys the test token, QuietCover on top of it, and a demo price feed. */
+export async function deployCover() {
+  const token = await viem.deployContract('TestConfidentialToken');
+  const cover = await viem.deployContract('QuietCover', [token.address]);
+  const feed = await viem.deployContract('DemoPriceFeed', ['Demo USDT/USD']);
+  return { token, cover, feed };
+}
+
+/** Terms of a round that closes in an hour and expires an hour later. */
+export async function roundTerms(source: Address) {
+  const publicClient = await viem.getPublicClient();
+  const now = Number((await publicClient.getBlock()).timestamp);
+  return {
+    coin: 'USDT',
+    triggerPrice8: 97_000_000n,
+    rateBps: 200,
+    minAmount: UNIT,
+    maxAmount: 10_000n * UNIT,
+    maxParticipants: 6,
+    cutoff: now + 3600,
+    expiry: now + 7200,
+    lowFor: 600,
+    maxGap: 300,
+    sources: [source],
+    maxAges: [300],
+  };
+}
+
+/** Gives `user` test money and lets `cover` pull it, as a joiner does before joining. */
+export async function fund(token: Token, cover: Cover, user: Address, amount: bigint): Promise<void> {
+  await token.write.mint([user, amount]);
+  await token.write.setOperator([cover.address, 2 ** 48 - 1], { account: user });
+}
+
+/** Encrypts side and amount as `user` and sends the join. Returns the transaction hash. */
+export async function join(cover: Cover, id: bigint, user: Address, isBuyer: boolean, amount: bigint): Promise<Hex> {
+  const input = await encryptJoin(cover.address, user, isBuyer, amount);
+  return cover.write.join([id, input.side, input.amount, input.proof], { account: user });
+}
+
+/** `user`'s own position in a round, decrypted. */
+export async function decryptPosition(cover: Cover, id: bigint, user: Address) {
+  const [paid, covered, deposit] = await cover.read.getPosition([id, user]);
+  return {
+    paid: await decrypt64(paid, cover.address, user),
+    cover: await decrypt64(covered, cover.address, user),
+    deposit: await decrypt64(deposit, cover.address, user),
+  };
+}
+
+/** `user`'s own token balance, decrypted. */
+export async function tokenBalance(token: Token, user: Address): Promise<bigint> {
+  return decrypt64(await token.read.confidentialBalanceOf([user]), token.address, user);
+}
+
+/**
+ * The instructions the called contract itself ran in a transaction, not those of contracts it
+ * called, with the gas of each storage access. Two equal results took the same path.
+ */
+export async function ownExecution(hash: Hex): Promise<string[]> {
+  const publicClient = await viem.getPublicClient();
+  const trace = await publicClient.request<{
+    Method: 'debug_traceTransaction';
+    Parameters: [Hex];
+    ReturnType: { structLogs: { pc: number; op: string; depth: number; gasCost: number }[] };
+  }>({ method: 'debug_traceTransaction', params: [hash] });
+  return trace.structLogs
+    .filter((step) => step.depth === 1)
+    .map(({ pc, op, gasCost }) =>
+      op === 'SLOAD' || op === 'SSTORE' ? `${String(pc)} ${op} ${String(gasCost)}` : `${String(pc)} ${op}`,
+    );
 }
 
 /** Moves the chain clock forward and mines a block. */

@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+import { zeroHash } from 'viem';
+
+import {
+  decrypt64,
+  decryptPosition,
+  deployCover,
+  encryptJoin,
+  fund,
+  increaseTime,
+  join,
+  ownExecution,
+  roundTerms,
+  tokenBalance,
+  transactionHCU,
+  UNIT,
+  viem,
+  type Cover,
+  type Token,
+} from './helpers.js';
+
+const FUNDS = 20_000n * UNIT;
+
+void describe('QuietCover rounds and joining', async function () {
+  const wallets = await viem.getWalletClients();
+  const [owner, alice, bob, carol, ...others] = wallets.map((w) => w.account.address);
+  const publicClient = await viem.getPublicClient();
+
+  let token: Token;
+  let cover: Cover;
+  let source: `0x${string}`;
+
+  beforeEach(async () => {
+    const deployed = await deployCover();
+    ({ token, cover } = deployed);
+    source = deployed.feed.address;
+    await cover.write.createRound([await roundTerms(source)]);
+  });
+
+  async function funded(...users: `0x${string}`[]) {
+    for (const user of users) await fund(token, cover, user, FUNDS);
+  }
+
+  const nothing = { paid: 0n, cover: 0n, deposit: 0n };
+
+  void describe('join', () => {
+    void it('charges a buyer the premium and records the cover', async () => {
+      await funded(alice);
+      await join(cover, 0n, alice, true, 1_000n * UNIT);
+
+      assert.deepEqual(await decryptPosition(cover, 0n, alice), {
+        paid: 20n * UNIT,
+        cover: 1_000n * UNIT,
+        deposit: 0n,
+      });
+      assert.equal(await tokenBalance(token, alice), FUNDS - 20n * UNIT);
+      const [, , , joined, collected] = await cover.read.getPosition([0n, alice]);
+      assert.equal(joined, true);
+      assert.equal(collected, false);
+      const [, , participants] = await cover.read.getRound([0n]);
+      assert.equal(participants, 1);
+    });
+
+    void it('takes the whole amount from an investor and records the deposit', async () => {
+      await funded(alice);
+      await join(cover, 0n, alice, false, 10_000n * UNIT);
+
+      assert.deepEqual(await decryptPosition(cover, 0n, alice), {
+        paid: 10_000n * UNIT,
+        cover: 0n,
+        deposit: 10_000n * UNIT,
+      });
+      assert.equal(await tokenBalance(token, alice), FUNDS - 10_000n * UNIT);
+    });
+
+    void it('rounds the premium up', async () => {
+      await funded(alice);
+      await join(cover, 0n, alice, true, 1_000_001n);
+
+      assert.equal((await decryptPosition(cover, 0n, alice)).paid, 20_001n);
+    });
+
+    void it('accepts exactly the minimum', async () => {
+      await funded(alice);
+      await join(cover, 0n, alice, false, UNIT);
+
+      assert.deepEqual(await decryptPosition(cover, 0n, alice), { paid: UNIT, cover: 0n, deposit: UNIT });
+    });
+
+    for (const [name, amount] of [
+      ['below the minimum', UNIT - 1n],
+      ['above the maximum', 10_000n * UNIT + 1n],
+      ['of 2^64 - 1', 2n ** 64n - 1n],
+    ] as const) {
+      for (const isBuyer of [true, false]) {
+        void it(`charges nothing for an amount ${name}, isBuyer = ${String(isBuyer)}`, async () => {
+          await funded(alice);
+          await join(cover, 0n, alice, isBuyer, amount);
+
+          assert.deepEqual(await decryptPosition(cover, 0n, alice), nothing);
+          assert.equal(await tokenBalance(token, alice), FUNDS);
+        });
+      }
+    }
+
+    for (const isBuyer of [true, false]) {
+      void it(`records nothing when the balance is too small, isBuyer = ${String(isBuyer)}`, async () => {
+        await fund(token, cover, alice, 19n * UNIT);
+        await join(cover, 0n, alice, isBuyer, 1_000n * UNIT);
+
+        assert.deepEqual(await decryptPosition(cover, 0n, alice), nothing);
+        assert.equal(await tokenBalance(token, alice), 19n * UNIT);
+      });
+    }
+
+    void it('adds only paid positions to the encrypted totals', async () => {
+      const harness = await viem.deployContract('QuietCoverHarness', [token.address]);
+      cover = await viem.getContractAt('QuietCover', harness.address);
+      await cover.write.createRound([await roundTerms(source)]);
+      await funded(alice, bob, carol);
+      const [poor] = others;
+      await fund(token, cover, poor, UNIT);
+
+      await join(cover, 0n, alice, true, 1_000n * UNIT);
+      await join(cover, 0n, bob, false, 5_000n * UNIT);
+      await join(cover, 0n, carol, true, 10_001n * UNIT); // out of range
+      await join(cover, 0n, poor, false, 500n * UNIT); // cannot pay
+
+      await harness.write.revealTotals([0n]);
+      const totals = await harness.read.getTotals([0n]);
+      const decrypted: bigint[] = [];
+      for (const handle of totals) decrypted.push(await decrypt64(handle, harness.address, owner));
+      const [capital, coverAsked, premiums, buyers, investors] = decrypted;
+      assert.deepEqual(
+        { capital, coverAsked, premiums, buyers, investors },
+        { capital: 5_000n * UNIT, coverAsked: 1_000n * UNIT, premiums: 20n * UNIT, buyers: 1n, investors: 1n },
+      );
+    });
+
+    void it('reverts on a second join', async () => {
+      await funded(alice);
+      await join(cover, 0n, alice, true, UNIT);
+
+      await viem.assertions.revertWithCustomError(join(cover, 0n, alice, false, UNIT), cover, 'AlreadyJoined');
+    });
+
+    void it('reverts after the cutoff', async () => {
+      await funded(alice);
+      await increaseTime(3600);
+
+      await viem.assertions.revertWithCustomError(join(cover, 0n, alice, true, UNIT), cover, 'JoiningClosed');
+    });
+
+    void it('reverts when the round is full', async () => {
+      const users = [alice, bob, carol, ...others].slice(0, 7);
+      await funded(...users);
+      for (const user of users.slice(0, 6)) await join(cover, 0n, user, true, UNIT);
+
+      await viem.assertions.revertWithCustomError(join(cover, 0n, users[6], true, UNIT), cover, 'RoundFull');
+    });
+
+    void it('reverts without operator approval', async () => {
+      await token.write.mint([alice, FUNDS]);
+
+      await viem.assertions.revertWithCustomError(
+        join(cover, 0n, alice, true, UNIT),
+        token,
+        'ERC7984UnauthorizedSpender',
+      );
+    });
+
+    void it('reverts for a round that does not exist', async () => {
+      await funded(alice);
+
+      await viem.assertions.revertWithCustomError(join(cover, 1n, alice, true, UNIT), cover, 'UnknownRound');
+      await viem.assertions.revertWithCustomError(cover.read.getRound([1n]), cover, 'UnknownRound');
+    });
+
+    void it("rejects another user's encrypted input", async () => {
+      await funded(alice, bob);
+      const input = await encryptJoin(cover.address, alice, true, UNIT);
+
+      // 0xbf18af43 is the input verifier's InvalidSigner(address).
+      await assert.rejects(
+        cover.write.join([0n, input.side, input.amount, input.proof], { account: bob }),
+        /0xbf18af43/,
+      );
+    });
+
+    void it('blocks the token from re-entering', async () => {
+      const reentrant = await viem.deployContract('ReentrantToken');
+      const target = await viem.deployContract('QuietCover', [reentrant.address]);
+      await target.write.createRound([await roundTerms(source)]);
+      await fund(await viem.getContractAt('TestConfidentialToken', reentrant.address), target, alice, FUNDS);
+
+      await viem.assertions.revertWithCustomError(
+        join(target, 0n, alice, true, UNIT),
+        target,
+        'ReentrancyGuardReentrantCall',
+      );
+    });
+
+    void it('leaves the same public trace for a buyer, an investor and a failed payment', async () => {
+      const [dave] = others;
+      await funded(alice, bob, carol);
+      await fund(token, cover, dave, 1n);
+      // The first join of a round also pays for fresh storage slots, so it is not compared.
+      await join(cover, 0n, alice, true, UNIT);
+
+      async function trace(user: `0x${string}`, isBuyer: boolean) {
+        const hash = await join(cover, 0n, user, isBuyer, 1_000n * UNIT);
+        const receipt = await publicClient.waitForTransactionReceipt({ hash });
+        return {
+          gas: Number(receipt.gasUsed),
+          logs: receipt.logs.map((log) => [log.address, log.topics.length, log.topics[0]]),
+          hcu: await transactionHCU(hash),
+          execution: await ownExecution(hash),
+        };
+      }
+      const buyer = await trace(bob, true);
+      const investor = await trace(carol, false);
+      const unpaid = await trace(dave, false);
+
+      assert.ok(buyer.execution.some((step) => step.includes('SSTORE')));
+      for (const other of [investor, unpaid]) {
+        assert.deepEqual(other.logs, buyer.logs);
+        assert.deepEqual(other.hcu, buyer.hcu);
+        assert.deepEqual(other.execution, buyer.execution);
+      }
+      // Total gas is compared for the two paid joins only. The local mock stores every plaintext
+      // on-chain, where a zero is cheaper to store, so an unpaid join costs it less.
+      assert.ok(Math.abs(investor.gas - buyer.gas) / buyer.gas < 0.01, `gas ${String(investor.gas)}`);
+    });
+
+    void it('emits Joined with the round and the joiner', async () => {
+      await funded(alice);
+      await viem.assertions.emitWithArgs(join(cover, 0n, alice, true, UNIT), cover, 'Joined', [
+        0n,
+        (address: string) => address.toLowerCase() === alice.toLowerCase(),
+      ]);
+    });
+
+    void it('stays within the per-transaction HCU limits', async (t) => {
+      await funded(alice);
+      const { total, depth } = await transactionHCU(await join(cover, 0n, alice, true, 1_000n * UNIT));
+      t.diagnostic(`join HCU total ${String(total)}, depth ${String(depth)}`);
+      assert.ok(total > 0 && total < 20_000_000);
+      assert.ok(depth > 0 && depth < 5_000_000);
+    });
+  });
+
+  void describe('privacy', () => {
+    void it('lets nobody but the participant decrypt a position', async () => {
+      await funded(alice);
+      await join(cover, 0n, alice, true, 1_000n * UNIT);
+      const [paid, covered, deposit] = await cover.read.getPosition([0n, alice]);
+
+      for (const handle of [paid, covered, deposit]) {
+        assert.notEqual(handle, zeroHash);
+        for (const outsider of [bob, owner]) {
+          await assert.rejects(decrypt64(handle, cover.address, outsider), /not authorized|not allowed/i);
+        }
+      }
+    });
+  });
+
+  void describe('createRound', () => {
+    void it('stores the terms of a new round in the joining phase', async () => {
+      const terms = await roundTerms(source);
+      await cover.write.createRound([terms]);
+
+      const [stored, phase, participants, lowSince, lastReading, triggered] = await cover.read.getRound([1n]);
+      assert.deepEqual(
+        { ...stored, sources: stored.sources.map((s) => s.toLowerCase()) },
+        { ...terms, sources: terms.sources.map((s) => s.toLowerCase()) },
+      );
+      assert.deepEqual([phase, participants, lowSince, lastReading, triggered], [0, 0, 0, 0, false]);
+      assert.equal(await cover.read.roundCount(), 2n);
+    });
+
+    void it('accepts the largest allowed values', async () => {
+      await cover.write.createRound([
+        { ...(await roundTerms(source)), maxAmount: 2n ** 46n, maxParticipants: 8, rateBps: 1_000 },
+      ]);
+    });
+
+    void it('reverts for anyone but the owner', async () => {
+      await viem.assertions.revertWithCustomError(
+        cover.write.createRound([await roundTerms(source)], { account: alice }),
+        cover,
+        'OwnableUnauthorizedAccount',
+      );
+    });
+
+    type Terms = Awaited<ReturnType<typeof roundTerms>>;
+    type ErrorName =
+      'InvalidAmounts' | 'InvalidRate' | 'InvalidSchedule' | 'InvalidSources' | 'PoolTooLarge' | 'TooFewParticipants';
+    const invalid: [string, (terms: Terms) => Partial<Terms>, ErrorName][] = [
+      ['amounts could overflow', () => ({ maxAmount: 2n ** 46n + 1n, maxParticipants: 8 }), 'PoolTooLarge'],
+      ['the rate is over 1,000 bps', () => ({ rateBps: 1_001 }), 'InvalidRate'],
+      ['the rate is zero', () => ({ rateBps: 0 }), 'InvalidRate'],
+      ['the minimum is zero', () => ({ minAmount: 0n }), 'InvalidAmounts'],
+      ['the minimum is above the maximum', () => ({ minAmount: 2n, maxAmount: 1n }), 'InvalidAmounts'],
+      ['there are fewer than 6 participants', () => ({ maxParticipants: 5 }), 'TooFewParticipants'],
+      ['expiry is not after cutoff', (t) => ({ expiry: t.cutoff }), 'InvalidSchedule'],
+      ['the cutoff has passed', () => ({ cutoff: 1 }), 'InvalidSchedule'],
+      ['there are no sources', () => ({ sources: [], maxAges: [] }), 'InvalidSources'],
+      ['a source has no age limit', () => ({ maxAges: [] }), 'InvalidSources'],
+    ];
+    for (const [name, change, error] of invalid) {
+      void it(`reverts when ${name}`, async () => {
+        const terms = await roundTerms(source);
+
+        await viem.assertions.revertWithCustomError(
+          cover.write.createRound([{ ...terms, ...change(terms) }]),
+          cover,
+          error,
+        );
+      });
+    }
+  });
+
+  void describe('DemoPriceFeed', () => {
+    void it('reports the price its owner set, when it was set, and that it is a demo', async () => {
+      const feed = await viem.deployContract('DemoPriceFeed', ['Demo USDT/USD']);
+      assert.equal(await feed.read.label(), 'Demo USDT/USD');
+      assert.equal(await feed.read.isDemo(), true);
+      assert.deepEqual(await feed.read.read(), [0n, 0n]);
+
+      const hash = await feed.write.setPrice([96_000_000n]);
+      const { blockNumber } = await publicClient.waitForTransactionReceipt({ hash });
+      const { timestamp } = await publicClient.getBlock({ blockNumber });
+      assert.deepEqual(await feed.read.read(), [96_000_000n, timestamp]);
+
+      await viem.assertions.revertWithCustomError(
+        feed.write.setPrice([1n], { account: alice }),
+        feed,
+        'OwnableUnauthorizedAccount',
+      );
+    });
+  });
+});
