@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { zeroHash } from 'viem';
 
 import {
+  assertUnreadable,
   decrypt64,
   decryptPosition,
   deployCover,
@@ -72,6 +73,22 @@ void describe('QuietCover rounds and joining', async function () {
         deposit: 10_000n * UNIT,
       });
       assert.equal(await tokenBalance(token, alice), FUNDS - 10_000n * UNIT);
+    });
+
+    void it('charges the right premium at the largest amount and rate', async () => {
+      // 8 x 2^46 is exactly the largest allowed pool, 2^49.
+      const maxAmount = 2n ** 46n;
+      await cover.write.createRound([{ ...(await roundTerms(source)), maxAmount, maxParticipants: 8, rateBps: 1_000 }]);
+      await fund(token, cover, alice, maxAmount);
+      await join(cover, 1n, alice, true, maxAmount);
+
+      // 10% of 70,368,744,177,664 rounded up.
+      assert.deepEqual(await decryptPosition(cover, 1n, alice), {
+        paid: 7_036_874_417_767n,
+        cover: maxAmount,
+        deposit: 0n,
+      });
+      assert.equal(await tokenBalance(token, alice), maxAmount - 7_036_874_417_767n);
     });
 
     void it('rounds the premium up', async () => {
@@ -175,6 +192,7 @@ void describe('QuietCover rounds and joining', async function () {
 
       await viem.assertions.revertWithCustomError(join(cover, 1n, alice, true, UNIT), cover, 'UnknownRound');
       await viem.assertions.revertWithCustomError(cover.read.getRound([1n]), cover, 'UnknownRound');
+      await viem.assertions.revertWithCustomError(cover.read.getPosition([1n, alice]), cover, 'UnknownRound');
     });
 
     void it("rejects another user's encrypted input", async () => {
@@ -262,6 +280,21 @@ void describe('QuietCover rounds and joining', async function () {
           await assert.rejects(decrypt64(handle, cover.address, outsider), /not authorized|not allowed/i);
         }
       }
+    });
+  });
+
+  void describe('privacy of the totals', () => {
+    void it('lets neither the owner, a participant nor an outsider decrypt any total', async () => {
+      const harness = await viem.deployContract('QuietCoverHarness', [token.address]);
+      cover = await viem.getContractAt('QuietCover', harness.address);
+      await cover.write.createRound([await roundTerms(source)]);
+      await funded(alice, bob);
+      await join(cover, 0n, alice, true, 1_000n * UNIT);
+      await join(cover, 0n, bob, false, 5_000n * UNIT);
+
+      const totals = await harness.read.getTotals([0n]);
+      assert.equal(totals.length, 5);
+      await assertUnreadable(totals, harness.address, [owner, alice, bob, carol]);
     });
   });
 

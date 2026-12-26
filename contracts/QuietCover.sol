@@ -183,7 +183,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     function getPosition(
         uint256 id,
         address who
-    ) external view returns (euint64 paid, euint64 cover, euint64 deposit, bool joined, bool collected) {
+    ) external view exists(id) returns (euint64 paid, euint64 cover, euint64 deposit, bool joined, bool collected) {
         Position storage position = _positions[id][who];
         return (position.paid, position.cover, position.deposit, position.joined, position.collected);
     }

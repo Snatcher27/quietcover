@@ -2,7 +2,8 @@
 // time travel and the network connection from here.
 import type { ContractReturnType } from '@nomicfoundation/hardhat-viem/types';
 import { network } from 'hardhat';
-import type { Address, Hex } from 'viem';
+import assert from 'node:assert/strict';
+import { zeroHash, type Address, type Hex } from 'viem';
 
 const connection = await network.create();
 const { fhevm, networkHelpers } = connection;
@@ -41,6 +42,11 @@ export async function encryptJoin(
 /** Decrypts a euint64 as `user`, who must have been allowed to read it. */
 export async function decrypt64(handle: Hex, contract: Address, user: Address): Promise<bigint> {
   return fhevm.helpers.decryptUint64({ euint64: handle, contractAddress: contract, userAddress: user });
+}
+
+/** Publicly decrypts a euint64, which works only if a contract made it publicly decryptable. */
+export async function publicDecrypt64(handle: Hex): Promise<bigint> {
+  return fhevm.helpers.decryptPublicUint64({ euint64: handle });
 }
 
 /** Publicly decrypts an ebool, with what `FHE.checkSignatures` needs to verify it on-chain. */
@@ -113,6 +119,15 @@ export async function decryptPosition(cover: Cover, id: bigint, user: Address) {
     cover: await decrypt64(covered, cover.address, user),
     deposit: await decrypt64(deposit, cover.address, user),
   };
+}
+
+/** Asserts that none of `users` can decrypt any of `handles`, and that none is public. */
+export async function assertUnreadable(handles: readonly Hex[], contract: Address, users: Address[]): Promise<void> {
+  for (const handle of handles) {
+    assert.notEqual(handle, zeroHash);
+    for (const user of users) await assert.rejects(decrypt64(handle, contract, user), /not authorized|not allowed/i);
+    await assert.rejects(publicDecrypt64(handle), /not allowed for public decryption/i);
+  }
 }
 
 /** `user`'s own token balance, decrypted. */
