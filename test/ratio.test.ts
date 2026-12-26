@@ -31,6 +31,7 @@ const fixedPairs: [bigint, bigint][] = [
   [9_020_000_000n, 10_000_000_000n],
   [2n ** 49n, 2n ** 49n],
   [0n, 5n],
+  [2n ** 50n - 1n, 2n ** 49n],
 ];
 
 void describe('EncryptedRatio', async function () {
