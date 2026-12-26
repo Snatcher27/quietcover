@@ -1,0 +1,183 @@
+# QuietCover: private stablecoin insurance
+
+Working name. Entry for Zama Developer Program Season 6 (Zama track, BNB Privacy Hackathon).
+Deadline: 15 January 2027 (a participant repo says 23:59 UTC; confirm on HackQuest).
+
+## Intent
+
+Buying cover against a stablecoin losing its peg tells everyone how much you hold and
+what you are afraid of. QuietCover lets people buy and sell that cover with every
+individual amount encrypted, while the contract still guarantees each policy can be paid.
+
+Goal set by the user: finish in the top 5. Judged on confidentiality design,
+functionality and readiness (weights unknown).
+
+## Goals
+
+- One complete flow on BNB Smart Chain testnet (chain 97): fund, buy, trigger, claim, withdraw.
+- Encryption that is necessary: the solvency check runs on amounts nobody can read.
+- A public website a stranger can use without help, and a demo video under 3 minutes.
+
+## Non-goals
+
+Mainnet, real money, secondary trading of policies, governance, a project token,
+changing prices, early withdrawal, hiding wallet addresses.
+
+## Anti-goals
+
+- Demo steps faked in the interface. A simulated price is allowed only when labelled.
+- Claiming more privacy than exists.
+- Many half-working features.
+
+## Approaches considered
+
+| Way | Trade-off |
+|---|---|
+| **A. Fixed-term rounds (picked)** | Everyone joins before a cutoff and settles once. Simple, fair sharing; money is locked for the term. |
+| B. Always-open pool | Join or leave any time. Needs a fresh encrypted share price at every action, and each change leaks information about whoever just acted. |
+| C. Matched buyer/seller orders | Users set their own rate. Close to the many order-matching entries, and needs lots of users to demo. |
+
+A is Claude's recommendation. The user approved the product idea; approving this document approves A.
+
+## How it works
+
+A **round** has public, fixed terms: insured coin, settlement token (cUSDCMock), trigger price, premium
+rate, minimum and maximum amounts, participant limit, cutoff, expiry, how long the price must stay low,
+price sources. The insured coin is never the settlement token.
+
+1. **Join.** Until cutoff, each address joins once with an encrypted side (buy cover or provide capital) and an
+   encrypted amount. Both sides use the same transaction, so an observer cannot tell a buyer from an investor.
+   Buyers pay premium = cover x rate, rounded up. Out-of-range amounts or failed payments become zero.
+2. **Cutoff.** Computed once, under encryption:
+   - Are there at least 3 funded investors and 3 paid buyers? Only this yes/no is made public. If no, the round
+     is cancelled and everyone takes back what they paid.
+   - If cover asked exceeds capital, every buyer is filled in the same proportion and the unused premium is
+     returned at the end. Nobody is rejected and joining order does not matter.
+   Buyers can then privately see how much cover they got.
+   If the yes/no result never arrives, anyone can cancel the round 7 days after expiry and all get refunds.
+3. **Active.** Anyone can call `observe()`. A reading counts as low only if every price source is fresh and at or
+   below the trigger. The first low reading starts a timer. A fresh reading above the trigger, or a gap between
+   readings longer than allowed, restarts it. Low for the full required time triggers the round. A bot sends readings.
+4. **Settle.** On trigger or expiry, the contract computes the investors' payout rate under encryption. No total is
+   ever published.
+5. **Collect.** Everyone uses the same `collect()` and receives one encrypted payment: cover, returned premium,
+   investment proceeds, or zero.
+
+Example: capital 10,000, rate 2%, cover 1,000, premium 20. Triggered: buyer gets 1,000, investors share 9,020.
+Not triggered: investors share 10,020. If buyers ask for 20,000 in total, each gets half the cover and half the premium back.
+
+**Dividing by a hidden number.** FHEVM only divides by public numbers. QuietCover does long division under
+encryption: about 15 rounds of shift, compare, subtract and select, giving a rate precise to 1/16,384. Amounts and
+participant count are bounded so everything fits in 64 bits. Results round down, so the contract stays solvent;
+the leftover (at most about 0.006% per payment) stays in the contract.
+
+Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed per transaction and 3.3M of the
+5M allowed in sequence. Both limits were read from the live contract on chain 97. This is an estimate until measured.
+
+## Rules that must always hold
+
+- Total filled cover never exceeds total capital.
+- Payouts never exceed what the contract holds for that round; rounds cannot use each other's money.
+- Nobody collects twice.
+- Range is checked before multiplication, so an oversized encrypted input cannot wrap around.
+- Amounts credited are what the token reports as moved, not what was requested.
+- No admin can change a live round, move funds, or decrypt a user's amounts.
+
+## Who sees what
+
+| | Public | The participant | Other participants |
+|---|---|---|---|
+| Address, timing, round terms, final outcome | Yes | Yes | Yes |
+| Buyer or investor | No | Own only | No |
+| Amount, premium, fill, payout | No | Own only | No |
+| Round totals | Never | Never | Never |
+| Enough participants on both sides | Yes/no only | Same | Same |
+
+### Weaknesses found in the first version, and the fix
+
+| Weakness | Fix |
+|---|---|
+| Buying was visibly buying | Side is encrypted; one join and one collect transaction for everyone |
+| Totals published at settlement | Encrypted long division; totals are never decrypted |
+| Rejections let someone probe the pool | No rejections; proportional fill, one entry per address, result only after cutoff |
+| Unfunded buyers counted toward the minimum | Count is encrypted and includes only paid positions |
+| One price source decides everything | All sources must agree and be fresh |
+| Two low readings could hide a recovery between them | Maximum gap between readings, plus a bot |
+| Wrapping exposes an exact amount | Site offers fixed sizes (100, 1,000, 10,000) so wraps look alike |
+
+### Limits that remain
+
+- Wallet addresses are visible: the public sees that an address joined, not why or with how much.
+- An investor's own return hints at premiums relative to capital, and a partly filled buyer learns the fill
+  proportion. Someone controlling every other address could estimate the last person's amount.
+- Address minimums do not prove different people.
+- Money is locked until settlement. Rounds are short (7 days suggested; minutes for the demo).
+- Requiring every source to agree prevents false payouts, but a broken source can block a real one. The site
+  shows source health.
+- A buyer need not own the insured coin.
+
+## Parts
+
+**Contracts** (Solidity 0.8.27, `@fhevm/solidity` 0.14.9, Hardhat 3, from Zama's template)
+- `QuietCover`: rounds, funding, buying, settlement, collection.
+- `DemoPriceFeed`: Chainlink-style interface with a settable price, named as a demo on-chain.
+- Local test token for tests only.
+
+**Website** (React, Vite, `@zama-fhe/react-sdk` 3.10, English)
+- *Rounds*: open rounds, terms, status, real or demo price badge.
+- *Join*: choose buy or invest, amount, premium preview, both possible outcomes, and a clear warning that cover
+  may be partly filled.
+- *My positions*: decrypt own amounts, collect.
+- *Public view*: the same round as an outsider sees it, beside your own view. The main demo screen.
+- Get test money and wrap it, without leaving the site.
+- Every wait and failure has a plain message: wrong network, rejected signature, decryption delayed.
+
+**Price sources.** The live round uses Chainlink USDT/USD, plus Pyth USDT/USD if check 4 passes. Chainlink's last
+update was over 9 hours old when checked, so its stale limit must follow its documented update interval. The
+trigger demo always uses `DemoPriceFeed`, clearly labelled.
+
+## Verified on 25 December 2026
+
+- Zama SDK 3.10.0 and `@fhevm/solidity` 0.14.9 both include chain 97.
+- Official testnet token list has one token: cUSDCMock `0xbD875FBC6048461f703691793049Da082CeF9e78`, 6 decimals.
+- That token answers on chain 97 (symbol, decimals, operator lookup).
+- Chainlink USDT/USD `0xEca2605f0BCF2BA5966372C99837b1F182d3D620` is live on chain 97: 0.99938, updated 24 December 22:12 UTC.
+
+- Pyth contract `0x5744Cbf430D99456a0A8771208b674F27f8EF0Fb` answers for USDT/USD, but its stored price dates from July 2026.
+  Pyth prices must be delivered with the transaction.
+- Live limits on chain 97: 20,000,000 per transaction, 5,000,000 in sequence.
+
+## Not verified; check first, in this order
+
+1. OpenZeppelin confidential contracts 0.5.3 expects `@fhevm/solidity` 0.11.1. If they do not compile
+   together, use only the token interface.
+2. Join, cutoff and settle fit the computation limits with reasonable gas, measured on testnet.
+3. cUSDCMock operator approval works as expected on testnet.
+4. Encryption and decryption work in a browser with a connected wallet. A fresh Pyth price can be delivered on testnet.
+
+If 2 fails, split the division across transactions. If Pyth fails, the live round uses Chainlink alone and says so.
+
+## Testing
+
+- Contract tests for every rule above, both outcomes, cancellation, partial fill, encrypted division against ordinary
+  division, matching public traces for buyers and investors, zero, minimum, maximum, oversized
+  amounts, insufficient balance, double collection, early or late calls, stale prices, forged decryption proofs.
+- Randomised test: any mix of deposits and purchases stays solvent and pays out correctly.
+- Scripted full run on BNB testnet with at least 6 wallets, transaction links kept as evidence.
+- Browser test of the whole flow, desktop and mobile.
+
+## Order of work
+
+1. Checks 1 to 4. 2. Contracts and tests. 3. Testnet run. 4. Website.
+5. Polish, public hosting, README with the limits above. 6. Video, X post, submission. Finish by 12 January.
+
+If time runs short, cut Pyth first, then the live-feed round. Never cut the public view, tests, or testnet run.
+
+## Needed from the user
+
+HackQuest registration; a new test-only wallet with testnet BNB; a GitHub repo; a hosting account;
+publishing the X post and video.
+
+## Left to the builder
+
+Visual design, contract layout, exact demo timings, final name.
