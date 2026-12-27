@@ -98,9 +98,8 @@ transaction.
 A wallet without enough money joins like any other: it is charged nothing, and only its owner can see that.
 
 The network fee is public too. Apart from the first wallet to join a round, which pays more, joining cost buyers and
-investors the same gas to within 60 units out of 1.4 million. Both first wallets in our test run were buyers. A local test
-shows that an investor who joins first makes the contract do the same work at the same cost
-([figures](docs/measurements.md#does-gas-give-away-a-side)).
+investors the same gas to within 60 units out of 1.4 million. Joining first cost an investor 1,436,151 and a
+buyer 1,436,175 gas in two later rounds ([figures](docs/measurements.md#does-gas-give-away-a-side)).
 
 "Only you" rests on Zama: its operators hold the decryption key in parts, and enough of them acting together could break
 the rule. Private balances are kept by Zama's test token, which Zama can upgrade.

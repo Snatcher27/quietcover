@@ -68,6 +68,12 @@ buyer join one new round first, and an investor another. QuietCover runs the sam
 adds the same one cost inside it, 17,100 gas for writing the round's count of wallets for the first time. What being first
 costs in the token's and Zama's contracts on testnet was not traced.
 
+Two later rounds on testnet agree. An investor joined
+[round 0 first](https://testnet.bscscan.com/tx/0x8d09548971000a8c770e88be080ffecf357d9e49c6b58821ebcbb250c608e095) for
+1,436,151 gas, and a buyer
+[round 5 first](https://testnet.bscscan.com/tx/0xf20672d502fd28060d04f1f69a6ca1ff350d1d9c08be82a34564c4d62827c599) for
+1,436,175. The ten joins that followed cost 1,427,015 to 1,427,075.
+
 ## Key transactions
 
 | Step | Round 2 | Round 3 |
