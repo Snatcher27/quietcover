@@ -15,6 +15,12 @@ function* causes(error: unknown) {
 export const isRefusal = (error: unknown) =>
   [...causes(error)].some(({ code, message }) => code === 4001 || /user (rejected|denied)/i.test(message));
 
+const TOO_LITTLE = /insufficient funds|exceeds the balance/i;
+
+/** Whether nothing can have been sent. A wallet may also fail after it has sent a transaction. */
+export const isSurelyUnsent = (error: unknown) =>
+  isRefusal(error) || [...causes(error)].some(({ code, message }) => code in PROBLEMS || TOO_LITTLE.test(message));
+
 const NO_ANSWER = /^(HttpRequestError|TimeoutError|RpcRateLimitError)$/;
 
 /** What went wrong in the wallet, for the person using it, or `otherwise` if that is not known. */
@@ -23,7 +29,7 @@ export function walletProblem(error: unknown, otherwise = 'Your wallet could not
   for (const { code, name, message } of causes(error)) {
     const known = PROBLEMS[code];
     if (known) return known;
-    if (/insufficient funds|exceeds the balance/i.test(message)) {
+    if (TOO_LITTLE.test(message)) {
       return 'This wallet does not have enough tBNB for the network fee.';
     }
     if (NO_ANSWER.test(name)) return 'BNB testnet did not answer.';

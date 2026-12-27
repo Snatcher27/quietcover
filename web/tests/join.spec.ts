@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { decodeFunctionData } from 'viem';
+import { decodeFunctionData, type Hex } from 'viem';
 
 import { quietCoverAbi } from '../src/lib/abi.ts';
 import { chain, hasJoined, newAccount, openRound, passTime, prepare } from './local/chain.ts';
-import { DEPLOYMENT } from './local/network.ts';
+import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { addWallet } from './local/wallet.ts';
 
 const go = (page: Page, id: number) => page.goto(`/#/join/${String(id)}`);
@@ -13,6 +13,18 @@ const heading = (page: Page, name: string) => page.getByRole('heading', { name }
 async function choose(page: Page, side: 'Buy cover' | 'Invest', amount: string) {
   await page.getByRole('radio', { name: side }).check();
   await page.getByLabel(/^How much (cover|to invest)/).fill(amount);
+}
+
+/** What the browser has noted of a transaction under way. */
+const note = (page: Page) =>
+  page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith('quietcover'))?.[1] as string | null);
+
+/** Makes the browser forget it, once the note is complete and will not be written again. */
+async function forget(page: Page) {
+  await expect.poll(() => note(page)).toContain('nonce');
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('quietcover')) localStorage.removeItem(key);
+  });
 }
 
 const lastTransaction = async () => (await chain.getBlock({ includeTransactions: true })).transactions[0]!;
@@ -169,9 +181,7 @@ test('a reload while a permission or a join is waiting never leads to doing it t
     await button(page, /^Seal and join/).click();
     await expect(page.getByText('Waiting for the network. This usually')).toBeVisible();
     // Even in a browser that has forgotten what it sent.
-    await page.evaluate(() => {
-      for (const key of Object.keys(localStorage)) if (key.startsWith('quietcover')) localStorage.removeItem(key);
-    });
+    await forget(page);
     await page.reload();
     await expect(heading(page, 'Your wallet is still busy')).toBeVisible();
     await expect(button(page, /^Seal and join/)).toHaveCount(0);
@@ -257,9 +267,134 @@ test('joining that closes while the choice is being sealed asks for nothing', as
     (window as unknown as { finishSealing: () => void }).finishSealing();
   });
   await expect(page.getByRole('main').getByRole('alert')).toContainText('Nothing was sent and nothing was charged');
+  // By now Zama's network has the sealed choice.
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('never left this page unsealed');
   await expect(heading(page, 'This round takes no more joins')).toBeVisible();
+  await expect(page.getByText('This wallet has not joined it, and nothing was charged.')).toBeVisible();
   expect(await wallet.asked()).toEqual([]);
   expect(await hasJoined(id, account)).toBe(false);
+});
+
+test('once joining is closed, nobody is told that they did not join unless that is known', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n);
+  await addWallet(page, account, { connected: false });
+  await go(page, id);
+  await choose(page, 'Invest', '100');
+  await button(page, 'Connect wallet').click();
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await chain.setAutomine(false);
+  try {
+    await button(page, /^Seal and join/).click();
+    await expect(page.getByText('Waiting for the network. This usually')).toBeVisible();
+    // The join is waiting, unknown to this browser, as the round fills up or closes.
+    await forget(page);
+    await page.reload();
+    await expect(heading(page, 'Your wallet is still busy')).toBeVisible();
+    // The page counts down by itself, so its clock is enough for it to see the round close.
+    await page.clock.setFixedTime(Date.now() + 3 * 3_600_000);
+    await expect(heading(page, 'This round takes no more joins')).toBeVisible();
+    await expect(heading(page, 'Your wallet is still busy')).toBeVisible();
+    await expect(page.getByText('has not joined it')).toHaveCount(0);
+    await page.clock.setSystemTime(Date.now());
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await expect(heading(page, 'Your join is in. Did the payment go through?')).toBeVisible();
+
+  await passTime(2 * 3_600);
+  await page.reload();
+  await page.getByRole('button', { name: /^Your wallet/ }).click();
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(heading(page, 'This round takes no more joins')).toBeVisible();
+  await expect(page.getByText('has not joined it')).toHaveCount(0);
+  await button(page, 'Connect wallet').click();
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await expect(heading(page, 'Your join is in. Did the payment go through?')).toBeVisible();
+});
+
+test('a transaction that the network dropped can be given up and done again', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n, false);
+  await addWallet(page, account);
+  await go(page, id);
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Allow for one hour').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    await expect.poll(() => note(page)).toContain('nonce');
+    const { hash } = JSON.parse((await note(page))!) as { hash: Hex };
+    await chain.dropTransaction({ hash });
+    await expect.poll(() => note(page)).toContain('missingSince');
+    await page.clock.install({ time: Date.now() + 61_000 });
+    await page.reload();
+    await button(page, 'Stop waiting').click();
+  } finally {
+    await chain.setAutomine(true);
+  }
+  await button(page, 'Allow for one hour').click();
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+});
+
+test('a wallet that fails after sending is not taken for one that sent nothing', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n, false);
+  const wallet = await addWallet(page, account);
+  await go(page, id);
+  await expect(button(page, 'Allow for one hour')).toBeVisible();
+  await wallet.breakDown();
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Allow for one hour').click();
+    await expect(heading(page, 'Your wallet is still busy')).toBeVisible();
+    await expect(page.getByText(/nothing was sent/i)).toHaveCount(0);
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+});
+
+test('when the wallet cannot be read after sending, the page still says that something was sent', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n, false);
+  await addWallet(page, account);
+  await go(page, id);
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Allow for one hour').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    // Only the read of the wallet itself fails: it starts with its tBNB, getEthBalance.
+    await page.route(RPC_URLS[0], (route) =>
+      route.request().postData()?.includes('4d2301cc') ? route.abort() : route.continue(),
+    );
+    await page.reload();
+    const notice = page.getByRole('main').getByRole('alert');
+    await expect(notice).toContainText('Your last transaction was sent');
+    await expect(notice.getByRole('link')).toHaveAttribute('href', /\/tx\/0x[0-9a-f]{64}$/);
+    await expect(notice).not.toContainText('Nothing was sent');
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+});
+
+test('the page says beforehand that each wallet joins once, whether or not the balance is known', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n);
+  await addWallet(page, account);
+  await go(page, id);
+  const warning = page.getByText('Each wallet can join a round once, and the choice cannot be changed.');
+  await expect(warning).toBeVisible();
+  await button(page, 'Show it').click();
+  await expect(page.locator('.balances')).toContainText('100');
+  await expect(warning).toBeVisible();
 });
 
 test('switching account while sealing drops the join, the choice and every opened amount', async ({ page }) => {

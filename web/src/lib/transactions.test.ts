@@ -58,12 +58,28 @@ test('while it waits, its number is noted', async () => {
 test('one that was sped up or cancelled in the wallet ends the wait too', async () => {
   node.count = 8;
   node.transaction = false;
-  expect(await follow(2_000, { nonce: 7 })).toEqual({ state: 'replaced', blockNumber: 100n });
+  expect(await follow(3_000, { nonce: 7, missingSince: 2_000 })).toEqual({ state: 'replaced', blockNumber: 100n });
+});
+
+test('one node lagging behind another does not make a transaction look replaced', async () => {
+  node.count = 8;
+  node.transaction = false;
+  expect(await follow(2_000, { nonce: 7 })).toEqual({ state: 'waiting', nonce: 7, missingSince: 2_000 });
+});
+
+test('one that was seen and then dropped by the network may be given up after a while', async () => {
+  node.transaction = false;
+  const missing = { nonce: 7, missingSince: 500_000 };
+  expect(await follow(500_000, { nonce: 7 })).toEqual({ state: 'waiting', ...missing });
+  expect(await follow(500_000 + UNKNOWN_AFTER - 1, missing)).toEqual({ state: 'waiting', ...missing });
+  expect(await follow(500_000 + UNKNOWN_AFTER, missing)).toEqual({ state: 'unknown' });
+  node.transaction = true;
+  expect(await follow(500_000 + UNKNOWN_AFTER, missing)).toEqual({ state: 'waiting', nonce: 7 });
 });
 
 test('one the network has not heard of is given time before anyone may stop waiting', async () => {
   node.transaction = false;
-  expect(await follow(pending.sentAt + UNKNOWN_AFTER - 1)).toEqual({ state: 'waiting', nonce: undefined });
+  expect(await follow(pending.sentAt + UNKNOWN_AFTER - 1)).toMatchObject({ state: 'waiting' });
   expect(await follow(pending.sentAt + UNKNOWN_AFTER)).toEqual({ state: 'unknown' });
 });
 

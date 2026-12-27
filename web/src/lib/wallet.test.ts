@@ -1,7 +1,7 @@
 import { HttpRequestError, UserRejectedRequestError } from 'viem';
 import { expect, test } from 'vitest';
 
-import { isRefusal, walletProblem } from './wallet';
+import { isRefusal, isSurelyUnsent, walletProblem } from './wallet';
 
 test('walletProblem names the cause in plain words', () => {
   expect(walletProblem(new UserRejectedRequestError(new Error('x')))).toBe('You declined the request in your wallet.');
@@ -20,4 +20,12 @@ test('a refusal is told apart from an error', () => {
   expect(isRefusal(new Error('x', { cause: new UserRejectedRequestError(new Error('y')) }))).toBe(true);
   expect(isRefusal(new Error('MetaMask Tx Signature: User denied transaction signature.'))).toBe(true);
   expect(isRefusal(new Error('x', { cause: { code: -32002 } }))).toBe(false);
+});
+
+test('only errors that come before sending count as surely not sent', () => {
+  expect(isSurelyUnsent({ code: 4001 })).toBe(true);
+  expect(isSurelyUnsent(new Error('x', { cause: { code: -32002 } }))).toBe(true);
+  expect(isSurelyUnsent(new Error('x', { cause: new Error('insufficient funds for gas') }))).toBe(true);
+  expect(isSurelyUnsent({ code: -32603, message: 'Internal error' })).toBe(false);
+  expect(isSurelyUnsent(new HttpRequestError({ url: 'https://node.example' }))).toBe(false);
 });

@@ -14,7 +14,7 @@ const DONE: Record<Kind, string> = {
 
 /** How the wallet's current or last transaction is going, in words, with a way out of every trouble. */
 export function TransactionStatus({ tx }: { tx: Transactions }) {
-  const { asking, pending, ended, unsent, stopWaiting } = tx;
+  const { asking, pending, ended, failed, stopWaiting } = tx;
   const reverted = ended?.how === 'reverted';
   return (
     <>
@@ -31,7 +31,7 @@ export function TransactionStatus({ tx }: { tx: Transactions }) {
         {ended?.how === 'replaced' && (
           <p>Your wallet replaced that transaction with another. This page shows what the chain says now.</p>
         )}
-        {unsent?.refused && <p>You said no in your wallet, so nothing was sent. Carry on whenever you like.</p>}
+        {failed?.refused && <p>You said no in your wallet, so nothing was sent. Carry on whenever you like.</p>}
       </div>
       {stopWaiting && (
         <Notice
@@ -52,7 +52,14 @@ export function TransactionStatus({ tx }: { tx: Transactions }) {
             : 'Only the network fee was used. Try again.'}
         </Notice>
       )}
-      {unsent && !unsent.refused && <Notice title="Nothing was sent">{unsent.text} Then try again.</Notice>}
+      {failed && !failed.refused && (
+        <Notice title={failed.certain ? 'Nothing was sent' : 'It is not clear whether that was sent'}>
+          {failed.text}{' '}
+          {failed.certain
+            ? 'Then try again.'
+            : 'Look in your wallet. If it shows a new transaction, wait for it to finish. If not, try again.'}
+        </Notice>
+      )}
     </>
   );
 }

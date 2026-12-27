@@ -17,8 +17,8 @@ import { joinObstacle, readBeforeJoin, type Obstacle } from './walletState';
 export const STAGES = ['preparing', 'sealing', 'confirming', 'waiting'] as const;
 export type Stage = (typeof STAGES)[number];
 
-/** Sealing and confirming take about this long, in seconds. */
-const TIME_NEEDED = 20;
+/** In seconds: what sealing and confirming take. */
+const TO_SEAL = 20;
 
 export interface JoinProblem {
   title: string;
@@ -28,7 +28,7 @@ export interface JoinProblem {
 const OBSTACLES: Record<Obstacle, JoinProblem> = {
   closed: {
     title: 'Joining has just closed',
-    text: 'It closed before your join could be sent. Nothing was sent and nothing was charged, and your side and amount never left this page.',
+    text: 'It closed before your join could be sent. Nothing was sent and nothing was charged, and your side and amount never left this page unsealed.',
   },
   full: {
     title: 'The last place has just gone',
@@ -57,7 +57,7 @@ export function useJoin(account: Address, id: number, tx: Transactions) {
     if (!obstacle && read.cutoff - read.time < seconds) {
       setProblem({
         title: 'Too little time is left to join',
-        text: `Sealing and confirming take about ${String(TIME_NEEDED)} seconds, and joining closes before that. Nothing was sent.`,
+        text: 'Joining closes in a few seconds, before your join could arrive. Nothing was sent and nothing was charged.',
       });
       return false;
     }
@@ -73,7 +73,7 @@ export function useJoin(account: Address, id: number, tx: Transactions) {
     setProblem(null);
     setWorking('preparing');
     try {
-      if (!(await isPossible(TIME_NEEDED))) return;
+      if (!(await isPossible(TO_SEAL))) return;
       await sdk.relayer.fetchFheEncryptionKeyBytes();
       setWorking('sealing');
       const { encryptedValues, inputProof } = await sdk.encrypt(

@@ -1,7 +1,7 @@
 // Sending a transaction and following it until it is mined, also after a reload, so that nobody is
 // asked to send the same thing twice. Only the kind of transaction and its hash are kept in the
 // browser: both are public. A side or an amount is never kept.
-import { skipToken, useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import type { Address, Hex, PublicClient } from 'viem';
 import { getBlockNumber, getTransaction, getTransactionCount, getTransactionReceipt } from 'viem/actions';
@@ -9,8 +9,8 @@ import { useConfig, usePublicClient } from 'wagmi';
 import { getConnection, writeContract, type WriteContractParameters } from 'wagmi/actions';
 
 import { CHAIN, GAS } from './config';
-import { useAfterReceipt } from './contract';
-import { isRefusal, walletProblem } from './wallet';
+import { useAfterReceipt, WALLET_KEY } from './contract';
+import { isRefusal, isSurelyUnsent, walletProblem } from './wallet';
 
 export type Kind = keyof typeof GAS;
 
@@ -21,6 +21,8 @@ export interface Pending {
   sentAt: number;
   /** Its number among the wallet's transactions, once the network has it. */
   nonce?: number;
+  /** Since when, by this device's clock, no node has shown it. Unset while one does. */
+  missingSince?: number;
 }
 
 /** How long, in milliseconds, before someone may stop waiting for a transaction nobody knows. */
@@ -38,7 +40,7 @@ export function parsePending(text: string | null): Pending | null {
 }
 
 export type Progress =
-  | { state: 'waiting'; nonce: number | undefined }
+  | ({ state: 'waiting' } & Pick<Pending, 'nonce' | 'missingSince'>)
   | { state: 'mined'; status: 'success' | 'reverted'; blockNumber: bigint }
   /** Another transaction took its place. What that did is on the chain by `blockNumber`. */
   | { state: 'replaced'; blockNumber: bigint }
@@ -54,23 +56,28 @@ const orNull = (name: string) => (error: unknown) => {
 export async function followUp(
   client: PublicClient,
   account: Address,
-  { hash, nonce: noted, sentAt }: Pending,
+  { hash, nonce: noted, sentAt, missingSince }: Pending,
   now: number,
 ): Promise<Progress> {
-  const receipt = await getTransactionReceipt(client, { hash }).catch(orNull('TransactionReceiptNotFoundError'));
-  if (receipt) return { state: 'mined', status: receipt.status, blockNumber: receipt.blockNumber };
+  const end = async (): Promise<Progress | null> => {
+    const receipt = await getTransactionReceipt(client, { hash }).catch(orNull('TransactionReceiptNotFoundError'));
+    return receipt && { state: 'mined', status: receipt.status, blockNumber: receipt.blockNumber };
+  };
+  const ended = await end();
+  if (ended) return ended;
 
   const transaction = await getTransaction(client, { hash }).catch(orNull('TransactionNotFoundError'));
-  // A mined one without a receipt yet: the next look will find it.
-  if (transaction?.blockNumber) return { state: 'waiting', nonce: transaction.nonce };
-  const nonce = transaction?.nonce ?? noted;
-  if (nonce !== undefined) {
+  // If it is mined without a receipt yet, the next look will find that.
+  if (transaction) return { state: 'waiting', nonce: transaction.nonce };
+
+  // One missing answer may come from a node that is behind, so it takes two in a row to believe it.
+  if (noted !== undefined && missingSince !== undefined) {
     const mined = await getTransactionCount(client, { address: account });
-    // Its number is used up and no node shows it. Everything read from here on is as new as that.
-    if (mined > nonce && !transaction) return { state: 'replaced', blockNumber: await getBlockNumber(client) };
-    return { state: 'waiting', nonce };
+    // Its number is used up, and not by itself. Everything read from here on is as new as that.
+    if (mined > noted) return (await end()) ?? { state: 'replaced', blockNumber: await getBlockNumber(client) };
   }
-  return now - sentAt >= UNKNOWN_AFTER ? { state: 'unknown' } : { state: 'waiting', nonce };
+  const since = missingSince ?? (noted === undefined ? sentAt : now);
+  return now - since >= UNKNOWN_AFTER ? { state: 'unknown' } : { state: 'waiting', nonce: noted, missingSince: since };
 }
 
 /** What one wallet is doing, shared by every part of the page. */
@@ -79,9 +86,12 @@ interface Activity {
   asking: Kind | null;
   pending: Pending | null;
   /** How the last transaction ended. */
-  ended: { kind: Kind; how: 'success' | 'reverted' | 'replaced' } | null;
-  /** Why the last one was not sent. Saying no is a choice, not an error. */
-  unsent: { refused: boolean; text: string } | null;
+  ended: { kind: Kind; hash: Hex; how: 'success' | 'reverted' | 'replaced' } | null;
+  /**
+   * What went wrong when the wallet was last asked. Saying no is a choice, not an error. Unless it is
+   * `certain`, the wallet may have sent the transaction all the same.
+   */
+  failed: { refused: boolean; certain: boolean; text: string } | null;
 }
 
 const activities = new Map<string, Activity>();
@@ -97,16 +107,13 @@ function stored<T>(access: () => T): T | null {
   }
 }
 
+const read = (key: string) => parsePending(stored(() => localStorage.getItem(key)));
+
 function activityOf(account: Address): Activity {
   const key = storageKey(account);
   let activity = activities.get(key);
   if (!activity) {
-    activity = {
-      asking: null,
-      pending: parsePending(stored(() => localStorage.getItem(key))),
-      ended: null,
-      unsent: null,
-    };
+    activity = { asking: null, pending: read(key), ended: null, failed: null };
     activities.set(key, activity);
   }
   return activity;
@@ -140,6 +147,7 @@ export type Transactions = ReturnType<typeof useTransactions>;
 export function useTransactions(account: Address) {
   const config = useConfig();
   const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
+  const queryClient = useQueryClient();
   const afterReceipt = useAfterReceipt();
   const activity = useSyncExternalStore(subscribe, () => activityOf(account));
   const { pending } = activity;
@@ -151,9 +159,12 @@ export function useTransactions(account: Address) {
       // The new state is read first, so that the step just done is never offered again.
       await afterReceipt(progress);
       const how = progress.state === 'mined' ? progress.status : 'replaced';
-      change(account, { pending: null, ended: { kind: sent.kind, how } });
-    } else if (progress.state === 'waiting' && progress.nonce !== sent.nonce) {
-      change(account, { pending: { ...sent, nonce: progress.nonce } });
+      change(account, { pending: null, ended: { kind: sent.kind, hash: sent.hash, how } });
+    } else if (progress.state === 'waiting') {
+      const { nonce, missingSince } = progress;
+      if (nonce !== sent.nonce || missingSince !== sent.missingSince) {
+        change(account, { pending: { ...sent, nonce, missingSince } });
+      }
     }
     return progress;
   };
@@ -170,15 +181,18 @@ export function useTransactions(account: Address) {
       const { asking, pending } = activityOf(account);
       // The wallet may have switched to another account while something was being prepared for this one.
       if (asking || pending || getConnection(config).address !== account) return;
-      change(account, { asking: kind, ended: null, unsent: null });
+      change(account, { asking: kind, ended: null, failed: null });
       try {
         const hash = await writeContract(config, { ...call, account, chainId: CHAIN.id, gas: GAS[kind] });
         change(account, { asking: null, pending: { kind, hash, sentAt: Date.now() } });
       } catch (error) {
-        change(account, { asking: null, unsent: { refused: isRefusal(error), text: walletProblem(error) } });
+        const failed = { refused: isRefusal(error), certain: isSurelyUnsent(error), text: walletProblem(error) };
+        change(account, { asking: null, failed });
+        // If it was sent after all, the wallet's state shows it as busy.
+        if (!failed.certain) void queryClient.invalidateQueries({ queryKey: WALLET_KEY });
       }
     },
-    [account, config],
+    [account, config, queryClient],
   );
 
   return {

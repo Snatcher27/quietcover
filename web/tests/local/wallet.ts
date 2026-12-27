@@ -8,6 +8,8 @@ import { CHAIN, RPC_URLS } from './network.ts';
 interface TestWallet {
   /** Methods the owner says no to. */
   refuses: string[];
+  /** Transactions are sent, but answered with an error. */
+  breaks: boolean;
   /** Every transaction and signature asked for. */
   asked: string[];
   switchTo: (account: string) => void;
@@ -21,6 +23,7 @@ export async function addWallet(page: Page, account: Address, { connected = true
       const listeners: Record<string, ((value: unknown) => void)[]> = {};
       const wallet: TestWallet = {
         refuses: [],
+        breaks: false,
         asked: [],
         switchTo: (next) => {
           localStorage.setItem(ACCOUNT, next);
@@ -64,6 +67,9 @@ export async function addWallet(page: Page, account: Address, { connected = true
             error?: { code: number; message: string };
           };
           if (error) throw Object.assign(new Error(error.message), { code: error.code });
+          if (wallet.breaks && method === 'eth_sendTransaction') {
+            throw Object.assign(new Error('Internal error'), { code: -32603 });
+          }
           return result;
         },
       };
@@ -81,6 +87,10 @@ export async function addWallet(page: Page, account: Address, { connected = true
       page.evaluate((all) => {
         (window as unknown as { testWallet: TestWallet }).testWallet.refuses = all;
       }, methods),
+    breakDown: () =>
+      page.evaluate(() => {
+        (window as unknown as { testWallet: TestWallet }).testWallet.breaks = true;
+      }),
     asked: () => page.evaluate(() => (window as unknown as { testWallet: TestWallet }).testWallet.asked),
     switchTo: (next: Address) =>
       page.evaluate((one) => {

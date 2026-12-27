@@ -10,7 +10,7 @@ import { Button, Compare, DemoBadge, Envelope, Loading, Notice, Sealed, Window }
 import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { amountProblem, buyerGets, costOf, investorGets, ONE, type Side } from '../lib/choice';
-import { ADDRESSES, CHAIN } from '../lib/config';
+import { ADDRESSES, CHAIN, transactionUrl } from '../lib/config';
 import { useChainNow, useRound } from '../lib/contract';
 import {
   formatAbout,
@@ -137,6 +137,7 @@ function JoinRound({ round, offset }: { round: Round; offset: number }) {
             hasOperator: false,
             joined: false,
           })}
+          closed={isConnected ? <SwitchToSee /> : <ConnectToSee />}
         >
           {isConnected ? <SwitchPanel /> : <ConnectPanel />}
         </Desk>
@@ -173,11 +174,32 @@ function Desk({
   step,
   stage = null,
   compared,
+  closed,
   children,
   ...props
-}: ChoiceProps & { now: number; step: JoinStep; stage?: Stage | null; compared?: ReactNode; children: ReactNode }) {
+}: ChoiceProps & {
+  now: number;
+  step: JoinStep;
+  stage?: Stage | null;
+  compared?: ReactNode;
+  /** What to say about this wallet once the round takes no more joins. */
+  closed: ReactNode;
+  children: ReactNode;
+}) {
   const status = statusOf(props.round, props.now);
-  if (status.tone !== 'open' && !stage) return <NoMore round={props.round} full={status.label === 'Full'} />;
+  if (status.tone !== 'open' && !stage) {
+    return (
+      <Envelope tint={props.round.id} className="envelope--single">
+        <Window className="panel">
+          <h2>{status.label === 'Full' ? 'Every place in this round is taken' : 'This round takes no more joins'}</h2>
+          {closed}
+          <p>
+            <Link to="/">Find an open round</Link>
+          </p>
+        </Window>
+      </Envelope>
+    );
+  }
   return (
     <>
       <Progress step={step} />
@@ -194,17 +216,22 @@ function Desk({
   );
 }
 
-function NoMore({ round, full }: { round: Round; full: boolean }) {
+function ConnectToSee() {
   return (
-    <Envelope tint={round.id} className="envelope--single">
-      <Window className="panel">
-        <h2>{full ? 'Every place in this round is taken' : 'This round takes no more joins'}</h2>
-        <p>This wallet has not joined it, and nothing was charged.</p>
-        <Link className="button" to="/">
-          Find an open round
-        </Link>
-      </Window>
-    </Envelope>
+    <>
+      <p>If you joined it, connect your wallet to see your position.</p>
+      <WalletButton />
+    </>
+  );
+}
+
+function SwitchToSee() {
+  const { button, problem } = useSwitchNetwork();
+  return (
+    <>
+      <p>{problem ?? 'If you joined it, switch your wallet to BNB testnet to see your position.'}</p>
+      {button}
+    </>
   );
 }
 
@@ -396,6 +423,7 @@ function WithWallet({ account, ...props }: WithWalletProps) {
   useFocusKeeper(heading, `${step ?? ''} ${stage ?? ''}`);
 
   if (!wallet || !step) {
+    const sent = tx.pending ?? tx.ended;
     return error ? (
       <Notice
         title="Your wallet’s balances could not be read"
@@ -405,7 +433,14 @@ function WithWallet({ account, ...props }: WithWalletProps) {
           </Button>
         }
       >
-        BNB testnet did not answer. Nothing was sent.
+        BNB testnet did not answer.
+        {sent && (
+          <>
+            {' '}
+            Your last transaction was sent, so do not send it again.{' '}
+            <a href={transactionUrl(sent.hash)}>See it on BscScan</a>
+          </>
+        )}
       </Notice>
     ) : (
       <Loading what="your wallet" />
@@ -418,9 +453,7 @@ function WithWallet({ account, ...props }: WithWalletProps) {
   }
 
   const working = tx.asking ?? tx.pending;
-  const panel = stage ? (
-    <Sealing stage={stage} tx={tx} heading={heading} />
-  ) : wallet.busy && !working ? (
+  const busy = wallet.busy && !working && (
     <div className="panel">
       <h2 ref={heading} tabIndex={-1}>
         Your wallet is still busy
@@ -430,6 +463,18 @@ function WithWallet({ account, ...props }: WithWalletProps) {
         This page carries on by itself when it is done. If it takes long, look at it in your wallet.
       </p>
     </div>
+  );
+  const settled = !working && (tx.failed?.certain ?? true);
+  const closed = busy || (
+    <>
+      {settled && <p>This wallet has not joined it, and nothing was charged.</p>}
+      <TransactionStatus tx={tx} />
+    </>
+  );
+  const panel = stage ? (
+    <Sealing stage={stage} tx={tx} heading={heading} />
+  ) : busy ? (
+    busy
   ) : (
     <div className="panel">
       {step === 'fund' && <FundPanel wallet={wallet} tx={tx} heading={heading} />}
@@ -451,7 +496,13 @@ function WithWallet({ account, ...props }: WithWalletProps) {
   return (
     <>
       {problemNotice}
-      <Desk {...props} step={step} stage={stage} compared={<WhoSees account={account} stage={stage} {...props} />}>
+      <Desk
+        {...props}
+        step={step}
+        stage={stage}
+        closed={closed}
+        compared={<WhoSees account={account} stage={stage} {...props} />}
+      >
         {panel}
       </Desk>
     </>
@@ -619,6 +670,7 @@ function SealPanel({ round, choice, wallet, tx, opener, join, heading }: SealPan
         </Notice>
       ) : (
         <>
+          <p>Each wallet can join a round once, and the choice cannot be changed.</p>
           <Button
             busy={working}
             onClick={() => {
