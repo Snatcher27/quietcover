@@ -1,0 +1,87 @@
+import { useRef } from 'react';
+import { HashRouter, Link, NavLink, Route, Routes } from 'react-router';
+
+import { NetworkNotice } from './components/NetworkNotice';
+import { WalletButton } from './components/WalletButton';
+import { ADDRESSES, explorerUrl, sourceUrl } from './lib/config';
+import { Rounds } from './pages/Rounds';
+
+/** Add a page here and to the routes below. */
+const NAV = [{ to: '/', label: 'Rounds' }];
+
+const CONTRACTS = [
+  { name: 'QuietCover', address: ADDRESSES.quietCover },
+  { name: 'Chainlink price source', address: ADDRESSES.chainlinkSource },
+  { name: 'Demo price', address: ADDRESSES.demoFeed },
+];
+
+function NotFound() {
+  return (
+    <div className="page section">
+      <h1>This page does not exist</h1>
+      <p>
+        <Link to="/">See the rounds</Link>
+      </p>
+    </div>
+  );
+}
+
+// Routes live after the `#`, so that reloading any of them works on every static host.
+export function App() {
+  const main = useRef<HTMLElement>(null);
+  return (
+    <HashRouter>
+      {/* A button, as a link to an id would change the route. */}
+      <button className="skip" onClick={() => main.current?.focus()}>
+        Skip to content
+      </button>
+      <header className="masthead">
+        <div className="page masthead__row">
+          <Link to="/" className="wordmark">
+            QuietCover
+          </Link>
+          <nav aria-label="Main">
+            <ul className="nav">
+              {NAV.map(({ to, label }) => (
+                <li key={to}>
+                  <NavLink to={to} end>
+                    {label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <WalletButton />
+        </div>
+      </header>
+      <main ref={main} tabIndex={-1}>
+        <NetworkNotice />
+        <Routes>
+          <Route path="/" element={<Rounds />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </main>
+      <footer className="footer">
+        <div className="page footer__row">
+          <p>
+            QuietCover is a test version on BNB testnet. Its tokens are free and worth nothing. Do not treat it as real
+            insurance.
+          </p>
+          <ul className="contracts" aria-label="Contracts">
+            {CONTRACTS.map(({ name, address }) => (
+              <li key={address}>
+                <span>{name}</span>
+                <a href={sourceUrl(address)} aria-label={`Verified source of ${name}`}>
+                  Verified source
+                </a>
+                <a href={explorerUrl(address)} aria-label={`${name} on BscScan`}>
+                  BscScan
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </footer>
+    </HashRouter>
+  );
+}

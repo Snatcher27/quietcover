@@ -10,5 +10,6 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true
-  }
+  },
+  "exclude": ["dist", "node_modules", "web"]
 }

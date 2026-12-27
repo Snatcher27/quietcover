@@ -1,0 +1,249 @@
+import { expect, test, type Page } from '@playwright/test';
+
+import { answerRpc, SOURCES, type MockState } from './mockChain.ts';
+
+const NOW = 1_800_000_000;
+const HOUR = 3_600;
+const WALLET = '0x00000000000000000000000000000000000000A1';
+
+const liveRound = { cutoff: NOW + 48 * HOUR, expiry: NOW + 96 * HOUR, participants: 4 };
+const demoRound = {
+  cutoff: NOW - 1_200,
+  expiry: NOW + 1_800,
+  source: SOURCES.demo,
+  phase: 2,
+  participants: 7,
+  lowSince: NOW - 100,
+  lastReading: NOW - 10,
+};
+
+const chain = (): MockState => ({
+  block: 1_000n,
+  time: NOW,
+  rounds: [liveRound, demoRound],
+  prices: {
+    [SOURCES.chainlink]: { price8: 99_920_070n, updatedAt: NOW - 2 * HOUR },
+    [SOURCES.demo]: { price8: 95_000_000n, updatedAt: NOW - 60 },
+  },
+});
+
+/** Sends every request to the mocked chain. While `down.now` is true, the nodes do not answer. */
+async function mock(page: Page, state: MockState, down = { now: false }) {
+  await page.route(/bsc-testnet/, async (route) => {
+    if (down.now) return route.abort();
+    const body = route.request().postDataJSON() as { id: number; method: string; params: unknown };
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { jsonrpc: '2.0', id: body.id, result: answerRpc(state, body.method, body.params) },
+    });
+  });
+}
+
+/** A wallet extension that announces itself, on Ethereum until asked to switch. */
+async function addWallet(page: Page, { refuses = false } = {}) {
+  await page.addInitScript(
+    ({ address, refuses }) => {
+      let chainId = '0x1';
+      const listeners: Record<string, ((value: unknown) => void)[]> = {};
+      const provider = {
+        on: (name: string, listener: (value: unknown) => void) => (listeners[name] ??= []).push(listener),
+        removeListener: () => undefined,
+        request: async ({ method, params }: { method: string; params?: [{ chainId: string }] }) => {
+          if (method === 'eth_requestAccounts' || method === 'wallet_requestPermissions') {
+            if (refuses) throw Object.assign(new Error('User rejected'), { code: 4001 });
+          }
+          // As real wallets do, share the address only once the person has agreed to it.
+          if (method === 'eth_accounts') return localStorage.getItem('test-wallet-allowed') ? [address] : [];
+          if (method === 'eth_requestAccounts') {
+            localStorage.setItem('test-wallet-allowed', 'yes');
+            return [address];
+          }
+          if (method === 'wallet_requestPermissions') {
+            localStorage.setItem('test-wallet-allowed', 'yes');
+            return [
+              { parentCapability: 'eth_accounts', caveats: [{ type: 'restrictReturnedAccounts', value: [address] }] },
+            ];
+          }
+          if (method === 'eth_chainId') return chainId;
+          if (method === 'wallet_switchEthereumChain') {
+            chainId = params![0].chainId;
+            listeners.chainChanged?.forEach((listener) => {
+              listener(chainId);
+            });
+            return null;
+          }
+          throw Object.assign(new Error(method), { code: 4200 });
+        },
+      };
+      const detail = Object.freeze({
+        info: { uuid: 'test', name: 'Test wallet', rdns: 'test.wallet', icon: 'data:image/svg+xml,<svg/>' },
+        provider,
+      });
+      const announce = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail }));
+      window.addEventListener('eip6963:requestProvider', announce);
+      announce();
+    },
+    { address: WALLET, refuses },
+  );
+}
+
+const round = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`^Round ${String(id)} `) });
+
+for (const width of [1280, 390]) {
+  test(`at ${String(width)} px the list loads without a wallet and never scrolls sideways`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await mock(page, chain());
+    await page.goto('/');
+
+    const live = round(page, 0);
+    await expect(live).toContainText('Pays out if USDT stays at or below $0.97 for 10 minutes');
+    await expect(live).toContainText('Open to join');
+    await expect(live).toContainText('2% of your cover');
+    await expect(live).toContainText('4 of 20');
+    await expect(live).toContainText('$0.9992007');
+    await expect(live).toContainText('Fresh. Updated 2 hours 0 minutes ago');
+    await expect(live).toContainText('This round relies on one source, Chainlink.');
+    await expect(live).not.toContainText('Demo price');
+
+    const demo = round(page, 1);
+    await expect(demo).toContainText('Cover is running');
+    await expect(demo.locator('.price')).toHaveText('$0.95Demo price');
+    await expect(demo).toContainText(/Running: low for 1 minute 4\d seconds of the 10 minutes needed\./);
+    await expect(demo.getByText('Sealed', { exact: true })).toHaveCount(2);
+
+    const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    expect(content).toBeLessThanOrEqual(view!);
+  });
+}
+
+test('a failed RPC shows a retry message, and trying again loads the rounds', async ({ page }) => {
+  const down = { now: true };
+  await mock(page, chain(), down);
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('The rounds could not be loaded');
+  await expect(page.getByRole('article')).toHaveCount(0);
+  down.now = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(round(page, 0)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('while the first answer is awaited, no numbers are shown', async ({ page }) => {
+  await page.route(/bsc-testnet/, () => undefined);
+  await page.goto('/');
+  await expect(page.getByText('Reading the rounds from BNB testnet.')).toBeVisible();
+  await expect(page.getByRole('article')).toHaveCount(0);
+});
+
+test('times follow the chain when the device clock is wrong', async ({ page }) => {
+  await page.clock.install({ time: new Date('2001-01-01T00:00:00Z') });
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(round(page, 0)).toContainText(/Joining closes in (2 days 0 hours|1 day 23 hours)\./);
+  await expect(round(page, 0)).toContainText('Fresh.');
+});
+
+test('an older answer never replaces a newer one, and a later failure keeps the rounds on show', async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW * 1000) });
+  const state = chain();
+  const down = { now: false };
+  await mock(page, state, down);
+  await page.goto('/');
+  await expect(round(page, 0)).toContainText('4 of 20');
+
+  // One refresh is three requests, one after the other.
+  let answered = 0;
+  page.on('requestfinished', (request) => (answered += request.url().includes('bsc-testnet') ? 1 : 0));
+  state.block = 990n;
+  state.rounds = [{ ...liveRound, participants: 3 }, demoRound];
+  await expect(async () => {
+    await page.clock.fastForward(15_000);
+    expect(answered).toBeGreaterThanOrEqual(3);
+  }).toPass();
+  await expect(round(page, 0)).toContainText('4 of 20');
+
+  state.block = 1_010n;
+  state.rounds = [{ ...liveRound, participants: 5 }, demoRound];
+  await expect(async () => {
+    await page.clock.fastForward(15_000);
+    await expect(round(page, 0)).toContainText('5 of 20', { timeout: 300 });
+  }).toPass();
+
+  down.now = true;
+  await expect(async () => {
+    await page.clock.fastForward(15_000);
+    await expect(page.getByRole('alert')).toContainText('BNB testnet is not answering', { timeout: 300 });
+  }).toPass();
+  await expect(round(page, 0)).toContainText('5 of 20');
+});
+
+test('says so when there are no rounds, and when none is open', async ({ page }) => {
+  const state = chain();
+  state.rounds = [];
+  await mock(page, state);
+  await page.goto('/');
+  await expect(page.getByText('There are no rounds yet.')).toBeVisible();
+  state.rounds = [demoRound];
+  await page.reload();
+  await expect(page.getByText('No round is open to join right now.')).toBeVisible();
+});
+
+test('a stale and a broken price say so, and older finished rounds wait behind a button', async ({ page }) => {
+  const state = chain();
+  state.prices[SOURCES.chainlink] = { price8: 99_920_070n, updatedAt: NOW - 30 * HOUR };
+  state.prices[SOURCES.demo] = undefined;
+  state.rounds = [liveRound, demoRound, ...Array(5).fill({ ...demoRound, phase: 5, triggered: true })];
+  await mock(page, state);
+  await page.goto('/');
+  await expect(round(page, 0)).toContainText('Out of date. Updated 1 day 6 hours ago. The limit is 1 day 2 hours');
+  await expect(round(page, 1)).toContainText('No price');
+  await expect(round(page, 1)).toContainText('Not usable.');
+  await expect(page.getByRole('article')).toHaveCount(5);
+  await page.getByRole('button', { name: 'Show 2 older rounds' }).click();
+  await expect(page.getByRole('article')).toHaveCount(7);
+});
+
+test('without a wallet installed, connecting explains what to do', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Connect wallet' }).click();
+  await expect(page.getByRole('dialog', { name: 'No wallet found in this browser' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Connect wallet' })).toBeFocused();
+});
+
+test('a wallet on another network is asked to switch, and stays connected after a reload', async ({ page }) => {
+  await addWallet(page);
+  await mock(page, chain());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Connect wallet' }).click();
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await expect(page.getByRole('button', { name: /^Your wallet, 0x0000/ })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Your wallet is on a different network');
+  await page.getByRole('button', { name: 'Switch to BNB testnet' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: /^Your wallet, 0x0000/ })).toBeVisible();
+});
+
+test('a declined connection says so', async ({ page }) => {
+  await addWallet(page, { refuses: true });
+  await mock(page, chain());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Connect wallet' }).click();
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await expect(page.getByRole('status')).toHaveText('You declined the request in your wallet. Nothing was connected.');
+});
+
+test('the keyboard reaches the content first, and an unknown route survives a reload', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Skip to content' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.goto('/#/nowhere');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'This page does not exist' })).toBeVisible();
+});

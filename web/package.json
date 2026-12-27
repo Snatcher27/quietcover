@@ -1,0 +1,42 @@
+{
+  "name": "quietcover-web",
+  "version": "0.0.0",
+  "private": true,
+  "license": "BSD-3-Clause-Clear",
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "abi": "node scripts/abi.ts",
+    "build": "npm run typecheck && vite build",
+    "build:check": "vite build --mode check",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:browser": "npm run build && playwright test --trace off",
+    "test:live": "npm run build && npm run build:check && playwright test -c playwright.live.config.ts --trace off",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "6.0.1",
+    "@tanstack/react-query": "5.108.10",
+    "@zama-fhe/react-sdk": "3.10.0",
+    "@zama-fhe/sdk": "3.10.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.5",
+    "viem": "2.58.15",
+    "wagmi": "3.7.12"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}
