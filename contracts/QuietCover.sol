@@ -104,6 +104,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     error TooFewParticipants();
     error PoolTooLarge();
     error InvalidSchedule();
+    error TimerTooLong();
     error InvalidSources();
     error InvalidTrigger();
     error InvalidPrice(IPriceSource source);
@@ -136,6 +137,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         if (uint256(t.maxAmount) * t.maxParticipants > MAX_POOL) revert PoolTooLarge();
         if (t.cutoff <= block.timestamp || t.expiry <= t.cutoff) revert InvalidSchedule();
         if (t.lowFor == 0 || t.maxGap == 0) revert InvalidSchedule();
+        // Readings are taken from the cutoff at the earliest and before expiry.
+        if (t.lowFor >= t.expiry - t.cutoff) revert TimerTooLong();
         if (t.triggerPrice8 == 0) revert InvalidTrigger();
         _checkSources(t.sources, t.maxAges);
 

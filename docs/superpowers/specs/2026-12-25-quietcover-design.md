@@ -101,7 +101,7 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 | Totals published at settlement | Encrypted long division; totals are never decrypted |
 | Rejections let someone probe the pool | No rejections; proportional fill, one entry per address, result only after cutoff |
 | Unfunded buyers counted toward the minimum | Count is encrypted and includes only paid positions |
-| One price source decides everything | All sources must agree and be fresh |
+| One price source decides everything | A round can name up to 3 sources, which must all agree and be fresh. The live round uses Chainlink alone: Pyth was dropped because its data now needs an API key |
 | Two low readings could hide a recovery between them | Maximum gap between readings, plus a bot |
 | Wrapping exposes an exact amount | Site offers fixed sizes (100, 1,000, 10,000) so wraps look alike |
 
@@ -132,9 +132,13 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 - Get test money and wrap it, without leaving the site.
 - Every wait and failure has a plain message: wrong network, rejected signature, decryption delayed.
 
-**Price sources.** The live round uses Chainlink USDT/USD, plus Pyth USDT/USD if check 4 passes. Chainlink's last
-update was over 9 hours old when checked, so its stale limit must follow its documented update interval. The
-trigger demo always uses `DemoPriceFeed`, clearly labelled.
+**Price sources.** The live round uses Chainlink USDT/USD alone. The contract supports up to 3 sources per
+round, and all of them must agree. Pyth was dropped because its data service now needs an API key, so an update
+could not be verified on testnet. Chainlink's last update was over 9 hours old when checked, so its stale limit
+must follow its documented update interval. The trigger demo always uses `DemoPriceFeed`, clearly labelled.
+
+The timer counts readings, not new publications: while a price is within its stale limit, the same publication
+counts again at every reading.
 
 ## Verified on 25 December 2026
 
@@ -143,8 +147,8 @@ trigger demo always uses `DemoPriceFeed`, clearly labelled.
 - That token answers on chain 97 (symbol, decimals, operator lookup).
 - Chainlink USDT/USD `0xEca2605f0BCF2BA5966372C99837b1F182d3D620` is live on chain 97: 0.99938, updated 24 December 22:12 UTC.
 
-- Pyth contract `0x5744Cbf430D99456a0A8771208b674F27f8EF0Fb` answers for USDT/USD, but its stored price dates from July 2026.
-  Pyth prices must be delivered with the transaction.
+- Pyth is not used: contract `0x5744Cbf430D99456a0A8771208b674F27f8EF0Fb` answers for USDT/USD, but its stored
+  price dates from July 2026, and fetching a fresh one now needs an API key (checked 27 December 2026).
 - Live limits on chain 97: 20,000,000 per transaction, 5,000,000 in sequence.
 
 ## Not verified; check first, in this order
@@ -153,9 +157,9 @@ trigger demo always uses `DemoPriceFeed`, clearly labelled.
    together, use only the token interface.
 2. Join, cutoff and settle fit the computation limits with reasonable gas, measured on testnet.
 3. cUSDCMock operator approval works as expected on testnet.
-4. Encryption and decryption work in a browser with a connected wallet. A fresh Pyth price can be delivered on testnet.
+4. Encryption and decryption work in a browser with a connected wallet.
 
-If 2 fails, split the division across transactions. If Pyth fails, the live round uses Chainlink alone and says so.
+If 2 fails, split the division across transactions. The live round uses Chainlink alone and says so.
 
 ## Testing
 
@@ -171,7 +175,7 @@ If 2 fails, split the division across transactions. If Pyth fails, the live roun
 1. Checks 1 to 4. 2. Contracts and tests. 3. Testnet run. 4. Website.
 5. Polish, public hosting, README with the limits above. 6. Video, X post, submission. Finish by 12 January.
 
-If time runs short, cut Pyth first, then the live-feed round. Never cut the public view, tests, or testnet run.
+If time runs short, cut the live-feed round first. Never cut the public view, tests, or testnet run.
 
 ## Needed from the user
 

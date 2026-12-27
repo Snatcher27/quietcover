@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { padHex, type Address } from 'viem';
+import type { Address } from 'viem';
 
 import {
   chainTime,
@@ -24,7 +24,6 @@ const HIGH = 99_000_000n;
 const LOW_FOR = 60;
 const MAX_GAP = 30;
 const MAX_AGE = 300;
-const PRICE_ID = padHex('0x01', { size: 32 });
 
 void describe('QuietCover price trigger', async function () {
   const wallets = await viem.getWalletClients();
@@ -330,57 +329,19 @@ void describe('QuietCover price trigger', async function () {
     });
   });
 
-  void describe('PythSource', () => {
-    async function pyth() {
-      const oracle = await viem.deployContract('TestPyth');
-      const adapter = await viem.deployContract('PythSource', [oracle.address, PRICE_ID]);
-      return { oracle, adapter };
-    }
-
-    // [price, exponent, the price with 8 decimals]
-    const cases: [bigint, number, bigint][] = [
-      [95_000_000n, -8, 95_000_000n],
-      [1n, 0, 100_000_000n],
-      [95n, -2, 95_000_000n],
-      [950_000_000_000_000_000n, -18, 95_000_000n],
-      [950_000_000_000_000_001n, -18, 95_000_001n],
-      [950_000_001n, -9, 95_000_001n],
-      [0n, -8, 0n],
-      [-95_000_000n, -8, 0n],
-    ];
-    for (const [price, expo, price8] of cases) {
-      void it(`turns ${String(price)} with exponent ${String(expo)} into ${String(price8)}`, async () => {
-        const { oracle, adapter } = await pyth();
-        await oracle.write.set([PRICE_ID, price, expo, 1_234n]);
-
-        assert.deepEqual(await adapter.read.read(), [price8, 1_234n]);
-        assert.equal(await adapter.read.isDemo(), false);
-      });
-    }
-
-    for (const expo of [1, -19]) {
-      void it(`reverts for exponent ${String(expo)}`, async () => {
-        const { oracle, adapter } = await pyth();
-        await oracle.write.set([PRICE_ID, 1n, expo, 1n]);
-
-        await viem.assertions.revertWithCustomError(adapter.read.read(), adapter, 'UnsupportedDecimals');
-      });
-    }
-  });
-
-  void describe('a round on Chainlink and Pyth', () => {
-    async function bothFeeds() {
+  void describe('a round on three kinds of source', () => {
+    async function threeSources() {
       const feed = await viem.deployContract('TestChainlinkFeed', [8]);
-      const oracle = await viem.deployContract('TestPyth');
       const chainlink = await viem.deployContract('ChainlinkSource', [feed.address]);
-      const pythSource = await viem.deployContract('PythSource', [oracle.address, PRICE_ID]);
-      const id = await activeRound([chainlink.address, pythSource.address]);
+      const demo = await viem.deployContract('DemoPriceFeed', ['Demo USDT/USD']);
+      const id = await activeRound([chainlink.address, demo.address, source.address]);
 
-      /** Publishes both prices now and reads them at `time`. */
-      async function read(time: number, chainlinkPrice: bigint, pythPrice: bigint) {
+      /** Publishes all three prices and reads them at `time`. */
+      async function read(time: number, chainlinkPrice: bigint, demoPrice: bigint, otherPrice: bigint) {
         const now = BigInt(await chainTime());
         await feed.write.set([chainlinkPrice, now]);
-        await oracle.write.set([PRICE_ID, pythPrice, -8, now]);
+        await demo.write.setPrice([demoPrice]);
+        await source.write.set([otherPrice, now]);
         await setNextBlockTime(time);
         await cover.write.observe([id]);
         return state(id);
@@ -388,21 +349,22 @@ void describe('QuietCover price trigger', async function () {
       return { read };
     }
 
-    void it('triggers when both stay at the trigger', async () => {
-      const { read } = await bothFeeds();
+    void it('is low only when all three are, and then triggers', async () => {
+      const { read } = await threeSources();
       const t = await soon();
 
-      assert.equal((await read(t, TRIGGER, TRIGGER + 1n)).lowSince, 0);
-      assert.equal((await read(t + 10, TRIGGER, TRIGGER)).lowSince, t + 10);
-      await read(t + 40, TRIGGER, TRIGGER);
-      assert.equal((await read(t + 70, TRIGGER, TRIGGER)).phase, TRIGGERED);
+      assert.equal((await read(t, TRIGGER + 1n, LOW, LOW)).lowSince, 0);
+      assert.equal((await read(t + 10, LOW, TRIGGER + 1n, LOW)).lowSince, 0);
+      assert.equal((await read(t + 20, LOW, LOW, TRIGGER + 1n)).lowSince, 0);
+      assert.equal((await read(t + 30, TRIGGER, TRIGGER, TRIGGER)).lowSince, t + 30);
+      await read(t + 60, TRIGGER, TRIGGER, TRIGGER);
+      assert.equal((await read(t + 90, TRIGGER, TRIGGER, TRIGGER)).phase, TRIGGERED);
     });
 
-    void it('reverts for a negative price from either one', async () => {
-      const { read } = await bothFeeds();
+    void it('reverts for a negative price from the Chainlink feed', async () => {
+      const { read } = await threeSources();
 
-      await viem.assertions.revertWithCustomError(read(await soon(), -1n, LOW), cover, 'InvalidPrice');
-      await viem.assertions.revertWithCustomError(read(await soon(), LOW, -1n), cover, 'InvalidPrice');
+      await viem.assertions.revertWithCustomError(read(await soon(), -1n, LOW, LOW), cover, 'InvalidPrice');
     });
   });
 });

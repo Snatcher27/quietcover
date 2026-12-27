@@ -318,6 +318,12 @@ void describe('QuietCover rounds and joining', async function () {
       ]);
     });
 
+    void it('accepts a timer one second shorter than the time from cutoff to expiry', async () => {
+      const terms = await roundTerms(source);
+
+      await cover.write.createRound([{ ...terms, lowFor: terms.expiry - terms.cutoff - 1 }]);
+    });
+
     void it('accepts the largest allowed values', async () => {
       await cover.write.createRound([
         { ...(await roundTerms(source)), maxAmount: 2n ** 46n, maxParticipants: 8, rateBps: 1_000 },
@@ -340,6 +346,7 @@ void describe('QuietCover rounds and joining', async function () {
       | 'InvalidSources'
       | 'InvalidTrigger'
       | 'PoolTooLarge'
+      | 'TimerTooLong'
       | 'TooFewParticipants';
     const fourSources = others.slice(0, 4);
     const invalid: [string, (terms: Terms) => Partial<Terms>, ErrorName][] = [
@@ -352,6 +359,11 @@ void describe('QuietCover rounds and joining', async function () {
       ['the smallest premium is below one unit', () => ({ minAmount: 49n }), 'InvalidAmounts'],
       ['the trigger is zero', () => ({ triggerPrice8: 0n }), 'InvalidTrigger'],
       ['the price need not stay low for any time', () => ({ lowFor: 0 }), 'InvalidSchedule'],
+      [
+        'the price must stay low as long as the round can be active',
+        (t) => ({ lowFor: t.expiry - t.cutoff }),
+        'TimerTooLong',
+      ],
       ['no gap between readings is allowed', () => ({ maxGap: 0 }), 'InvalidSchedule'],
       ['there are fewer than 6 participants', () => ({ maxParticipants: 5 }), 'TooFewParticipants'],
       ['expiry is not after cutoff', (t) => ({ expiry: t.cutoff }), 'InvalidSchedule'],
