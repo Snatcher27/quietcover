@@ -126,7 +126,8 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   about 1/2^14. When amounts are round numbers, that alone can be enough to work out likely totals. A partly filled
   buyer learns the share filled. Someone controlling every other address could estimate the last person's amount.
 - Address minimums do not prove different people.
-- Money is locked until settlement. The Chainlink round runs 7 days from opening to the end of cover, and demo rounds a few hours at most.
+- Money is locked until settlement. The first Chainlink round runs 7 days from opening to the end of cover, and demo
+  rounds a few hours at most. A further Chainlink round runs as long as it is opened for.
 - Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
   shows source health.
 - The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
@@ -200,6 +201,21 @@ Each pre-joined buyer asks 100 to 4,600 and each investor gives 8,000 to 10,000,
 full (at most 23,800 asked against at least 24,000). The amounts are drawn with HMAC-SHA256 over chain, contract,
 round and seat, keyed by a secret derived from the deployer key: a resumed run finds the same ones, and nobody
 without the key can compute them. Money is wrapped in fixed sums, as wrapping is public.
+
+**Further rounds.** `node scripts/deploy.ts chainlink-round <joining days> <term days>` opens another round on the
+Chainlink price with the live round's other terms, and lists it under `chainlinkRounds` in the deployment file. The
+site reads rounds from the contract, so it shows each of them, newest first and before the demo rounds.
+`node scripts/visitor.ts join <round> [--investor-first]` puts the same six test wallets into any open round whose
+terms fit them: a rate of at most 2%, amounts from 100 to 10,000 tokens allowed, and places for those not yet in.
+
+The contract needs no reading while the price is above the trigger: settling at expiry needs only the time. A reading
+is needed when the price is low, to start the timer, keep it running and trigger. The keeper does not wait for that:
+while it runs, it reads every half of the allowed gap, which is 24 readings a day and about 0.00013 tBNB at 0.1 gwei
+in a Chainlink round. `keeper.ts once` reads each active round at most once. Without a keeper, anyone can read on the
+site, but a fall of the price that nobody reads pays nothing.
+
+A wallet's permission for the contract to move its test money lasts 30 days from when the scripts give it, and is
+needed only to join. The scripts give it again once it has run out. Settling and collecting have no deadline.
 
 The scripts that send from the deployer account take one lock per account and chain, kept in the user's home,
 so only one of a user's runs on a machine goes at a time (a second exits with code 75). `maintain` always serves

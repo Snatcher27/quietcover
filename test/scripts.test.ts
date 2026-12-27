@@ -7,7 +7,7 @@ import { parseEther, type Address } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
-import { createDemoRound, deploy, readDeployment } from '../scripts/deploy.ts';
+import { createChainlinkRound, createDemoRound, deploy, readDeployment } from '../scripts/deploy.ts';
 import {
   cancelStuck,
   keeperTick,
@@ -71,6 +71,52 @@ void describe('scripts', async function () {
       const cover = await viem.getContractAt('QuietCover', quietCover);
       const [terms] = await cover.read.getRound([2n]);
       assert.deepEqual(terms.sources, [publicDemoFeed]);
+    });
+
+    void it('opens further rounds on the Chainlink price, on the live terms, without touching the live one', async () => {
+      const { context, options, account } = await setup();
+      const first = await deploy(context('deploy.json'), options);
+      const cover = await viem.getContractAt('QuietCover', first.quietCover);
+      const [live] = await cover.read.getRound([0n]);
+
+      assert.equal(await createChainlinkRound(context('deploy.json'), options.path, 3, 30), 2);
+      const [terms] = await cover.read.getRound([2n]);
+      const { cutoff, expiry, ...rest } = terms;
+      const { cutoff: _, expiry: __, ...liveRest } = live;
+      assert.deepEqual(rest, liveRest);
+      const left = cutoff - (await chainTime());
+      assert.ok(left > 3 * 86_400 - 60 && left <= 3 * 86_400, String(left));
+      assert.equal(expiry - cutoff, 30 * 86_400);
+      assert.deepEqual(readDeployment(options.path), { ...first, chainlinkRounds: [2] });
+
+      assert.equal(await createChainlinkRound(context('deploy.json'), options.path, 1, 7), 3);
+      assert.deepEqual(readDeployment(options.path).chainlinkRounds, [2, 3]);
+
+      // A run that stopped before recording its round records the same one, and sends nothing.
+      writeFileSync(options.path, JSON.stringify({ ...first, chainlinkRounds: [2] }));
+      const sent = await transactions(account.address);
+      assert.equal(await createChainlinkRound(context('deploy.json'), options.path, 1, 7), 3);
+      assert.equal(await transactions(account.address), sent);
+    });
+
+    void it('opens no further Chainlink round on a stale price or for a number of days out of range', async () => {
+      const { context, options, chainlink, account } = await setup();
+      await deploy(context('deploy.json'), options);
+      const sent = await transactions(account.address);
+      const open = (joining: number, term: number) =>
+        createChainlinkRound(context('deploy.json'), options.path, joining, term);
+
+      for (const [joining, term] of [
+        [0, 30],
+        [3, 0],
+        [3, 366],
+        [1.5, 30],
+      ] as const) {
+        await assert.rejects(open(joining, term), /whole days, 1 to 365/);
+      }
+      await chainlink.write.set([99_920_000n, BigInt((await chainTime()) - 27 * 3600)]);
+      await assert.rejects(open(3, 30), /Chainlink price is not usable/);
+      assert.equal(await transactions(account.address), sent);
     });
 
     void it('adds the public demo feed to an earlier deployment, sending nothing else', async () => {

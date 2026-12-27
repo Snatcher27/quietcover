@@ -1,9 +1,12 @@
 // Deploys the contracts and creates rounds, recording them in the deployment file.
 // Run: node scripts/deploy.ts                      deploy, one live round and one demo round
 //      node scripts/deploy.ts demo-round           another short demo round
+//      node scripts/deploy.ts chainlink-round <joining days> <term days>
+//                                                  another round on the Chainlink price only
 //      node scripts/deploy.ts demo-price <price>   set the price of the owner's demo feed, such as 0.95
 import { fileURLToPath } from 'node:url';
 import {
+  type ContractFunctionArgs,
   encodeDeployData,
   encodeFunctionData,
   getAddress,
@@ -37,6 +40,8 @@ export interface Deployment {
   underlying: Address;
   demoRounds: number[];
   liveRound: number;
+  /** Further rounds on the Chainlink price, opened after the live one. */
+  chainlinkRounds?: number[];
 }
 
 /** How long joining and the rest of a round last, in seconds, and its limits. */
@@ -80,7 +85,7 @@ const PUBLIC_FEED_LABEL = 'Demo USDT/USD, anyone can lower it';
 export const UNIT = 1_000_000n;
 export const PEG = 100_000_000n;
 const TRIGGER = 97_000_000n;
-const RATE_BPS = 200;
+export const RATE_BPS = 200;
 
 export function deploymentPath(env = process.env): string {
   return env.DEPLOYMENT_FILE ?? fileURLToPath(new URL('../deployments/97.json', import.meta.url));
@@ -182,7 +187,6 @@ export async function createRound(
   plan: RoundPlan,
   name: string,
 ): Promise<number> {
-  const { abi } = artifact('QuietCover');
   const cutoff = (await chainNow(context)) + plan.join;
   const terms = {
     coin: 'USDT',
@@ -198,6 +202,13 @@ export async function createRound(
     sources: [source],
     maxAges: [plan.maxAge],
   };
+  return sendRound(context, cover, terms, name);
+}
+
+type Terms = ContractFunctionArgs<ReturnType<typeof artifact<'QuietCover'>>['abi'], 'nonpayable', 'createRound'>[0];
+
+async function sendRound(context: Context, cover: Address, terms: Terms, name: string): Promise<number> {
+  const { abi } = artifact('QuietCover');
   const data = encodeFunctionData({ abi, functionName: 'createRound', args: [terms] });
   const receipt = await context.sender.send(name, context.account, { to: cover, data });
   const [created] = parseEventLogs({ abi, logs: receipt.logs, eventName: 'RoundCreated' });
@@ -264,6 +275,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
   if (quietCover.deployed) {
     // Rounds recorded for an earlier contract do not exist in this one.
     delete file.liveRound;
+    delete file.chainlinkRounds;
     await save({ demoRounds: [] });
   }
   await save({ quietCover: quietCover.address });
@@ -277,6 +289,46 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
   }
   if (!file.demoRounds?.length) await createDemoRound(context, path, demo);
   return requireDeployment(path);
+}
+
+/** The most days of joining, or of cover, that a further round may have. Money is locked that long. */
+const MOST_DAYS = 365;
+
+/**
+ * Creates another round on the Chainlink price only, with the live round's terms except for how long
+ * joining and the cover after it last.
+ */
+export async function createChainlinkRound(
+  context: Context,
+  path: string,
+  joinDays: number,
+  termDays: number,
+): Promise<number> {
+  for (const days of [joinDays, termDays]) {
+    if (!Number.isInteger(days) || days < 1 || days > MOST_DAYS) {
+      throw new Error(`joining and the term are given in whole days, 1 to ${String(MOST_DAYS)}`);
+    }
+  }
+  const file = requireDeployment(path);
+  const { quietCover, chainlinkSource, liveRound, chainlinkRounds = [] } = file;
+  const [live] = await context.sender.read((at) =>
+    context.publicClient.readContract({
+      address: quietCover,
+      abi: artifact('QuietCover').abi,
+      functionName: 'getRound',
+      args: [BigInt(liveRound)],
+      ...at,
+    }),
+  );
+  const [maxAge] = live.maxAges;
+  await checkSource(context, chainlinkSource, maxAge, 'The Chainlink price');
+  const cutoff = (await chainNow(context)) + joinDays * 86_400;
+  const expiry = cutoff + termDays * 86_400;
+  const terms = { ...live, cutoff, expiry, sources: [chainlinkSource], maxAges: [maxAge] };
+  const name = `create chainlink round ${String(chainlinkRounds.length)} of ${quietCover}`;
+  const id = await sendRound(context, quietCover, terms, name);
+  await writeCommittedJson(path, { ...file, chainlinkRounds: [...chainlinkRounds, id] });
+  return id;
 }
 
 /** Creates a short round on the public demo feed. */
@@ -294,12 +346,27 @@ export async function createDemoRound(context: Context, path: string, plan: Roun
 
 if (import.meta.main) {
   cli(async () => {
-    const [command, value] = process.argv.slice(2);
+    const [command, value, days] = process.argv.slice(2);
     const path = deploymentPath();
     const context = liveContext(`${path}.deploy-journal.json`);
     if (command === 'demo-round') {
       await context.sender.recover();
       context.log(`demo round ${String(await createDemoRound(context, path))}`);
+    } else if (command === 'chainlink-round') {
+      if (!/^\d+$/.test(value) || !/^\d+$/.test(days)) {
+        throw new Error('usage: node scripts/deploy.ts chainlink-round <joining days> <term days>');
+      }
+      await context.sender.recover();
+      const id = await createChainlinkRound(context, path, Number(value), Number(days));
+      const [terms] = await context.publicClient.readContract({
+        address: requireDeployment(path).quietCover,
+        abi: artifact('QuietCover').abi,
+        functionName: 'getRound',
+        args: [BigInt(id)],
+      });
+      // A run that finishes what a stopped one began gets that one's times, not those just asked for.
+      const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+      context.log(`round ${String(id)}: joining until ${at(terms.cutoff)}, cover until ${at(terms.expiry)}`);
     } else if (command === 'demo-price') {
       if (!/^\d+(\.\d{1,8})?$/.test(value)) throw new Error('usage: node scripts/deploy.ts demo-price <price>');
       await context.sender.recover();

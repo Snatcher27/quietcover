@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { decodeFunctionData, keccak256, parseAbi, toHex, type Address, type Hex } from 'viem';
+import { decodeFunctionData, encodeFunctionData, keccak256, parseAbi, toHex, type Address, type Hex } from 'viem';
 
+import { artifact } from '../scripts/chain.ts';
 import { deploy } from '../scripts/deploy.ts';
 import { keepOnce, PHASE, readRound } from '../scripts/keeper.ts';
 import { loadParticipants } from '../scripts/rehearsal.ts';
-import { maintain, visitorAmounts, visitorRound, type VisitorOptions } from '../scripts/visitor.ts';
+import { joinOpenRound, maintain, visitorAmounts, visitorRound, type VisitorOptions } from '../scripts/visitor.ts';
 import {
   chainTime,
   collect,
@@ -405,5 +406,102 @@ void describe('visitor rounds', async function () {
     assert.equal((await readRound(made.keeper(), 2n)).participants, 12);
 
     assert.equal(await visitorRound(made.options()), 3);
+  });
+
+  /** The names of our wallets' joins, in the order they were confirmed. */
+  const joins = (made: Awaited<ReturnType<typeof prepared>>) => made.names().filter((name) => name.startsWith('join'));
+
+  /** A further round like the live one, with `change` to its terms. */
+  async function further(made: Awaited<ReturnType<typeof prepared>>, change: Record<string, number | bigint>) {
+    const [live] = await made.cover.read.getRound([0n]);
+    const cutoff = (await chainTime()) + 3600;
+    const terms = { ...live, cutoff, expiry: cutoff + 24 * 3600, ...change };
+    const data = encodeFunctionData({ abi: artifact('QuietCover').abi, functionName: 'createRound', args: [terms] });
+    const id = await made.cover.read.roundCount();
+    const { sender, account } = made.context('owner.json');
+    await sender.send(`create ${String(id)}`, account, { to: made.cover.address, data });
+    return id;
+  }
+
+  void it('joins the live round with our six wallets, and sends nothing when run again', async () => {
+    const made = await prepared();
+    await joinOpenRound({ ...made.options(), id: 0n });
+
+    const round = await readRound(made.keeper(), 0n);
+    assert.deepEqual([round.phase, round.participants], [PHASE.joining, 6]);
+    assert.deepEqual(await amounts(made, 0n), expected(made, 0n));
+    const seats = made.wallets();
+    assert.deepEqual(
+      joins(made),
+      [0, 1, 2, 3, 4, 5].map((seat) => `join round 0 as ${seats[seat].address}`),
+    );
+
+    const sent = await transactions(made.account.address);
+    await joinOpenRound({ ...made.options(), id: 0n });
+    assert.equal(await transactions(made.account.address), sent);
+    assert.equal(joins(made).length, 6);
+  });
+
+  void it('lets an investor join first if asked, with the same amounts', async () => {
+    const made = await prepared();
+    await joinOpenRound({ ...made.options(), id: 0n, investorFirst: true });
+
+    const seats = made.wallets();
+    assert.deepEqual(
+      joins(made),
+      [3, 0, 1, 2, 4, 5].map((seat) => `join round 0 as ${seats[seat].address}`),
+    );
+    assert.deepEqual(await amounts(made, 0n), expected(made, 0n));
+  });
+
+  void it('finishes joining that a stopped run left, even with little time left', async () => {
+    const made = await prepared();
+    const stopped = made.options({ zama: failingAt(3) });
+    await assert.rejects(joinOpenRound({ ...stopped, id: 0n, investorFirst: true }), /connection lost/);
+    const { cutoff } = await readRound(made.keeper(), 0n);
+    await increaseTime(cutoff - 600 - (await chainTime()));
+
+    await joinOpenRound({ ...made.options(), id: 0n, investorFirst: true });
+    assert.equal((await readRound(made.keeper(), 0n)).participants, 6);
+    assert.equal(joins(made).length, 6);
+    assert.equal(new Set(joins(made)).size, 6);
+    assert.deepEqual(await amounts(made, 0n), expected(made, 0n));
+  });
+
+  void it('refuses a round our wallets cannot take part in, saying why, before sending anything', async () => {
+    const made = await prepared();
+    const dear = await further(made, { rateBps: 300 });
+    const small = await further(made, { maxAmount: 5_000n * UNIT });
+    const large = await further(made, { minAmount: 500n * UNIT });
+    const taken = await further(made, { maxParticipants: 6 });
+    const plain = await further(made, {});
+    const token = await viem.getContractAt('TestWrapper', made.token.address);
+    await token.write.setOperator([made.cover.address, 2 ** 48 - 1], { account: visitor });
+    await joinRound(made.cover, taken, visitor, true, UNIT);
+    await joinRound(made.cover, 0n, visitor, true, UNIT);
+    const sent = await transactions(made.account.address);
+    const refuses = (id: bigint, reason: RegExp, investorFirst = false) =>
+      assert.rejects(joinOpenRound({ ...made.options(), id, investorFirst }), reason);
+
+    await refuses(99n, /there is no round 99/);
+    await refuses(dear, /rate of 300/);
+    await refuses(small, /at most 5000 tokens.*up to 10000/);
+    await refuses(large, /at least 500 tokens.*as little as 100/);
+    await refuses(taken, /5 places left and 6 of our wallets/);
+    await refuses(0n, /already has 1 participant, so an investor cannot join first/, true);
+    await increaseTime(3600 - 600);
+    await refuses(plain, /less than 900 s left to join/);
+    await increaseTime(600);
+    await refuses(plain, /is not open to join/);
+    assert.equal(await transactions(made.account.address), sent);
+  });
+
+  void it('joins no round it could not pay to see through', async () => {
+    const made = await prepared();
+    const sent = await transactions(made.account.address);
+    const short = made.context('visitor.json', 10_000_000n * price, steady);
+
+    await assert.rejects(joinOpenRound({ ...made.options(short), id: 0n }), /MAX_SPEND_BNB.*not joining/);
+    assert.equal(await transactions(made.account.address), sent);
   });
 });

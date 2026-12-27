@@ -1,12 +1,14 @@
 // Demo rounds for a visitor who comes alone: each is joined beforehand by 3 buyers and 3 investors
-// from our test wallets, so that the visitor is the seventh. Safe to run again after a failure.
+// from our test wallets, so that the visitor is the seventh. The same six can join any other open
+// round that fits them. Safe to run again after a failure.
 // Their amounts are drawn from the signing key, so a second run finds the same ones, and are never
 // written down here.
 // Run: node scripts/visitor.ts visitor-round                 finish the unfinished round, or open one
 //      node scripts/visitor.ts maintain [rounds to keep open, 1]   also do what the keeper would
-// Both take --join <minutes> (60), --term <minutes> (120) and --daily <rounds a day> (8), and need
-// REHEARSAL_KEYS_FILE, outside the repository. The exit code is 1 if anything could not be done, and
-// 75 if another run holds the account's lock.
+//      node scripts/visitor.ts join <round> [--investor-first]     join an open round with our six
+// The first two take --join <minutes> (60), --term <minutes> (120) and --daily <rounds a day> (8).
+// All need REHEARSAL_KEYS_FILE, outside the repository. The exit code is 1 if anything could not be
+// done, and 75 if another run holds the account's lock.
 import { createHmac } from 'node:crypto';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -22,7 +24,7 @@ import {
   SpendCapError,
   type Context,
 } from './chain.ts';
-import { createRound, DEMO, deploymentPath, requireDeployment, UNIT, type Deployment } from './deploy.ts';
+import { createRound, DEMO, deploymentPath, RATE_BPS, requireDeployment, UNIT, type Deployment } from './deploy.ts';
 import { finishedRounds, keepOnce, PHASE, readRound, roundCount, sleep } from './keeper.ts';
 import { loadParticipants, testWallets, type Participant } from './rehearsal.ts';
 import { bscTestnetZama, type Zama } from './zama.ts';
@@ -123,9 +125,14 @@ function setUp(options: VisitorOptions) {
     });
   const fund = (who: readonly Participant[]) => wallets.prepare(atMost(who), TOP_UP_ROUNDS);
 
-  async function fill(n: number, id: bigint): Promise<number> {
+  /** Our six, each with what it asks or gives in this round. */
+  async function seated(id: bigint): Promise<Participant[]> {
     const amounts = visitorAmounts(secret, await publicClient.getChainId(), cover, id);
-    const participants = seats().map((who, i) => ({ ...who, amount: amounts[i] }));
+    return seats().map((who, i) => ({ ...who, amount: amounts[i] }));
+  }
+
+  async function fill(n: number, id: bigint): Promise<number> {
+    const participants = await seated(id);
     await wallets.joinRound(id, participants, { fund });
     if ((await wallets.missing(id, participants)).length > 0) {
       throw new Error(`visitor round ${String(id)} closed before it was filled`);
@@ -154,6 +161,21 @@ function setUp(options: VisitorOptions) {
     return undefined;
   }
 
+  /** Stops, saying `refusal`, unless the cap and the wallet both cover `gas` and a quarter more. */
+  async function checkAfford(gas: bigint, what: string, refusal: string): Promise<void> {
+    // A quarter more, as transactions are sent with.
+    const needed = ((gas * 5n) / 4n) * (await publicClient.getGasPrice());
+    const balance = await sender.read((at) => publicClient.getBalance({ address: account.address, ...at }));
+    for (const [left, where] of [
+      [sender.remaining(), 'MAX_SPEND_BNB leaves'],
+      [balance, 'the wallet holds'],
+    ] as const) {
+      if (left < needed) {
+        throw new Error(`${where} ${formatEther(left)} BNB, and ${what} may need ${formatEther(needed)}: ${refusal}`);
+      }
+    }
+  }
+
   /**
    * Stops unless one more round may be opened: within the day's limit, and with enough left, both
    * under the cap and in the wallet, to open it and to see it and every unfinished round through.
@@ -170,20 +192,7 @@ function setUp(options: VisitorOptions) {
       if (round.phase === PHASE.cancelled || round.phase === PHASE.settled) continue;
       gas += END_GAS + readings(Math.max(now, round.cutoff), round.expiry, round.maxGap);
     }
-    // A quarter more, as transactions are sent with.
-    const needed = ((gas * 5n) / 4n) * (await publicClient.getGasPrice());
-    const balance = await sender.read((at) => publicClient.getBalance({ address: account.address, ...at }));
-    for (const [left, where] of [
-      [sender.remaining(), 'MAX_SPEND_BNB leaves'],
-      [balance, 'the wallet holds'],
-    ] as const) {
-      if (left < needed) {
-        throw new Error(
-          `${where} ${formatEther(left)} BNB, and a new round with those unfinished may need ` +
-            `${formatEther(needed)}: no new visitor round`,
-        );
-      }
-    }
+    await checkAfford(gas, 'a new round with those unfinished', 'no new visitor round');
     return opened;
   }
 
@@ -225,13 +234,75 @@ function setUp(options: VisitorOptions) {
     ).length;
   }
 
-  return { context, finishPending, createAndFill, openRounds };
+  /** Joins an open round that was made for others, or finishes doing so. */
+  async function joinExisting(id: bigint, investorFirst: boolean): Promise<void> {
+    await sender.recover();
+    const name = `round ${String(id)}`;
+    if (id >= (await roundCount(context))) throw new Error(`there is no ${name}`);
+    let participants = await seated(id);
+    const waiting = (await wallets.missing(id, participants)).length;
+    if (waiting === 0) {
+      log(`our wallets are all in ${name} already`);
+      return;
+    }
+
+    const round = await readRound(context, id);
+    const now = await chainNow(context);
+    if (round.phase !== PHASE.joining || now >= round.cutoff) throw new Error(`${name} is not open to join`);
+    const tokens = (value: bigint) => String(value / UNIT);
+    // Each wallet is given money for the premium at this rate, and a join that lacks it counts for nothing.
+    if (round.rateBps > RATE_BPS) {
+      throw new Error(`${name} has a rate of ${String(round.rateBps)} bps, above the ${String(RATE_BPS)} paid for`);
+    }
+    // Judged by the ranges, so that a refusal says nothing about what was drawn.
+    if (round.minAmount > BUYER.least * UNIT) {
+      const least = `takes at least ${tokens(round.minAmount)} tokens`;
+      throw new Error(`${name} ${least}, and our buyers ask as little as ${tokens(BUYER.least * UNIT)}`);
+    }
+    if (round.maxAmount < INVESTOR.most * UNIT) {
+      const most = `takes at most ${tokens(round.maxAmount)} tokens`;
+      throw new Error(`${name} ${most}, and our investors give up to ${tokens(INVESTOR.most * UNIT)}`);
+    }
+    const free = round.maxParticipants - round.participants;
+    if (free < waiting) {
+      throw new Error(`${name} has ${String(free)} places left and ${String(waiting)} of our wallets need one`);
+    }
+    // Once some of ours are in, the rest join for as long as they can.
+    if (waiting === SEATS) {
+      if (round.cutoff - now < MIN_JOIN) {
+        throw new Error(`${name} has less than ${String(MIN_JOIN)} s left to join`);
+      }
+      if (investorFirst && round.participants > 0) {
+        const others = `${String(round.participants)} participant${round.participants > 1 ? 's' : ''}`;
+        throw new Error(`${name} already has ${others}, so an investor cannot join first`);
+      }
+      await checkAfford(OPEN_GAS + END_GAS, `joining ${name} and seeing it through`, 'not joining');
+    }
+
+    if (investorFirst) {
+      const first = participants.findIndex(({ role }) => role === 'investor');
+      participants = [participants[first], ...participants.filter((_, i) => i !== first)];
+    }
+    await wallets.joinRound(id, participants, { fund });
+    if ((await wallets.missing(id, participants)).length > 0) {
+      throw new Error(`${name} closed before all of our wallets had joined`);
+    }
+    const after = await readRound(context, id);
+    log(`${name} now has ${String(after.participants)} of ${String(after.maxParticipants)} places taken`);
+  }
+
+  return { context, finishPending, createAndFill, openRounds, joinExisting };
 }
 
 /** Finishes the visitor round left unfinished, or else opens a new one. Returns its id. */
 export async function visitorRound(options: VisitorOptions): Promise<number> {
   const { finishPending, createAndFill } = setUp(options);
   return (await finishPending()) ?? createAndFill();
+}
+
+/** Joins an open round with our six wallets, an investor first if asked. */
+export async function joinOpenRound(options: VisitorOptions & { id: bigint; investorFirst?: boolean }): Promise<void> {
+  await setUp(options).joinExisting(options.id, options.investorFirst ?? false);
 }
 
 /**
@@ -254,19 +325,30 @@ if (import.meta.main) {
   cli(async () => {
     const usage =
       'usage: node scripts/visitor.ts visitor-round | maintain [rounds] ' +
-      '[--join <min>] [--term <min>] [--daily <rounds>]';
+      '[--join <min>] [--term <min>] [--daily <rounds>], or join <round> [--investor-first]';
     const { positionals, values } = parseArgs({
       allowPositionals: true,
-      options: { join: { type: 'string' }, term: { type: 'string' }, daily: { type: 'string' } },
+      options: {
+        join: { type: 'string' },
+        term: { type: 'string' },
+        daily: { type: 'string' },
+        'investor-first': { type: 'boolean' },
+      },
     });
     const [command, wanted = '1', ...rest] = positionals;
+    /** Whether the command was given its number: rounds to keep open, or the round to join. */
+    const numbered = positionals.length > 1;
     const whole = (value: string | undefined, unit = 1) => {
       if (value === undefined) return undefined;
       if (!/^\d+$/.test(value)) throw new Error(usage);
       return Number(value) * unit;
     };
     const limits = { join: whole(values.join, 60), term: whole(values.term, 60), daily: whole(values.daily) };
-    const known = command === 'maintain' || (command === 'visitor-round' && positionals.length === 1);
+    const investorFirst = values['investor-first'];
+    const known =
+      command === 'join'
+        ? numbered && Object.values(limits).every((limit) => limit === undefined)
+        : investorFirst === undefined && (command === 'maintain' || (command === 'visitor-round' && !numbered));
     if (!known || !/^\d+$/.test(wanted) || rest.length > 0) throw new Error(usage);
 
     const keysFile = requireEnv('REHEARSAL_KEYS_FILE');
@@ -276,7 +358,8 @@ if (import.meta.main) {
     const zama = bscTestnetZama(context.publicClient);
     const secret = derivedSecret('quietcover visitor amounts v1');
     const options = { ...context, ...limits, secret, zama, deployment, keysFile };
-    if (command === 'maintain') await maintain({ ...options, wanted: Number(wanted) });
+    if (command === 'join') await joinOpenRound({ ...options, id: BigInt(wanted), investorFirst });
+    else if (command === 'maintain') await maintain({ ...options, wanted: Number(wanted) });
     else await visitorRound(options);
     context.log(`spent so far: ${String(context.sender.spent())} wei`);
   });
