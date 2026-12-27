@@ -6,6 +6,7 @@ import {ZamaMultiChainConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
+import {EncryptedRatio} from "./EncryptedRatio.sol";
 import {IPriceSource} from "./prices/IPriceSource.sol";
 
 /// @title Fixed-term cover against a stablecoin depeg, with sides and amounts encrypted
@@ -49,23 +50,36 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         euint64 premiums;
         euint64 buyers;
         euint64 investors;
+        // Set by closeJoining: whether there are enough of both sides, and the share of the cover
+        // asked that each buyer gets, scaled by 2^14.
+        ebool enough;
+        euint64 fill;
+        // Set by finishClosing for a round that goes ahead. Settling needs both.
+        euint64 coverFilled;
+        euint64 premiumsKept;
     }
 
     /// @dev `paid` is what the token moved. A buyer has `cover`, an investor has `deposit`.
+    /// `filledCover` is set only when its owner calls `revealMyCover`.
     struct Position {
         euint64 paid;
         euint64 cover;
         euint64 deposit;
+        euint64 filledCover;
         bool joined;
         bool collected;
     }
 
     uint256 private constant BPS = 10_000;
     uint16 private constant MAX_RATE_BPS = 1_000;
-    /// @dev Three investors and three buyers are needed for a round to go ahead.
-    uint16 private constant MIN_PARTICIPANT_LIMIT = 6;
+    /// @dev This many paid investors, and as many paid buyers, are needed for a round to go ahead.
+    uint16 private constant MIN_PER_SIDE = 3;
     /// @dev The largest total that EncryptedRatio can divide by.
     uint256 private constant MAX_POOL = 1 << 49;
+    /// @dev The fill of a round whose capital covers everything asked.
+    uint64 private constant FULL_FILL = uint64(1) << EncryptedRatio.BITS;
+    /// @dev How long after expiry a round that has not finished closing can be cancelled.
+    uint256 private constant STUCK_AFTER = 7 days;
 
     /// @notice The confidential token that rounds are paid in.
     IERC7984 public immutable token;
@@ -76,6 +90,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
 
     event RoundCreated(uint256 indexed id);
     event Joined(uint256 indexed id, address indexed who);
+    event PhaseChanged(uint256 indexed id, Phase phase);
 
     error UnknownRound(uint256 id);
     error InvalidRate();
@@ -87,6 +102,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     error JoiningClosed();
     error AlreadyJoined();
     error RoundFull();
+    error WrongPhase();
+    error TooEarly();
+    error NotJoined();
 
     constructor(IERC7984 token_) Ownable(msg.sender) {
         token = token_;
@@ -101,7 +119,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     function createRound(Terms calldata t) external onlyOwner returns (uint256 id) {
         if (t.rateBps == 0 || t.rateBps > MAX_RATE_BPS) revert InvalidRate();
         if (t.minAmount == 0 || t.minAmount > t.maxAmount) revert InvalidAmounts();
-        if (t.maxParticipants < MIN_PARTICIPANT_LIMIT) revert TooFewParticipants();
+        if (t.maxParticipants < 2 * MIN_PER_SIDE) revert TooFewParticipants();
         if (uint256(t.maxAmount) * t.maxParticipants > MAX_POOL) revert PoolTooLarge();
         if (t.cutoff <= block.timestamp || t.expiry <= t.cutoff) revert InvalidSchedule();
         if (t.sources.length == 0 || t.sources.length != t.maxAges.length) revert InvalidSources();
@@ -158,6 +176,77 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         ebool ok = FHE.and(inRange, FHE.eq(moved, request));
 
         _record(round, position, buyer, ok, value, moved);
+    }
+
+    /// @notice Ends joining, from the cutoff onward. Anyone may call it. It asks for the yes/no
+    /// "are there enough of both sides" to be made public, and works out how much of the cover
+    /// asked can be filled.
+    function closeJoining(uint256 id) external exists(id) {
+        Round storage round = _rounds[id];
+        if (round.phase != Phase.Joining) revert WrongPhase();
+        if (block.timestamp < round.terms.cutoff) revert TooEarly();
+
+        ebool enough = FHE.and(FHE.ge(round.buyers, MIN_PER_SIDE), FHE.ge(round.investors, MIN_PER_SIDE));
+        round.enough = FHE.makePubliclyDecryptable(FHE.allowThis(enough));
+
+        // ratio() is only valid for capital < 2 * coverAsked. With more capital than that, or with
+        // no cover asked, its result is meaningless, and the select discards it.
+        euint64 share = EncryptedRatio.ratio(round.capital, round.coverAsked);
+        ebool short = FHE.gt(round.coverAsked, round.capital);
+        round.fill = FHE.allowThis(FHE.select(short, share, FHE.asEuint64(FULL_FILL)));
+
+        _setPhase(id, round, Phase.Closing);
+    }
+
+    /// @notice Makes a closing round active, or cancels it, from the public decryption of
+    /// `enoughHandle`. Anyone holding that decryption and its proof may call it.
+    function finishClosing(uint256 id, bytes calldata cleartexts, bytes calldata proof) external exists(id) {
+        Round storage round = _rounds[id];
+        if (round.phase != Phase.Closing) revert WrongPhase();
+
+        bytes32[] memory handles = new bytes32[](1);
+        handles[0] = FHE.toBytes32(round.enough);
+        FHE.checkSignatures(handles, cleartexts, proof);
+
+        if (abi.decode(cleartexts, (bool))) {
+            round.coverFilled = FHE.allowThis(_filledShare(round.coverAsked, round.fill));
+            round.premiumsKept = FHE.allowThis(_filledShare(round.premiums, round.fill));
+            _setPhase(id, round, Phase.Active);
+        } else {
+            _setPhase(id, round, Phase.Cancelled);
+        }
+    }
+
+    /// @notice Cancels a round that is still joining or closing 7 days after expiry, for example
+    /// because the decryption never arrived. Anyone may call it.
+    function cancelStuck(uint256 id) external exists(id) {
+        Round storage round = _rounds[id];
+        if (round.phase != Phase.Joining && round.phase != Phase.Closing) revert WrongPhase();
+        if (block.timestamp < round.terms.expiry + STUCK_AFTER) revert TooEarly();
+
+        _setPhase(id, round, Phase.Cancelled);
+    }
+
+    /// @notice Works out how much cover the caller got, and lets only the caller decrypt it. An
+    /// investor gets zero. Read the result with `filledCover`.
+    function revealMyCover(uint256 id) external exists(id) {
+        Round storage round = _rounds[id];
+        Position storage position = _positions[id][msg.sender];
+        Phase phase = round.phase;
+        if (phase != Phase.Active && phase != Phase.Triggered && phase != Phase.Settled) revert WrongPhase();
+        if (!position.joined) revert NotJoined();
+
+        position.filledCover = _share(_filledShare(position.cover, round.fill));
+    }
+
+    /// @notice The handle to decrypt publicly for `finishClosing`. Zero until joining is closed.
+    function enoughHandle(uint256 id) external view exists(id) returns (bytes32) {
+        return FHE.toBytes32(_rounds[id].enough);
+    }
+
+    /// @notice The cover `who` got. Zero until they call `revealMyCover`, and only they can decrypt it.
+    function filledCover(uint256 id, address who) external view exists(id) returns (euint64) {
+        return _positions[id][who].filledCover;
     }
 
     function getRound(
@@ -218,6 +307,17 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         round.premiums = FHE.allowThis(FHE.add(round.premiums, FHE.select(paidBuyer, moved, zero)));
         round.buyers = FHE.allowThis(FHE.add(round.buyers, FHE.asEuint64(paidBuyer)));
         round.investors = FHE.allowThis(FHE.add(round.investors, FHE.asEuint64(paidInvestor)));
+    }
+
+    function _setPhase(uint256 id, Round storage round, Phase phase) private {
+        round.phase = phase;
+        emit PhaseChanged(id, phase);
+    }
+
+    /// @dev `value * fill / 2^14`, rounded down, so that the round never owes more than it holds.
+    /// Cannot overflow: `value` is at most 2^49 and `fill` at most 2^14.
+    function _filledShare(euint64 value, euint64 fill) private returns (euint64) {
+        return FHE.shr(FHE.mul(value, fill), EncryptedRatio.BITS);
     }
 
     /// @dev Keeps `value` for later transactions and lets the caller decrypt it.

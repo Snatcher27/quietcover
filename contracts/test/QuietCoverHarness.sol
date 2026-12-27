@@ -5,7 +5,8 @@ import {FHE, euint64} from "@fhevm/solidity/lib/FHE.sol";
 import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
 import {QuietCover} from "../QuietCover.sol";
 
-/// @notice Tests only: lets the deployer read the encrypted totals, which QuietCover never does.
+/// @notice Tests only: lets the deployer read the encrypted totals and fill, which QuietCover
+/// never does, and set the phase.
 contract QuietCoverHarness is QuietCover {
     constructor(IERC7984 token_) QuietCover(token_) {}
 
@@ -15,8 +16,23 @@ contract QuietCoverHarness is QuietCover {
         return [round.capital, round.coverAsked, round.premiums, round.buyers, round.investors];
     }
 
+    /// @dev Fill, cover filled, premiums kept. Zero until QuietCover computes them.
+    function getClosing(uint256 id) public view returns (euint64[3] memory) {
+        Round storage round = _rounds[id];
+        return [round.fill, round.coverFilled, round.premiumsKept];
+    }
+
+    /// @dev Reaches the phases that no function of QuietCover leads to yet.
+    function setPhase(uint256 id, Phase phase) external onlyOwner {
+        _rounds[id].phase = phase;
+    }
+
     function revealTotals(uint256 id) external onlyOwner {
         euint64[5] memory totals = getTotals(id);
         for (uint256 i = 0; i < totals.length; i++) FHE.allow(totals[i], msg.sender);
+        euint64[3] memory closing = getClosing(id);
+        for (uint256 i = 0; i < closing.length; i++) {
+            if (FHE.isInitialized(closing[i])) FHE.allow(closing[i], msg.sender);
+        }
     }
 }

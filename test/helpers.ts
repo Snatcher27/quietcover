@@ -157,3 +157,24 @@ export async function ownExecution(hash: Hex): Promise<string[]> {
 export async function increaseTime(seconds: number): Promise<void> {
   await networkHelpers.time.increase(seconds);
 }
+
+/** `user`'s own filled cover, decrypted. `revealMyCover` must have run for them. */
+export async function decryptFilledCover(cover: Cover, id: bigint, user: Address): Promise<bigint> {
+  return decrypt64(await cover.read.filledCover([id, user]), cover.address, user);
+}
+
+/** Publicly decrypts whether a closing round has enough of both sides, with the proof of it. */
+export async function decryptEnough(cover: Cover, id: bigint) {
+  return publicDecryptBool(await cover.read.enoughHandle([id]));
+}
+
+/** Sends `finishClosing` with the decrypted yes/no. Returns the transaction hash. */
+export async function finishClosing(cover: Cover, id: bigint): Promise<Hex> {
+  const { cleartexts, proof } = await decryptEnough(cover, id);
+  return cover.write.finishClosing([id, cleartexts, proof]);
+}
+
+/** Makes the next transaction's block carry exactly `timestamp`. */
+export async function setNextBlockTime(timestamp: number): Promise<void> {
+  await networkHelpers.time.setNextBlockTimestamp(timestamp);
+}
