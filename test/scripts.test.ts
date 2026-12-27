@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, writeFileSync, readFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { check } from 'prettier';
@@ -8,10 +7,11 @@ import { parseEther, type Address } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
-import { createDemoRound, deploy, readDeployment, setDemoPrice } from '../scripts/deploy.ts';
+import { createDemoRound, deploy, readDeployment } from '../scripts/deploy.ts';
 import {
   cancelStuck,
   keeperTick,
+  keepOnce,
   newMemory,
   PHASE,
   readRound,
@@ -19,42 +19,15 @@ import {
   type KeeperContext,
 } from '../scripts/keeper.ts';
 import { checkPayouts, loadParticipants, rehearse, sweep, type Report } from '../scripts/rehearsal.ts';
-import { chainTime, increaseTime, join as joinRound, newAccount, viem, zama } from './helpers.js';
+import { chainTime, increaseTime, join as joinRound, viem, zama } from './helpers.js';
+import { CHAIN, localChain } from './local.js';
 
-const CHAIN = 31337;
 const UNIT = 1_000_000n;
 
 void describe('scripts', async function () {
   const publicClient = await viem.getPublicClient();
 
-  /** A local chain with stand-ins for cUSDCMock and the Chainlink feed, and an empty folder. */
-  async function setup() {
-    const underlying = await viem.deployContract('TestUnderlying');
-    const token = await viem.deployContract('TestWrapper', [underlying.address]);
-    const chainlink = await viem.deployContract('TestChainlinkFeed', [8]);
-    await chainlink.write.set([99_920_000n, BigInt(await chainTime())]);
-    const folder = mkdtempSync(join(tmpdir(), 'quietcover-'));
-    const account = await newAccount();
-    const lines: string[] = [];
-    const context = (journal: string) => {
-      const log = (line: string) => void lines.push(line);
-      const sender = createSender({
-        publicClient,
-        chainId: CHAIN,
-        cap: parseEther('5'),
-        journalPath: join(folder, journal),
-        log,
-      });
-      return { account, publicClient, sender, log };
-    };
-    const options = {
-      path: join(folder, 'deployment.json'),
-      token: token.address,
-      underlying: underlying.address,
-      chainlinkFeed: chainlink.address,
-    };
-    return { token, underlying, chainlink, folder, account, lines, context, options };
-  }
+  const setup = () => localChain();
 
   const transactions = (address: Address) => publicClient.getTransactionCount({ address });
   const sleep = (seconds: number) => increaseTime(seconds);
@@ -69,6 +42,7 @@ void describe('scripts', async function () {
         'demoFeed',
         'demoRounds',
         'liveRound',
+        'publicDemoFeed',
         'quietCover',
         'token',
         'underlying',
@@ -79,7 +53,7 @@ void describe('scripts', async function () {
       const [demo] = await cover.read.getRound([1n]);
       assert.equal(live.sources[0], first.chainlinkSource);
       assert.deepEqual(live.maxAges, [93_600]);
-      assert.equal(demo.sources[0], first.demoFeed);
+      assert.equal(demo.sources[0], first.publicDemoFeed);
 
       const sent = await transactions(account.address);
       assert.deepEqual(await deploy(context('deploy.json'), options), first);
@@ -88,12 +62,28 @@ void describe('scripts', async function () {
       assert.equal(await transactions(account.address), sent);
     });
 
-    void it('creates further demo rounds', async () => {
+    void it('creates further demo rounds, on the public demo feed', async () => {
       const { context, options } = await setup();
-      await deploy(context('deploy.json'), options);
+      const { quietCover, publicDemoFeed } = await deploy(context('deploy.json'), options);
 
       assert.equal(await createDemoRound(context('deploy.json'), options.path), 2);
       assert.deepEqual(readDeployment(options.path).demoRounds, [1, 2]);
+      const cover = await viem.getContractAt('QuietCover', quietCover);
+      const [terms] = await cover.read.getRound([2n]);
+      assert.deepEqual(terms.sources, [publicDemoFeed]);
+    });
+
+    void it('adds the public demo feed to an earlier deployment, sending nothing else', async () => {
+      const { context, options, account } = await setup();
+      const first = await deploy(context('deploy.json'), options);
+      const { publicDemoFeed, ...earlier } = first;
+      writeFileSync(options.path, JSON.stringify(earlier));
+      const sent = await transactions(account.address);
+
+      const second = await deploy(context('other.json'), options);
+      assert.notEqual(second.publicDemoFeed, publicDemoFeed);
+      assert.deepEqual({ ...second, publicDemoFeed }, first);
+      assert.equal((await transactions(account.address)) - sent, 1);
     });
 
     void it('creates no round on a stale price, and keeps what it deployed', async () => {
@@ -191,7 +181,7 @@ void describe('scripts', async function () {
     const first = await deploy(context('deploy.json'), options);
     const sent = await transactions(account.address);
 
-    for (const key of ['quietCover', 'chainlinkSource'] as const) {
+    for (const key of ['quietCover', 'chainlinkSource', 'publicDemoFeed'] as const) {
       writeFileSync(options.path, JSON.stringify({ ...first, [key]: first.demoFeed }));
       await assert.rejects(deploy(context('deploy.json'), options), new RegExp(`${key} .* is not the contract`));
     }
@@ -234,8 +224,14 @@ void describe('scripts', async function () {
       assert.equal((await readRound(keeper, id)).phase, wanted);
     }
 
+    async function drop({ publicDemoFeed }: { publicDemoFeed?: Address }) {
+      assert.ok(publicDemoFeed);
+      const feed = await viem.getContractAt('PublicDemoFeed', publicDemoFeed);
+      await feed.write.drop();
+    }
+
     void it('takes a demo round to settled, through a price drop and a failing decryption', async () => {
-      const { keeper, deployment, context, phase, lines } = await keeping();
+      const { keeper, deployment, phase, lines } = await keeping();
       let failures = 2;
       keeper.zama = {
         ...zama,
@@ -245,7 +241,7 @@ void describe('scripts', async function () {
       await keepUntil(keeper, 1n, PHASE.active);
       assert.ok(lines.some((line) => line.includes('relayer is down')));
 
-      await setDemoPrice(context('deploy.json'), deployment.demoFeed, 90_000_000n);
+      await drop(deployment);
       await keepUntil(keeper, 1n, PHASE.settled);
       const { triggered } = await readRound(keeper, 1n);
       assert.equal(triggered, true);
@@ -333,6 +329,38 @@ void describe('scripts', async function () {
       assert.ok(!lines.some((line) => line.includes('secret-key')));
     });
 
+    void it('does everything due in one pass, then nothing more', async () => {
+      const { keeper, account, phase } = await keeping();
+      await increaseTime(600);
+      const sent = await transactions(account.address);
+
+      // Close, finish and the first reading of round 1.
+      await keepOnce(keeper);
+      assert.equal(await phase(1n), PHASE.active);
+      assert.notEqual((await readRound(keeper, 1n)).lastReading, 0);
+      assert.equal((await transactions(account.address)) - sent, 3);
+      await keepOnce(keeper);
+      assert.equal((await transactions(account.address)) - sent, 3);
+    });
+
+    void it('fails after one pass in which some round could not be served, having served the rest', async () => {
+      const { keeper, context, options, phase, lines } = await keeping();
+      await createDemoRound(context('deploy.json'), options.path);
+      await increaseTime(600);
+      const cover = await viem.getContractAt('QuietCover', keeper.cover);
+      keeper.zama = {
+        ...zama,
+        publicDecryptBool: async (handle) => {
+          if (handle === (await cover.read.enoughHandle([1n]))) throw new Error('relayer is down');
+          return zama.publicDecryptBool(handle);
+        },
+      };
+
+      await assert.rejects(keepOnce(keeper), /round 1/);
+      assert.deepEqual([await phase(1n), await phase(2n)], [PHASE.closing, PHASE.cancelled]);
+      assert.ok(lines.some((line) => line === 'round 1: relayer is down'));
+    });
+
     void it('does not send an action again while it is pending', async () => {
       const { keeper, account, options } = await keeping();
       keeper.sender = createSender({
@@ -369,8 +397,13 @@ void describe('scripts', async function () {
       const deployment = await deploy(made.context('deploy.json'), made.options);
       const keysFile = join(made.folder, 'keys.json');
       const reportPath = join(made.folder, 'report.json');
-      const run = (encryption: typeof zama = zama, wait: (seconds: number) => Promise<void> = sleep) =>
+      const run = (
+        encryption: typeof zama = zama,
+        wait: (seconds: number) => Promise<void> = sleep,
+        decryptSeconds?: number,
+      ) =>
         rehearse({
+          decryptSeconds,
           ...made.context('rehearsal.json'),
           zama: encryption,
           deployment,
@@ -577,6 +610,37 @@ void describe('scripts', async function () {
         },
       };
       checkReport(await made.run(lagging));
+    });
+
+    void it('asks again when a decryption gives no answer', { timeout: 30_000 }, async () => {
+      const made = await prepared();
+      const hung = new Set<string>();
+      const silent: typeof zama = {
+        ...zama,
+        decrypt64: (handle, contract, account) => {
+          if (hung.size < 2 && !hung.has(handle)) {
+            hung.add(handle);
+            return new Promise<never>(() => undefined);
+          }
+          return zama.decrypt64(handle, contract, account);
+        },
+      };
+      checkReport(await made.run(silent, sleep, 0.5));
+      assert.equal(hung.size, 2);
+    });
+
+    void it('never quotes what a damaged keys file holds', async () => {
+      const { folder } = await setup();
+      const keysFile = join(folder, 'keys.json');
+      const key = generatePrivateKey();
+      const damaged = [`["${key}",`, key, JSON.stringify(Array(7).fill(`${key}00`)), JSON.stringify([key])];
+      for (const content of damaged) {
+        writeFileSync(keysFile, content, { mode: 0o600 });
+        assert.throws(
+          () => loadParticipants(keysFile),
+          (error: Error) => error.message === `${keysFile} does not hold 7 keys` && error.cause === undefined,
+        );
+      }
     });
 
     void it('stops when joining moved a balance by anything but the charge', async () => {

@@ -31,12 +31,12 @@ import {
   type Deployment,
   type RoundPlan,
 } from './deploy.ts';
-import { nextAction, performAction, PHASE, readPrice, readRound, sleep, type KeeperContext } from './keeper.ts';
+import { nextAction, performAction, PHASE, readPrice, readRound, sleep, within, type KeeperContext } from './keeper.ts';
 import { bscTestnetZama, type Zama } from './zama.ts';
 
 type Role = 'buyer' | 'investor' | 'short';
 
-interface Participant {
+export interface Participant {
   role: Role;
   /** Cover asked for, or capital given. */
   amount: bigint;
@@ -109,9 +109,25 @@ export interface RehearsalOptions extends Context {
   keysFile: string;
   reportPath: string;
   sleep: (seconds: number) => Promise<unknown>;
+  decryptSeconds?: number;
 }
 
 const REPOSITORY = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
+
+/** The keys in `path`. An error never quotes the file, which may hold keys even when damaged. */
+function readKeys(path: string): Hex[] {
+  let keys: unknown;
+  try {
+    keys = readJson(path);
+  } catch {
+    keys = undefined;
+  }
+  const isKey = (key: unknown) => typeof key === 'string' && /^0x[0-9a-fA-F]{64}$/.test(key);
+  if (!Array.isArray(keys) || keys.length !== CAST.length || !keys.every(isKey)) {
+    throw new Error(`${path} does not hold ${String(CAST.length)} keys`);
+  }
+  return keys as Hex[];
+}
 
 /**
  * The generated wallets, from `keysFile`, which must be outside the repository. It is created, with
@@ -130,8 +146,7 @@ export function loadParticipants(keysFile: string): Participant[] {
   if ((statSync(path).mode & 0o077) !== 0) {
     throw new Error(`${path} can be read by others: run chmod 600 ${path}`);
   }
-  const keys = readJson(path) as Hex[] | undefined;
-  if (keys?.length !== CAST.length) throw new Error(`${path} does not hold ${String(CAST.length)} keys`);
+  const keys = readKeys(path);
   return CAST.map(([role, amount], i) => ({ role, amount: amount * UNIT, account: privateKeyToAccount(keys[i]) }));
 }
 
@@ -194,21 +209,25 @@ export function checkPayouts(
   }
 }
 
-export async function rehearse(options: RehearsalOptions): Promise<Report> {
-  const { sender, publicClient, account: main, zama, deployment, keysFile, reportPath, log } = options;
-  const { quietCover: cover, token, underlying, demoFeed } = deployment;
+export interface WalletOptions extends Context {
+  zama: Zama;
+  cover: Address;
+  token: Address;
+  underlying: Address;
+  sleep: (seconds: number) => Promise<unknown>;
+  /** How long to wait for a private decryption before asking again. */
+  decryptSeconds?: number;
+}
+
+const DECRYPT_SECONDS = 60;
+
+/** The note of what a wallet held just before it joined a round. */
+const beforeJoin = (id: bigint, address: Address) => `balance of ${address} before joining round ${String(id)}`;
+
+/** What the test wallets do: hold private test money and join rounds. */
+export function testWallets(options: WalletOptions) {
+  const { sender, publicClient, account: main, zama, cover, token, underlying } = options;
   const { abi: coverAbi } = artifact('QuietCover');
-  const participants = loadParticipants(keysFile);
-  const context: KeeperContext = { ...options, cover };
-  // Its notes and steps are about one contract, and would be false or dangerous for another.
-  const owner = sender.note('deployment') ?? sender.note('deployment', cover);
-  if (owner !== cover) {
-    throw new Error(
-      `The journal beside the keys file belongs to QuietCover ${String(owner)}, not ${cover}. ` +
-        'Move it aside to rehearse again with the same wallets.',
-    );
-  }
-  await sender.recover();
 
   /** Sends from `from`, topped up by the main wallet if it is another. Callers check the chain first. */
   async function send(name: string, from: PrivateKeyAccount, to: Address, data: Hex) {
@@ -222,9 +241,10 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
   async function decrypt(handle: Hex, contract: Address, account: PrivateKeyAccount): Promise<bigint> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await zama.decrypt64(handle, contract, account);
+        return await within(options.decryptSeconds ?? DECRYPT_SECONDS, zama.decrypt64(handle, contract, account));
       } catch (error) {
-        if (attempt >= 5 || (error as Error).name !== 'AclUserDecryptionError') throw error;
+        const { name } = error as Error;
+        if (attempt >= 5 || (name !== 'AclUserDecryptionError' && name !== 'TimeoutError')) throw error;
         await options.sleep(3);
       }
     }
@@ -245,13 +265,16 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       account,
     );
 
-  /** Wraps test money for whoever lacks what joining takes, and makes the contract operator. */
-  async function prepare(waiting: Participant[]) {
+  /**
+   * Wraps test money for whoever lacks what joining takes, enough for `rounds` such joins, and
+   * makes the contract operator.
+   */
+  async function prepare(waiting: readonly Participant[], rounds = 1n) {
     const wanted: { who: Participant; amount: bigint }[] = [];
     for (const who of waiting) {
       const target = who.role === 'short' ? SHORT_HOLDS : charge(who);
       const held = await balanceOf(who);
-      if (held < target) wanted.push({ who, amount: target - held });
+      if (held < target) wanted.push({ who, amount: target * rounds - held });
     }
     const total = wanted.reduce((a, b) => a + b.amount, 0n);
     if (total > 0n) {
@@ -289,14 +312,14 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       );
       if (!operator) {
         // Far enough for any rehearsal. These wallets hold only test money.
-        const until = (await chainNow(context)) + 30 * 24 * 3600;
+        const until = (await chainNow(options)) + 30 * 24 * 3600;
         const data = encodeFunctionData({ abi: tokenAbi, functionName: 'setOperator', args: [cover, until] });
         await send(`set operator for ${account.address}`, account, token, data);
       }
     }
   }
 
-  const position = (id: bigint, { account }: Participant) =>
+  const position = (id: bigint, { account }: Pick<Participant, 'account'>) =>
     sender.read((at) =>
       publicClient.readContract({
         address: cover,
@@ -307,10 +330,51 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       }),
     );
 
-  const missing = async (id: bigint) => {
+  const missing = async (id: bigint, participants: readonly Participant[]) => {
     const joined = await Promise.all(participants.map(async (who) => (await position(id, who))[3]));
     return participants.filter((_, i) => !joined[i]);
   };
+
+  /** Joins whoever of `participants` has not, if the round is still open. */
+  async function joinRound(id: bigint, participants: readonly Participant[], rounds = 1n) {
+    const waiting = await missing(id, participants);
+    if (waiting.length === 0) return;
+    if ((await readRound(options, id)).phase !== PHASE.joining) return;
+    await prepare(waiting, rounds);
+    for (const who of waiting) {
+      const { address } = who.account;
+      const input = await sender.timed(`encrypt join of ${address}`, () =>
+        zama.encryptJoin(cover, address, who.role !== 'investor', who.amount),
+      );
+      // Noted now, so that the charge can be checked against the wallet itself.
+      sender.note(beforeJoin(id, address), String(await balanceOf(who)));
+      const args = [id, input.side, input.amount, input.proof] as const;
+      const data = encodeFunctionData({ abi: coverAbi, functionName: 'join', args });
+      await send(`join round ${String(id)} as ${address}`, who.account, cover, data);
+    }
+  }
+
+  return { send, decrypt, balanceOf, prepare, position, missing, beforeJoin, joinRound };
+}
+
+export async function rehearse(options: RehearsalOptions): Promise<Report> {
+  const { sender, publicClient, deployment, keysFile, reportPath, log } = options;
+  const { quietCover: cover, token, underlying, demoFeed } = deployment;
+  const { abi: coverAbi } = artifact('QuietCover');
+  const participants = loadParticipants(keysFile);
+  const context: KeeperContext = { ...options, cover };
+  // Its notes and steps are about one contract, and would be false or dangerous for another.
+  const owner = sender.note('deployment') ?? sender.note('deployment', cover);
+  if (owner !== cover) {
+    throw new Error(
+      `The journal beside the keys file belongs to QuietCover ${String(owner)}, not ${cover}. ` +
+        'Move it aside to rehearse again with the same wallets.',
+    );
+  }
+  await sender.recover();
+
+  const wallets = testWallets({ ...options, cover, token, underlying });
+  const { send, decrypt, balanceOf, prepare, position, missing, beforeJoin, joinRound } = wallets;
 
   const unusable = (id: bigint) => `round ${String(id)} is not to be used again`;
 
@@ -335,13 +399,12 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       if (sender.note(unusable(id))) continue;
       const round = await readRound(context, id);
       const late = async () =>
-        (round.phase > PHASE.joining || (await chainNow(context)) >= round.cutoff) && (await missing(id)).length > 0;
+        (round.phase > PHASE.joining || (await chainNow(context)) >= round.cutoff) &&
+        (await missing(id, participants)).length > 0;
       if (round.phase !== PHASE.cancelled && !(await late())) return id;
       log(`round ${noted} cannot be used any more, opening another`);
     }
   }
-
-  const beforeJoin = (id: bigint, address: Address) => `balance of ${address} before joining round ${String(id)}`;
 
   /** That each wallet's balance fell by what it should pay, and by nothing more. */
   async function checkCharges(id: bigint) {
@@ -359,24 +422,6 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
         throw new Error(`${address} was charged ${String(fell)}, not ${String(due)}`);
       }
       sender.note(checked, 'yes');
-    }
-  }
-
-  async function joinRound(id: bigint) {
-    const waiting = await missing(id);
-    if (waiting.length === 0) return;
-    if ((await readRound(context, id)).phase !== PHASE.joining) return;
-    await prepare(waiting);
-    for (const who of waiting) {
-      const { address } = who.account;
-      const input = await sender.timed(`encrypt join of ${address}`, () =>
-        zama.encryptJoin(cover, address, who.role !== 'investor', who.amount),
-      );
-      // Noted now, so that the charge can be checked against the wallet itself.
-      sender.note(beforeJoin(id, address), String(await balanceOf(who)));
-      const args = [id, input.side, input.amount, input.proof] as const;
-      const data = encodeFunctionData({ abi: coverAbi, functionName: 'join', args });
-      await send(`join round ${String(id)} as ${address}`, who.account, cover, data);
     }
   }
 
@@ -464,7 +509,7 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
     let result = sender.note(key);
     if (result === undefined) {
       const id = await roundFor(index);
-      await joinRound(id);
+      await joinRound(id, participants);
       await checkCharges(id);
       await drive(id, plan.triggers);
       const { triggered } = await readRound(context, id);

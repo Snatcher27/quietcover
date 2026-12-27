@@ -1,7 +1,7 @@
 // Deploys the contracts and creates rounds, recording them in the deployment file.
 // Run: node scripts/deploy.ts                      deploy, one live round and one demo round
 //      node scripts/deploy.ts demo-round           another short demo round
-//      node scripts/deploy.ts demo-price <price>   set the demo price, such as 0.95
+//      node scripts/deploy.ts demo-price <price>   set the price of the owner's demo feed, such as 0.95
 import { fileURLToPath } from 'node:url';
 import {
   encodeDeployData,
@@ -31,6 +31,8 @@ export interface Deployment {
   quietCover: Address;
   demoFeed: Address;
   chainlinkSource: Address;
+  /** Absent from a file written before there was one. */
+  publicDemoFeed?: Address;
   token: Address;
   underlying: Address;
   demoRounds: number[];
@@ -72,6 +74,9 @@ export const DEMO: RoundPlan = {
   maxParticipants: 12,
 };
 
+/** What the public demo feed calls itself, to tell it from any other contract. */
+const PUBLIC_FEED_LABEL = 'Demo USDT/USD, anyone can lower it';
+
 export const UNIT = 1_000_000n;
 export const PEG = 100_000_000n;
 const TRIGGER = 97_000_000n;
@@ -95,14 +100,20 @@ export function requireDeployment(path: string): Deployment {
   return found as Deployment;
 }
 
+type ContractKey = 'demoFeed' | 'publicDemoFeed' | 'chainlinkSource' | 'quietCover';
+
+/** A getter that a recorded contract must answer with the right value. */
+type Identity = { getter: 'token' | 'feed'; value: Address } | { getter: 'label'; value: string };
+
 /** Stops if the deployment file points at a contract other than the one it should. */
 async function checkRecorded(
   { sender, publicClient }: Context,
-  key: 'demoFeed' | 'chainlinkSource' | 'quietCover',
+  key: ContractKey,
   address: Address,
-  { getter, value }: { getter: 'token' | 'feed'; value: Address },
+  { getter, value }: Identity,
 ): Promise<void> {
-  const abi = parseAbi([`function ${getter}() view returns (address)`]);
+  const type = getter === 'label' ? 'string' : 'address';
+  const abi = parseAbi([`function ${getter}() view returns (${type})`]);
   const wrong = (why: string) =>
     new Error(`${key} ${address} in the deployment file is not the contract expected: ${why}`);
   const found = await sender
@@ -110,17 +121,18 @@ async function checkRecorded(
     .catch((error: unknown) => {
       throw wrong(describe(error));
     });
-  if (getAddress(found) !== getAddress(value)) throw wrong(`${getter}() is ${found}, not ${value}`);
+  // An address may be written in either case.
+  const same = type === 'address' ? getAddress(found) === getAddress(value) : found === value;
+  if (!same) throw wrong(`${getter}() is ${found}, not ${value}`);
 }
 
 /** Deploys the contract called `key`, unless the file already has one with code on the chain. */
 async function ensureContract(
   context: Context,
   file: Partial<Deployment>,
-  key: 'demoFeed' | 'chainlinkSource' | 'quietCover',
+  key: ContractKey,
   data: Hex,
-  /** A getter that a recorded contract must answer with the right address. */
-  holds?: { getter: 'token' | 'feed'; value: Address },
+  holds?: Identity,
 ): Promise<{ address: Address; deployed: boolean }> {
   const { sender, account, publicClient } = context;
   const hasCode = async (address: Address) =>
@@ -223,6 +235,15 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     encodeDeployData({ abi: feed.abi, bytecode: feed.bytecode, args: ['Demo USDT/USD'] }),
   );
   await save({ demoFeed: demoFeed.address });
+  const open = artifact('PublicDemoFeed');
+  const publicDemoFeed = await ensureContract(
+    context,
+    file,
+    'publicDemoFeed',
+    encodeDeployData({ abi: open.abi, bytecode: open.bytecode }),
+    { getter: 'label', value: PUBLIC_FEED_LABEL },
+  );
+  await save({ publicDemoFeed: publicDemoFeed.address });
   const chainlink = artifact('ChainlinkSource');
   const chainlinkSource = await ensureContract(
     context,
@@ -249,7 +270,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
 
   await setDemoPrice(context, demoFeed.address, PEG);
   await checkSource(context, chainlinkSource.address, live.maxAge, 'The Chainlink price');
-  await checkSource(context, demoFeed.address, demo.maxAge, 'The demo price');
+  await checkSource(context, publicDemoFeed.address, demo.maxAge, 'The demo price');
 
   if (file.liveRound === undefined) {
     const name = `create live round of ${quietCover.address}`;
@@ -259,14 +280,15 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
   return requireDeployment(path);
 }
 
-/** Creates a short round on the demo price, set back to the peg first. */
+/** Creates a short round on the public demo feed. */
 export async function createDemoRound(context: Context, path: string, plan: RoundPlan = DEMO): Promise<number> {
   const file = readDeployment(path);
-  const { quietCover, demoFeed, demoRounds = [] } = file;
-  if (!quietCover || !demoFeed) throw new Error(`${path} has no contracts: run node scripts/deploy.ts first`);
-  await setDemoPrice(context, demoFeed, PEG);
+  const { quietCover, publicDemoFeed, demoRounds = [] } = file;
+  if (!quietCover || !publicDemoFeed) {
+    throw new Error(`${path} has no contracts: run node scripts/deploy.ts first`);
+  }
   const name = `create demo round ${String(demoRounds.length)} of ${quietCover}`;
-  const id = await createRound(context, quietCover, demoFeed, plan, name);
+  const id = await createRound(context, quietCover, publicDemoFeed, plan, name);
   await writeCommittedJson(path, { ...file, demoRounds: [...demoRounds, id] });
   return id;
 }

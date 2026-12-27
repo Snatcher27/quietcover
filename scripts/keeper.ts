@@ -1,5 +1,6 @@
 // Moves rounds forward: closes joining, finishes closing, reads the price and settles.
 // Run: node scripts/keeper.ts            (keeps running)
+//      node scripts/keeper.ts once       does what is due and exits, with 1 if any of it failed
 //      node scripts/keeper.ts cancel-stuck <round id>
 import { encodeFunctionData, type Address, type ContractFunctionArgs, type Hex } from 'viem';
 
@@ -144,11 +145,13 @@ async function callFor(context: KeeperContext, id: bigint, action: Action) {
 }
 
 /** `work`, or an error once `seconds` have passed. */
-async function within<T>(seconds: number, work: Promise<T>): Promise<T> {
+export async function within<T>(seconds: number, work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`decryption gave no answer within ${String(seconds)} s`));
+      const error = new Error(`decryption gave no answer within ${String(seconds)} s`);
+      error.name = 'TimeoutError';
+      reject(error);
     }, seconds * 1000);
   });
   try {
@@ -174,17 +177,8 @@ export async function performAction(context: KeeperContext, id: bigint, action: 
 /** What the keeper carries from one tick to the next. */
 export const newMemory = () => ({ finished: new Set<bigint>(), unreadable: new Set<bigint>() });
 
-/**
- * Does what each round needs once. A round that fails is reported and left for the next time.
- * Rounds to be finished come last, so that waiting for their decryptions holds up no other round.
- */
-export async function keeperTick(context: KeeperContext, memory = newMemory()): Promise<void> {
-  const { finished, unreadable } = memory;
-  const report = (id: bigint, error: unknown) => {
-    if (error instanceof SpendCapError) throw error;
-    context.log(`round ${String(id)}: ${describe(error)}`);
-  };
-  const count = await context.sender.read((at) =>
+export async function roundCount(context: Pick<KeeperContext, 'publicClient' | 'sender' | 'cover'>) {
+  return context.sender.read((at) =>
     context.publicClient.readContract({
       address: context.cover,
       abi: artifact('QuietCover').abi,
@@ -192,6 +186,23 @@ export async function keeperTick(context: KeeperContext, memory = newMemory()): 
       ...at,
     }),
   );
+}
+
+/**
+ * Does what each round needs once. A round that fails is reported and left for the next time.
+ * Rounds to be finished come last, so that waiting for their decryptions holds up no other round.
+ * Returns how many actions were confirmed, and the rounds that failed.
+ */
+export async function keeperTick(context: KeeperContext, memory = newMemory()) {
+  const { finished, unreadable } = memory;
+  let done = 0;
+  const failed: bigint[] = [];
+  const report = (id: bigint, error: unknown) => {
+    if (error instanceof SpendCapError) throw error;
+    failed.push(id);
+    context.log(`round ${String(id)}: ${describe(error)}`);
+  };
+  const count = await roundCount(context);
   const closing: bigint[] = [];
   for (let id = 0n; id < count; id++) {
     if (finished.has(id)) continue;
@@ -212,7 +223,10 @@ export async function keeperTick(context: KeeperContext, memory = newMemory()): 
       }
       const action = nextAction(round, now, price);
       if (action === 'finish') closing.push(id);
-      else if (action) await performAction(context, id, action);
+      else if (action) {
+        await performAction(context, id, action);
+        done++;
+      }
     } catch (error) {
       report(id, error);
     }
@@ -230,10 +244,34 @@ export async function keeperTick(context: KeeperContext, memory = newMemory()): 
       const answer = await data;
       if ('error' in answer) throw answer.error;
       await sendAction(context, id, 'finish', answer.data);
+      done++;
     } catch (error) {
       report(id, error);
     }
   }
+  return { done, failed };
+}
+
+/**
+ * For a scheduler: does everything that is due, including what each step makes due, such as
+ * finishing after closing, and returns. Throws if anything could not be done.
+ */
+export async function keepOnce(context: KeeperContext): Promise<void> {
+  let unresolved: unknown;
+  await context.sender.recover().catch((error: unknown) => {
+    unresolved = error;
+    context.log(describe(error));
+  });
+  const memory = newMemory();
+  let failed: bigint[] = [];
+  // A round goes through at most close, finish, a reading and settle without waiting.
+  for (let pass = 0; pass < 4; pass++) {
+    const tick = await keeperTick(context, memory);
+    failed = tick.failed;
+    if (tick.done === 0) break;
+  }
+  if (failed.length > 0) throw new Error(`could not serve round ${failed.map(String).join(', ')}: see above`);
+  if (unresolved !== undefined) throw new Error('a transaction left by an earlier run is unresolved: see above');
 }
 
 /** Ticks until `stop` says so, waiting `pollSeconds` in between. Only the spending cap ends it. */
@@ -280,6 +318,8 @@ if (import.meta.main) {
     if (command === 'cancel-stuck') {
       if (!/^\d+$/.test(id)) throw new Error('usage: node scripts/keeper.ts cancel-stuck <round id>');
       await cancelStuck({ ...context, cover: quietCover }, BigInt(id));
+    } else if (command === 'once') {
+      await keepOnce({ ...context, cover: quietCover, zama: bscTestnetZama(context.publicClient) });
     } else if (command) {
       throw new Error(`unknown command ${command}`);
     } else {

@@ -56,6 +56,7 @@ const SOURCES = {
   QuietCover: 'QuietCover',
   DemoPriceFeed: 'prices/DemoPriceFeed',
   ChainlinkSource: 'prices/ChainlinkSource',
+  PublicDemoFeed: 'prices/PublicDemoFeed',
 } as const;
 
 /** A compiled contract. Run `npm run compile` first. */
@@ -92,14 +93,15 @@ export function readJson(path: string): unknown {
 /** A price source: QuietCover's IPriceSource. */
 export const sourceAbi = parseAbi(['function read() view returns (uint256 price8, uint256 updatedAt)']);
 
-export async function chainNow({ publicClient }: { publicClient: PublicClient }): Promise<number> {
-  return Number((await publicClient.getBlock()).timestamp);
+/** The time of a block no older than the last receipt the sender has seen. */
+export async function chainNow({ publicClient, sender }: { publicClient: PublicClient; sender: Sender }) {
+  return Number((await sender.read((at) => publicClient.getBlock(at))).timestamp);
 }
 
 const REFUSED = /underpriced|insufficient funds|enough funds|minimum needed|gas price too low|less than block/i;
 const isRefusal = (error: unknown) => REFUSED.test(String(error));
 const MISSING_BLOCK =
-  /header not found|block not found|unknown block|missing trie|resource not available|block.*out of range/i;
+  /header not found|block not found|block at .*could not be found|unknown block|missing trie|resource not available|block.*out of range/i;
 
 /** One line for an error, without the request behind it, which may hold the RPC's address. */
 export function describe(error: unknown): string {
@@ -242,10 +244,14 @@ export function createSender(options: SenderOptions) {
     }
   }
 
+  /** False only if the node answers that it has no such transaction in a block. */
   const isMined = (hash: Hex) =>
     publicClient.getTransaction({ hash }).then(
       (transaction) => (transaction.blockNumber as bigint | null) !== null,
-      () => false,
+      (error: unknown) => {
+        if (error instanceof Error && error.name === 'TransactionNotFoundError') return false;
+        throw error;
+      },
     );
 
   /** Broadcasts a step, as often as needed, until its receipt is known. */

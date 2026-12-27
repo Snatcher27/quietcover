@@ -130,6 +130,11 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 - Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
   shows source health.
 - The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
+- Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on `PublicDemoFeed`,
+  including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds
+  on the owner's `DemoPriceFeed`.
+- The 6 pre-joined wallets of a visitor round are ours. Their amounts stay private on-chain, but we know them, so
+  the round shows how the product works, not that strangers are in it.
 - A buyer need not own the insured coin.
 
 ## Parts
@@ -137,6 +142,7 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 **Contracts** (Solidity 0.8.27, `@fhevm/solidity` 0.14.9, Hardhat 3, from Zama's template)
 - `QuietCover`: rounds, funding, buying, settlement, collection.
 - `DemoPriceFeed`: Chainlink-style interface with a settable price, named as a demo on-chain.
+- `PublicDemoFeed`: the demo price anyone can lower for a short time (see Price sources).
 - Local test token for tests only.
 
 **Website** (React, Vite, `@zama-fhe/react-sdk` 3.10, English)
@@ -151,7 +157,19 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 **Price sources.** The live round uses Chainlink USDT/USD alone. The contract supports up to 3 sources per
 round, and all of them must agree. Pyth was dropped because its data service now needs an API key, so an update
 could not be verified on testnet. Chainlink's last update was over 9 hours old when checked, so its stale limit
-must follow its documented update interval. The trigger demo always uses `DemoPriceFeed`, clearly labelled.
+must follow its documented update interval. Demo rounds use a simulated price, labelled as a demo on-chain
+(`isDemo()`):
+
+- `PublicDemoFeed`, the only source of new demo rounds. It is $1.00, except for 10 minutes after anyone calls
+  `drop()`, when it is $0.90. It has no owner and no way to set any other price. A drop is refused while one is
+  running and for 2 minutes after it ends, so nobody can move the end of a drop or hold the price low for good,
+  and a timer cannot run on from one drop into the next (the rest is longer than a demo round's 100 second gap).
+  It reports the time of the reading as the publication time, because the price is worked out then.
+- `DemoPriceFeed`, set by its owner, for the scripted rehearsal and the first demo round.
+
+A visitor can therefore see a payout alone: `scripts/visitor.ts` opens a demo round already joined by 3 buyers
+and 3 investors from our test wallets, the visitor joins as the seventh, and after closing drops the price and
+takes readings until the round triggers (120 seconds low, readings at most 100 seconds apart).
 
 The timer counts readings, not new publications: while a price is within its stale limit, the same publication
 counts again at every reading.

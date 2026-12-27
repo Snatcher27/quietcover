@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { parseEther } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { createSender, loadAccount, spendCap } from '../scripts/chain.ts';
+import { chainNow, createSender, loadAccount, spendCap } from '../scripts/chain.ts';
 import { newAccount, viem } from './helpers.js';
 
 const CHAIN = 31337;
@@ -252,6 +252,49 @@ void describe('sender', async function () {
     await whileMining(() => sender(path).recover());
     await sender(path).send('pay', account, { to, value: 9n });
     assert.equal((await received()) - before, 10n);
+  });
+
+  void it('does not call a transaction unmined because the node could not be asked', async () => {
+    const account = await newAccount();
+    const path = journalPath();
+    await testClient.setAutomine(false);
+    try {
+      await assert.rejects(sender(path).send('pay', account, { to, value: 9n }));
+      await dropPending();
+    } finally {
+      await testClient.setAutomine(true);
+    }
+    await sender(undefined).send('other', account, { to, value: 1n });
+    const broken = { ...publicClient, getTransaction: () => Promise.reject(new Error('connection lost')) };
+
+    await assert.rejects(
+      whileMining(() => sender(path, undefined, undefined, broken).recover()),
+      /connection lost/,
+    );
+    assert.ok('pay' in steps(path));
+  });
+
+  void it('takes the time from a block no older than the last receipt', async () => {
+    const account = await newAccount();
+    const before = await publicClient.getBlockNumber({ cacheTime: 0 });
+    await testClient.increaseTime({ seconds: 100 });
+    let missing = 1;
+    // A node whose latest block is old, and which at first does not have the block asked for.
+    const client = {
+      ...publicClient,
+      getBlock: ((args?: { blockNumber?: bigint }) => {
+        if (args?.blockNumber === undefined) return publicClient.getBlock({ blockNumber: before });
+        if (missing-- > 0) {
+          return Promise.reject(new Error(`Block at number "${String(args.blockNumber)}" could not be found.`));
+        }
+        return publicClient.getBlock({ blockNumber: args.blockNumber });
+      }) as typeof publicClient.getBlock,
+    };
+    const made = sender(undefined, undefined, undefined, client);
+    const receipt = await made.send('pay', account, { to, value: 1n });
+    const { timestamp } = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+
+    assert.equal(await chainNow({ publicClient: client, sender: made }), Number(timestamp));
   });
 
   void it('needs DEPLOYER_PRIVATE_KEY and MAX_SPEND_BNB, and never repeats a bad key', () => {
