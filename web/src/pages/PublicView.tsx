@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Address, Hex } from 'viem';
 
@@ -101,6 +101,7 @@ function OneRound({
   const mine = all.find(({ who }) => who === account);
 
   const [picked, setPicked] = useState<Address | null>(null);
+  const record = useRef<HTMLElement>(null);
   const shown = all.find(({ who }) => who === picked) ?? mine ?? all[0];
   const join = found.find(({ who }) => who === shown?.who);
   const isLoading = joins.isPending || (positions.isPending && positions.fetchStatus !== 'idle');
@@ -109,11 +110,18 @@ function OneRound({
   return (
     <>
       <Picker {...{ round, rounds, now, shown, account }} joined={all} pick={setPicked} />
+      {joins.data?.recorded && (
+        <p role="status">
+          The public node did not list who joined, so the list, with its times, comes from a copy kept on this site.
+          What the contract stores for each wallet is read from BNB testnet now.
+        </p>
+      )}
       {round.participants === 0 ? (
         <Nobody round={round} better={better} />
       ) : shown ? (
         <Letter
           key={account ?? ''}
+          ref={record}
           position={shown}
           join={join}
           account={account}
@@ -145,7 +153,19 @@ function OneRound({
           <a href={`${explorerUrl(ADDRESSES.quietCover)}#events`}>BscScan</a>.
         </Notice>
       )}
-      {all.length > 0 && <Everyone round={round} joins={found} positions={all} shown={shown} pick={setPicked} />}
+      {all.length > 0 && (
+        <Everyone
+          round={round}
+          joins={found}
+          positions={all}
+          shown={shown}
+          pick={(who) => {
+            setPicked(who);
+            window.scrollTo({ top: 0 });
+            record.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </>
   );
 }
@@ -235,6 +255,7 @@ interface Line {
 }
 
 interface LetterProps {
+  ref: RefObject<HTMLElement | null>;
   round: Round;
   position: Position;
   join: Join | undefined;
@@ -244,7 +265,7 @@ interface LetterProps {
 }
 
 /** The scene of this page: the closed envelope as it lies on the chain, beside the letter inside it. */
-function Letter({ round, position, join, account, hasMine, pickMine }: LetterProps) {
+function Letter({ ref, round, position, join, account, hasMine, pickMine }: LetterProps) {
   const { who, paid, cover, deposit, filled, payout, collected } = position;
   const opener = useOpen();
   const { opened, opening, open } = opener;
@@ -311,7 +332,12 @@ function Letter({ round, position, join, account, hasMine, pickMine }: LetterPro
   ];
 
   return (
-    <section aria-label="Both sides of one record" className={`letter${isMine ? ' letter--mine' : ''}`}>
+    <section
+      ref={ref}
+      tabIndex={-1}
+      aria-label={`Both sides of the record of ${shortAddress(who)}`}
+      className={`letter${isMine ? ' letter--mine' : ''}`}
+    >
       {/* The roles are written out because a grid takes them away from a table. */}
       <table role="table" className="letter__table">
         <thead role="rowgroup">
@@ -483,7 +509,6 @@ function Everyone({
                     aria-label={`Show the record of ${shortAddress(who)}`}
                     onClick={() => {
                       pick(who);
-                      window.scrollTo({ top: 0 });
                     }}
                   >
                     {shortAddress(who)}

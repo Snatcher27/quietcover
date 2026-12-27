@@ -10,10 +10,16 @@ const wallet = (n: number) => `0x${n.toString(16).padStart(40, '0')}` as const;
 const hash = (n: number) => `0x${n.toString(16).padStart(64, '0')}` as const;
 
 /** A chain with a block every half second, up to `head`. */
-let node: { head: number; events: { block: number; who?: Hex }[]; asked: [number, number][]; times: boolean };
+let node: {
+  blocks: number;
+  head: number;
+  events: { block: number; who?: Hex }[];
+  asked: [number, number][];
+  times: boolean;
+};
 const timeOf = (block: number) => 1_000_000 + Math.floor(block / 2);
 beforeEach(() => {
-  node = { head: 1_000_000, events: [], asked: [], times: true };
+  node = { blocks: 0, head: 1_000_000, events: [], asked: [], times: true };
 });
 
 const client = createPublicClient({
@@ -22,6 +28,7 @@ const client = createPublicClient({
     {
       request: ({ method, params }: { method: string; params: unknown[] }) => {
         if (method === 'eth_getBlockByNumber') {
+          node.blocks++;
           const block = params[0] === 'latest' ? node.head : Number(params[0]);
           return Promise.resolve({ number: toHex(block), timestamp: toHex(timeOf(block)), transactions: [] });
         }
@@ -80,4 +87,10 @@ test('a node that does not give times with its logs is asked for the blocks', as
   node.times = false;
   node.events = [{ block: 999_000, who: wallet(1) }];
   expect((await find(1, timeOf(1_000_000))).joins[0]?.time).toBe(timeOf(999_000));
+});
+
+test('a node that is behind is asked for its newest block only once', async () => {
+  node.events = [{ block: 999_000, who: wallet(1) }];
+  expect((await find(1, timeOf(1_000_200))).complete).toBe(true);
+  expect(node.blocks).toBe(1);
 });

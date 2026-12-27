@@ -26,7 +26,7 @@ import {
 import { joinStep, type JoinStep } from '../lib/joinSteps';
 import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
 import { tokenAbi } from '../lib/tokenAbi';
-import { useTransactions, type Kind, type Transactions } from '../lib/transactions';
+import { isAbout, useTransactions, type Kind, type Transactions } from '../lib/transactions';
 import { STAGES, useJoin, type Stage } from '../lib/useJoin';
 import { useOpen, type Opener } from '../lib/useOpen';
 import { shortAddress } from '../lib/wallet';
@@ -391,19 +391,19 @@ const Locked = ({ expiry }: { expiry: number }) => (
   </p>
 );
 
-const JOIN_KINDS: readonly Kind[] = [...MONEY_STEPS, 'operator', 'join'];
+const WALLET_KINDS: readonly Kind[] = [...MONEY_STEPS, 'operator'];
 
-/** Leaves out how a transaction of another page ended. */
-function useJoinTransactions(account: Address): Transactions {
+/** Leaves out how a transaction of another page, or a join in another round, ended. */
+function useJoinTransactions(account: Address, id: number): Transactions {
   const tx = useTransactions(account);
-  return tx.subject && !JOIN_KINDS.includes(tx.subject.kind) ? { ...tx, ended: null, failed: null } : tx;
+  return isAbout(tx, WALLET_KINDS) || isAbout(tx, ['join'], id) ? tx : { ...tx, ended: null, failed: null };
 }
 
 type WithWalletProps = ChoiceProps & { account: Address; now: number };
 
 function WithWallet({ account, ...props }: WithWalletProps) {
   const { round, now, choice } = props;
-  const tx = useJoinTransactions(account);
+  const tx = useJoinTransactions(account, round.id);
   const { state: wallet, error, isFetching, refetch } = useWalletState(account, round.id);
   const { stage, problem, join } = useJoin(account, round.id, tx);
   const opener = useOpen();

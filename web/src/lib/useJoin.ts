@@ -9,7 +9,7 @@ import { quietCoverAbi } from './abi';
 import type { Side } from './choice';
 import { ADDRESSES, CHAIN } from './config';
 import { minBlock, useAfterReceipt } from './contract';
-import type { Transactions } from './transactions';
+import { isAbout, type Transactions } from './transactions';
 import { useHere } from './useHere';
 import { walletProblem } from './wallet';
 import { joinObstacle, readBeforeJoin, type Obstacle } from './walletState';
@@ -92,12 +92,8 @@ export function useJoin(account: Address, id: number, tx: Transactions) {
       if (!sealedSide || !sealedAmount) throw new Error('Two sealed values were expected');
       if (!(await isPossible(TO_CONFIRM)) || !here.current) return;
       setWorking(null);
-      await tx.send('join', {
-        address: ADDRESSES.quietCover,
-        abi: quietCoverAbi,
-        functionName: 'join',
-        args: [BigInt(id), sealedSide, sealedAmount, inputProof],
-      });
+      const args = [BigInt(id), sealedSide, sealedAmount, inputProof];
+      await tx.send('join', { address: ADDRESSES.quietCover, abi: quietCoverAbi, functionName: 'join', args }, id);
     } catch (error) {
       setProblem({
         title: 'Your choice could not be sealed',
@@ -109,6 +105,6 @@ export function useJoin(account: Address, id: number, tx: Transactions) {
   };
 
   const stage: Stage | null =
-    working ?? (tx.asking === 'join' ? 'confirming' : tx.pending?.kind === 'join' ? 'waiting' : null);
+    working ?? (!isAbout(tx, ['join'], id) ? null : tx.asking ? 'confirming' : tx.pending ? 'waiting' : null);
   return { stage, problem, join };
 }

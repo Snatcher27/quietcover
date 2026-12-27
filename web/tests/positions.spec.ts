@@ -456,6 +456,11 @@ test('the public view shows the real record of a round without a wallet', async 
 
   await page.getByLabel('Wallet', { exact: true }).selectOption(investor);
   await expect(letter).toContainText(investor);
+
+  // From the lower table, the focus goes up to the record with the view.
+  await rows.last().getByRole('button').press('Enter');
+  await expect(letter).toContainText(short);
+  await expect(page.getByRole('region', { name: /^Both sides of the record of/ })).toBeFocused();
 });
 
 test('the public view opens the owner’s side of the same record, and forgets it with the account', async ({ page }) => {

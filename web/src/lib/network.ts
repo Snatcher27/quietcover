@@ -11,7 +11,8 @@ export const LOGS_RPC_URL = RPC_URLS[1];
 export const DEPLOYMENT = deployment;
 
 /**
- * The most gas each transaction may use, at least 1.35 times what was measured on BNB testnet. Set here
+ * The most gas each transaction may use: at least 1.35 times what was measured on BNB testnet, except for
+ * `reveal`, where a node estimated 188,724, and `cancel`, which no live round has needed yet. Set here
  * so that a wallet does not estimate it on a node that has not seen the step before, and so that it
  * is the same for a buyer and an investor.
  */

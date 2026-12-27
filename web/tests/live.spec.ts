@@ -54,3 +54,13 @@ test('the public view shows the seven wallets of round 2 as BNB testnet stores t
   await expect(page.getByRole('table').first().getByText('Sealed', { exact: true })).toHaveCount(5);
   expect(errors).toEqual([]);
 });
+
+test('without the node that lists past events, round 3 is shown from the site’s own list, and says so', async ({
+  page,
+}) => {
+  await page.route(/publicnode/, (route) => route.abort());
+  await page.goto('http://127.0.0.1:4173/#/public/3');
+  await expect(page.locator('.everyone__table tbody tr')).toHaveCount(7, { timeout: 40_000 });
+  await expect(page.getByText('comes from a copy kept on this site')).toBeVisible();
+  await expect(page.locator('.reference')).toHaveCount(4);
+});

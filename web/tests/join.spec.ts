@@ -605,3 +605,17 @@ test('a round that does not exist says so', async ({ page }) => {
   await go(page, 999);
   await expect(page.getByRole('heading', { name: 'There is no such round' })).toBeVisible();
 });
+
+test('a join in one round is not announced on the page of another', async ({ page }) => {
+  const account = await newAccount();
+  const [first, second] = [await openRound(), await openRound()];
+  await prepare(account, 100n);
+  await addWallet(page, account);
+  await go(page, first);
+  await choose(page, 'Buy cover', '100');
+  await button(page, /^Seal and join/).click();
+  await expect(heading(page, 'Your join is in. Did the payment go through?')).toBeVisible();
+  await go(page, second);
+  await expect(page.getByLabel('How much cover').or(page.getByLabel('Buy cover')).first()).toBeVisible();
+  await expect(page.getByText('Your join is on the chain.')).toHaveCount(0);
+});

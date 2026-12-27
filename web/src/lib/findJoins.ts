@@ -27,7 +27,8 @@ async function blockAfter(client: PublicClient, time: number): Promise<number> {
     return { number: Number(number), time: Number(timestamp) };
   };
   const newest = await at();
-  if (newest.number <= SPAN) return newest.number;
+  // Also when the node is behind: nothing newer can be had from it.
+  if (newest.number <= SPAN || newest.time < time) return newest.number;
   let best = newest;
   let here = newest;
   for (let tries = 0; tries < 8; tries++) {
