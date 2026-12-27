@@ -6,5 +6,6 @@
   "chainlinkSource": "0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE",
   "quietCover": "0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5",
   "liveRound": 0,
-  "publicDemoFeed": "0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974"
+  "publicDemoFeed": "0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974",
+  "chainlinkRounds": [5]
 }
