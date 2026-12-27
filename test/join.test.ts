@@ -4,15 +4,19 @@ import { zeroAddress, zeroHash } from 'viem';
 
 import {
   assertUnreadable,
+  chainTime,
+  collect,
   decrypt64,
   decryptPosition,
   deployCover,
   encryptJoin,
+  finishClosing,
   fund,
   increaseTime,
   join,
   ownExecution,
   roundTerms,
+  setNextBlockTime,
   tokenBalance,
   transactionHCU,
   UNIT,
@@ -206,6 +210,36 @@ void describe('QuietCover rounds and joining', async function () {
       );
     });
 
+    void it("refuses, without a proof, another user's encrypted input or position", async () => {
+      await funded(alice, bob);
+      const input = await encryptJoin(cover.address, alice, true, UNIT);
+      await join(cover, 0n, alice, true, UNIT);
+      const [paid] = await cover.read.getPosition([0n, alice]);
+
+      for (const [side, amount] of [
+        [input.side, input.amount],
+        [zeroHash, paid],
+      ] as const) {
+        await assert.rejects(
+          cover.write.join([0n, side, amount, '0x'], { account: bob }),
+          /SenderNotAllowedToUseHandle/,
+        );
+      }
+      const [, , participants] = await cover.read.getRound([0n]);
+      assert.equal(participants, 1);
+    });
+
+    void it('takes empty inputs without a proof as a join that pays nothing', async () => {
+      await funded(alice, bob);
+      await join(cover, 0n, alice, true, 1_000n * UNIT);
+      const before = await decryptPosition(cover, 0n, alice);
+      await cover.write.join([0n, zeroHash, zeroHash, '0x'], { account: bob });
+
+      assert.deepEqual(await decryptPosition(cover, 0n, bob), nothing);
+      assert.equal(await tokenBalance(token, bob), FUNDS);
+      assert.deepEqual(await decryptPosition(cover, 0n, alice), before);
+    });
+
     void it('blocks the token from re-entering', async () => {
       const reentrant = await viem.deployContract('ReentrantToken');
       const target = await viem.deployContract('QuietCover', [reentrant.address]);
@@ -307,6 +341,135 @@ void describe('QuietCover rounds and joining', async function () {
     });
   });
 
+  void describe('the join price', () => {
+    const JOIN_PRICE = 99_000_000n;
+    const PEG = 100_000_000n;
+
+    /** A new round on `count` sources of any price, each at $1.00 and valid for 300 seconds. */
+    async function pricedRound(count = 1) {
+      const feeds = [await viem.deployContract('TestPriceSource')];
+      while (feeds.length < count) feeds.push(await viem.deployContract('TestPriceSource'));
+      const sources = feeds.map((feed) => feed.address);
+      const id = await cover.read.roundCount();
+      await cover.write.createRound([{ ...(await roundTerms(source)), sources, maxAges: sources.map(() => 300) }]);
+      /** Publishes these prices, one for each source, now. */
+      const publish = async (...prices: bigint[]) => {
+        const now = BigInt(await chainTime());
+        for (const [i, price] of prices.entries()) await feeds[i].write.set([price, now]);
+      };
+      await publish(...feeds.map(() => PEG));
+      await funded(alice, bob);
+      return { id, feeds, publish };
+    }
+
+    /** Checks that neither a buyer nor an investor can join, and that nothing changes. */
+    async function assertRefused(id: bigint, error: 'InvalidPrice' | 'PriceTooLow' | 'StalePrice') {
+      const before = await cover.read.getRound([id]);
+      for (const isBuyer of [true, false]) {
+        await viem.assertions.revertWithCustomError(join(cover, id, alice, isBuyer, UNIT), cover, error);
+      }
+      assert.deepEqual(await cover.read.getRound([id]), before);
+      assert.equal((await cover.read.getPosition([id, alice]))[3], false);
+    }
+
+    // The trigger is 97,000,000.
+    for (const [name, price] of [
+      ['exactly at it', JOIN_PRICE],
+      ['one step below it', JOIN_PRICE - 1n],
+      ['between the trigger and it', 98_000_000n],
+      ['at the trigger', 97_000_000n],
+    ] as const) {
+      void it(`refuses both sides at a price ${name}`, async () => {
+        const { id, publish } = await pricedRound();
+        await publish(price);
+
+        await assertRefused(id, 'PriceTooLow');
+      });
+    }
+
+    void it('lets both sides join one step above it', async () => {
+      const { id, publish } = await pricedRound();
+      await publish(JOIN_PRICE + 1n);
+      await join(cover, id, alice, true, UNIT);
+      await join(cover, id, bob, false, UNIT);
+
+      assert.equal((await cover.read.getRound([id]))[2], 2);
+    });
+
+    void it('lets people join again once the price has recovered', async () => {
+      const { id, publish } = await pricedRound();
+      await publish(JOIN_PRICE);
+      await assertRefused(id, 'PriceTooLow');
+      await publish(PEG);
+      await join(cover, id, alice, true, UNIT);
+
+      assert.equal((await cover.read.getRound([id]))[2], 1);
+    });
+
+    void it('refuses a zero price, one without a time and one from the future', async () => {
+      const { id, feeds } = await pricedRound();
+      const now = BigInt(await chainTime());
+      for (const [price, updatedAt] of [
+        [0n, now],
+        [PEG, 0n],
+        [PEG, now + 1_000n],
+      ] as const) {
+        await feeds[0].write.set([price, updatedAt]);
+        await assertRefused(id, 'InvalidPrice');
+      }
+    });
+
+    void it('accepts a price exactly as old as allowed, and refuses one a second older', async () => {
+      const { id, feeds } = await pricedRound();
+      const time = (await chainTime()) + 100;
+      await feeds[0].write.set([PEG, BigInt(time - 300)]);
+      await setNextBlockTime(time);
+      await join(cover, id, bob, true, UNIT);
+
+      await setNextBlockTime(time + 1);
+      await assertRefused(id, 'StalePrice');
+    });
+
+    for (const count of [2, 3]) {
+      void it(`refuses as soon as any one of ${String(count)} sources is low, stale or invalid`, async () => {
+        const { id, feeds, publish } = await pricedRound(count);
+        for (let i = 0; i < count; i++) {
+          await publish(...feeds.map((_, j) => (i === j ? JOIN_PRICE : PEG)));
+          await assertRefused(id, 'PriceTooLow');
+          await publish(...feeds.map((_, j) => (i === j ? 0n : PEG)));
+          await assertRefused(id, 'InvalidPrice');
+          await publish(...feeds.map(() => PEG));
+          await feeds[i].write.set([PEG, BigInt((await chainTime()) - 1_000)]);
+          await assertRefused(id, 'StalePrice');
+        }
+        await publish(...feeds.map(() => JOIN_PRICE + 1n));
+        await join(cover, id, alice, true, UNIT);
+      });
+    }
+
+    void it('keeps buyers out in the last seconds before cutoff once a depeg has begun', async () => {
+      const { id, publish } = await pricedRound();
+      const investors = others.slice(0, 3);
+      const buyers = others.slice(3, 6);
+      await funded(...investors, ...buyers);
+      for (const user of investors) await join(cover, id, user, false, 10_000n * UNIT);
+      const [{ cutoff }] = await cover.read.getRound([id]);
+      await setNextBlockTime(cutoff - 10);
+      await publish(PEG);
+      await publish(90_000_000n);
+
+      for (const [i, user] of buyers.entries()) {
+        await setNextBlockTime(cutoff - 3 + i);
+        await viem.assertions.revertWithCustomError(join(cover, id, user, true, 10_000n * UNIT), cover, 'PriceTooLow');
+      }
+      // Without buyers the round is cancelled, and each investor gets everything back.
+      await setNextBlockTime(cutoff);
+      await cover.write.closeJoining([id]);
+      await finishClosing(cover, id);
+      for (const user of investors) assert.equal((await collect(cover, id, user)).payout, 10_000n * UNIT);
+    });
+  });
+
   void describe('privacy', () => {
     void it('lets nobody but the participant decrypt a position', async () => {
       await funded(alice);
@@ -373,6 +536,12 @@ void describe('QuietCover rounds and joining', async function () {
       await cover.write.createRound([{ ...terms, lowFor: terms.expiry - terms.cutoff - 300 }]);
     });
 
+    void it('accepts a join price equal to the trigger', async () => {
+      const terms = await roundTerms(source);
+
+      await cover.write.createRound([{ ...terms, joinPrice8: terms.triggerPrice8 }]);
+    });
+
     void it('accepts the largest allowed values', async () => {
       await cover.write.createRound([
         { ...(await roundTerms(source)), maxAmount: 2n ** 46n, maxParticipants: 8, rateBps: 1_000 },
@@ -391,6 +560,7 @@ void describe('QuietCover rounds and joining', async function () {
     type ErrorName =
       | 'GapTooLong'
       | 'InvalidAmounts'
+      | 'InvalidJoinPrice'
       | 'InvalidRate'
       | 'InvalidSchedule'
       | 'InvalidSources'
@@ -409,6 +579,7 @@ void describe('QuietCover rounds and joining', async function () {
       // 2% of 49 units is less than one unit.
       ['the smallest premium is below one unit', () => ({ minAmount: 49n }), 'InvalidAmounts'],
       ['the trigger is zero', () => ({ triggerPrice8: 0n }), 'InvalidTrigger'],
+      ['the join price is below the trigger', (t) => ({ joinPrice8: t.triggerPrice8 - 1n }), 'InvalidJoinPrice'],
       ['the price need not stay low for any time', () => ({ lowFor: 0 }), 'InvalidSchedule'],
       [
         'the timer leaves less than the closing time before expiry',

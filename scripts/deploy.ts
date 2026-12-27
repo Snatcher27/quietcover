@@ -85,6 +85,8 @@ const PUBLIC_FEED_LABEL = 'Demo USDT/USD, anyone can lower it';
 export const UNIT = 1_000_000n;
 export const PEG = 100_000_000n;
 const TRIGGER = 97_000_000n;
+/** Nobody can join at or below this price. */
+const JOIN_PRICE = 99_000_000n;
 export const RATE_BPS = 200;
 
 export function deploymentPath(env = process.env): string {
@@ -191,6 +193,7 @@ export async function createRound(
   const terms = {
     coin: 'USDT',
     triggerPrice8: TRIGGER,
+    joinPrice8: JOIN_PRICE,
     rateBps: RATE_BPS,
     minAmount: UNIT,
     maxAmount: parseUnits('10000', 6),

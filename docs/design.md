@@ -35,18 +35,25 @@ changing prices, early withdrawal, hiding wallet addresses.
 
 ## How it works
 
-A **round** has public, fixed terms: insured coin, settlement token (cUSDCMock), trigger price, premium
-rate, minimum and maximum amounts, participant limit, cutoff, expiry, how long the price must stay low,
+A **round** has public, fixed terms: insured coin, settlement token (cUSDCMock), trigger price, join
+price, premium rate, minimum and maximum amounts, participant limit, cutoff, expiry, how long the price must stay low,
 price sources. The insured coin is never the settlement token.
 
 1. **Join.** Until cutoff, each address joins once with an encrypted side (buy cover or provide capital) and an
    encrypted amount. Both sides use the same transaction, so an observer cannot tell a buyer from an investor.
    Buyers pay premium = cover x rate, rounded up. Out-of-range amounts or failed payments become zero.
-2. **Cutoff.** Computed once, under encryption:
+   Nobody can join while any price source is at or below the **join price**, which is at least the trigger price
+   ($0.99 against $0.97 in our rounds), or while any source is stale or invalid. Once the price recovers, people can
+   join again. One low source is enough to refuse, although a trigger needs all of them: a refused join costs nobody
+   money, and a buyer who joins once a depeg has begun takes it from investors who cannot leave. The check uses only
+   public prices, comes before anything encrypted, and is the same for both sides.
+2. **Closing.** From the cutoff, or as soon as every place is taken, anyone can close joining. The expiry does not
+   move, so a round closed early starts its cover earlier, for the same premium. Computed once, under encryption:
    - Are there at least 3 funded investors and 3 paid buyers? Only this yes/no is made public. If no, the round
      is cancelled and everyone takes back what they paid.
    - If cover asked exceeds capital, every buyer is filled in the same proportion and the unused premium is
-     returned at the end. Nobody is rejected and joining order does not matter.
+     returned at the end. Nobody is turned away for lack of capital, and joining order does not affect the fill.
+     Timing used to favour late buyers, who could wait for bad news until the cutoff; the join price now limits that.
    Buyers can then privately see how much cover they got.
    If this step is not finished while more than the required low time is left before expiry, the round is
    cancelled and everyone takes back what they paid, so nobody pays for cover that could no longer trigger.
@@ -112,7 +119,8 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 |---|---|
 | Buying was visibly buying | Side is encrypted; one join and one collect transaction for everyone |
 | Totals published at settlement | Encrypted long division; totals are never decrypted |
-| Rejections let someone probe the pool | No rejections; proportional fill, one entry per address, result only after cutoff |
+| Rejections let someone probe the pool | No rejections; proportional fill, one entry per address, result only once joining has closed |
+| Buyers could wait until the last second and buy after a depeg had begun | Nobody can join at or below the join price |
 | Unfunded buyers counted toward the minimum | Count is encrypted and includes only paid positions |
 | One price source decides everything | A round can name up to 3 sources, which must all agree and be fresh. The live round uses Chainlink alone: Pyth was dropped because its data now needs an API key |
 | Two low readings could hide a recovery between them | Maximum gap between readings, which anyone may send |
@@ -133,7 +141,8 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
 - Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on `PublicDemoFeed`,
   including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds
-  on the owner's `DemoPriceFeed`.
+  on the owner's `DemoPriceFeed`. While a drop lasts, nobody can join a round on `PublicDemoFeed`, so by dropping the
+  price again and again a stranger can keep people out of demo rounds for 10 of every 12 minutes.
 - The 6 pre-joined wallets of a visitor round are ours, so the round shows how the product works, not that
   strangers are in it.
 - **In a small round a lone visitor's cover can often be seen through.** A stranger who also joins and reads their
@@ -162,6 +171,14 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   sure" supposes that beforehand buying and investing, and every amount from 1 to 10,000, seem equally likely to
   them; other people are as likely to buy as to invest, any amount up to 10,000.
 - A buyer need not own the insured coin.
+- **The join price stops only what the price already shows.** News known before the price moves still favours a buyer
+  who waits, and so does a price just above the join price. A source that publishes rarely makes this worse:
+  Chainlink's testnet feed publishes about once a day, so for up to 26 hours people can join on a price from before a
+  depeg. Short joining times and sources that publish often would limit it.
+- A stale or broken source stops joining as well as readings.
+- Cover in a full round can last longer than the time from cutoff to expiry, by up to the whole joining time, and
+  investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of them can fill a
+  round for the network fees and start its cover early.
 
 ## Parts
 
@@ -183,7 +200,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 **Price sources.** The live round uses Chainlink USDT/USD alone. The contract supports up to 3 sources per
 round, and all of them must agree. Pyth was dropped because its data service now needs an API key, so an update
 could not be verified on testnet. Chainlink's feed on testnet publishes about once a day, so a price
-may be up to 26 hours old before readings stop. Demo rounds use a simulated price, labelled as a demo on-chain
+may be up to 26 hours old before readings and joining stop. Demo rounds use a simulated price, labelled as a demo on-chain
 (`isDemo()`):
 
 - `PublicDemoFeed`, the only source of new demo rounds. It is $1.00, except for 10 minutes after anyone calls
@@ -240,7 +257,7 @@ counts again at every reading.
 
 - Contract tests: both outcomes, cancellation, partial fill, encrypted against ordinary division, equal public traces for
   buyers and investors, zero, smallest, largest and oversized amounts, too little money, collecting twice, calls that come
-  early or late, stale prices, and forged decryption proofs.
+  early or late, joining at a low or stale price, full rounds closed early, and forged decryption proofs.
 - Ten random rounds that share the contract: every payout equals a calculation in the clear, and none pays out more than
   it took in.
 - Browser tests of joining, following and collecting, against a mock of the chain and a local one, at desktop and phone width.

@@ -23,10 +23,12 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     /// @notice The public terms of a round. They never change once the round exists.
     /// @dev `maxAges[i]` is how old, in seconds, the price of `sources[i]` may be. A round triggers
     /// when readings stay at or below `triggerPrice8` for `lowFor` seconds, with no more than
-    /// `maxGap` seconds between one reading and the next.
+    /// `maxGap` seconds between one reading and the next. Nobody can join while any source is at or
+    /// below `joinPrice8`.
     struct Terms {
         string coin;
         uint64 triggerPrice8;
+        uint64 joinPrice8;
         uint16 rateBps;
         uint64 minAmount;
         uint64 maxAmount;
@@ -117,10 +119,12 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     error InvalidSources();
     error SourceHasNoCode(IPriceSource source);
     error InvalidTrigger();
+    error InvalidJoinPrice();
     error InvalidPrice(IPriceSource source);
     error StalePrice(IPriceSource source);
     error RoundExpired();
     error JoiningClosed();
+    error PriceTooLow();
     error AlreadyJoined();
     error RoundFull();
     error WrongPhase();
@@ -151,6 +155,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         // Readings are taken before expiry, and only once closing has finished.
         if (t.lowFor + CLOSING_TIME > t.expiry - t.cutoff) revert TimerTooLong();
         if (t.triggerPrice8 == 0) revert InvalidTrigger();
+        if (t.joinPrice8 < t.triggerPrice8) revert InvalidJoinPrice();
         // A longer gap would let a recovery pass unseen between the two readings that trigger.
         if (t.maxGap >= t.lowFor) revert GapTooLong();
         _checkSources(t.sources, t.maxAges);
@@ -177,6 +182,11 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     /// is the capital to deposit. An amount out of range, or a payment the token cannot make,
     /// does not revert: the caller is counted as a participant with all values zero.
     ///
+    /// Reverts for everyone if any source is at or below `joinPrice8`, or has no valid and fresh
+    /// price. Otherwise a buyer could wait for a depeg to begin and then buy at the fixed rate, at
+    /// the cost of investors who cannot leave. One low source is enough, although a trigger needs
+    /// all of them: refusing a join costs nobody money, and a late buyer would.
+    ///
     /// Nothing observable may depend on the side or on the payment, so there is no branch on
     /// either: every value is chosen with `FHE.select`.
     function join(
@@ -190,6 +200,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         if (round.phase != Phase.Joining || block.timestamp >= round.terms.cutoff) revert JoiningClosed();
         if (position.joined) revert AlreadyJoined();
         if (round.participants >= round.terms.maxParticipants) revert RoundFull();
+        (uint256 lowest, ) = _readPrices(round.terms);
+        if (lowest <= round.terms.joinPrice8) revert PriceTooLow();
 
         position.joined = true;
         ++round.participants;
@@ -209,13 +221,15 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         _record(round, position, buyer, ok, value, moved);
     }
 
-    /// @notice Ends joining, from the cutoff onward. Anyone may call it. It asks for the yes/no
-    /// "are there enough of both sides" to be made public, and works out how much of the cover
-    /// asked can be filled.
+    /// @notice Ends joining, from the cutoff onward or as soon as the round is full. Anyone may call
+    /// it. It asks for the yes/no "are there enough of both sides" to be made public, and works out
+    /// how much of the cover asked can be filled. Closing early does not move the expiry: cover
+    /// starts earlier, and so lasts longer.
     function closeJoining(uint256 id) external exists(id) {
         Round storage round = _rounds[id];
         if (round.phase != Phase.Joining) revert WrongPhase();
-        if (block.timestamp < round.terms.cutoff) revert TooEarly();
+        bool full = round.participants == round.terms.maxParticipants;
+        if (block.timestamp < round.terms.cutoff && !full) revert TooEarly();
 
         ebool enough = FHE.and(FHE.ge(round.buyers, MIN_PER_SIDE), FHE.ge(round.investors, MIN_PER_SIDE));
         round.enough = FHE.makePubliclyDecryptable(FHE.allowThis(enough));
@@ -272,7 +286,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         if (round.phase != Phase.Active) revert WrongPhase();
         if (block.timestamp >= round.terms.expiry) revert RoundExpired();
 
-        bool low = _isLow(round.terms);
+        (, uint256 highest) = _readPrices(round.terms);
+        bool low = highest <= round.terms.triggerPrice8;
         uint40 time = uint40(block.timestamp);
         bool trigger;
         if (!low) {
@@ -411,16 +426,17 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         }
     }
 
-    /// @dev True if every source is at or below the trigger. Every source is checked, so one that
-    /// is already above the trigger does not hide another that is broken.
-    function _isLow(Terms storage terms) private view returns (bool low) {
-        low = true;
+    /// @dev The lowest and the highest price of the sources. Reverts if any of them has no valid and
+    /// fresh price, so that one source never hides another that is broken.
+    function _readPrices(Terms storage terms) private view returns (uint256 lowest, uint256 highest) {
+        lowest = type(uint256).max;
         for (uint256 i = 0; i < terms.sources.length; i++) {
             IPriceSource source = terms.sources[i];
             (uint256 price8, uint256 updatedAt) = source.read();
             if (price8 == 0 || updatedAt == 0 || updatedAt > block.timestamp + MAX_AHEAD) revert InvalidPrice(source);
             if (block.timestamp > updatedAt && block.timestamp - updatedAt > terms.maxAges[i]) revert StalePrice(source);
-            if (price8 > terms.triggerPrice8) low = false;
+            if (price8 < lowest) lowest = price8;
+            if (price8 > highest) highest = price8;
         }
     }
 

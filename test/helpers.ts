@@ -86,11 +86,12 @@ export async function newAccount(balance = 100n * 10n ** 18n) {
   return account;
 }
 
-/** Deploys the test token, QuietCover on top of it, and a demo price feed. */
+/** Deploys the test token, QuietCover on top of it, and a demo price feed at $1.00. */
 export async function deployCover() {
   const token = await viem.deployContract('TestConfidentialToken');
   const cover = await viem.deployContract('QuietCover', [token.address]);
   const feed = await viem.deployContract('DemoPriceFeed', ['Demo USDT/USD']);
+  await feed.write.setPrice([100_000_000n]);
   return { token, cover, feed };
 }
 
@@ -100,6 +101,7 @@ export async function roundTerms(source: Address) {
   return {
     coin: 'USDT',
     triggerPrice8: 97_000_000n,
+    joinPrice8: 99_000_000n,
     rateBps: 200,
     minAmount: UNIT,
     maxAmount: 10_000n * UNIT,

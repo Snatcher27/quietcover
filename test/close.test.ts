@@ -4,6 +4,7 @@ import { zeroHash, type Address, type Hex } from 'viem';
 
 import {
   assertUnreadable,
+  chainTime,
   decrypt64,
   decryptEnough,
   decryptFilledCover,
@@ -247,6 +248,30 @@ void describe('QuietCover closing', async function () {
         CLOSING,
       ]);
       assert.equal(await phase(), CLOSING);
+    });
+
+    void it('works before the cutoff once the round is full, for anyone, and not one short of it', async () => {
+      await fill(0n, [500n, 300n, 200n, 100n], [5_000n, 3_000n, 2_000n]);
+      await viem.assertions.revertWithCustomError(cover.write.closeJoining([0n]), cover, 'TooEarly');
+
+      await enter(0n, investors[3], false, 1_000n);
+      await cover.write.closeJoining([0n], { account: outsider });
+      assert.equal(await phase(), CLOSING);
+      await finishClosing(cover, 0n);
+      assert.equal(await phase(), ACTIVE);
+      assert.ok((await chainTime()) < cutoff);
+      await viem.assertions.revertWithCustomError(cover.write.closeJoining([0n]), cover, 'WrongPhase');
+    });
+
+    void it('cancels a full round without enough of both sides, before the cutoff', async () => {
+      // Six ask for cover, and only two invest.
+      for (const user of users.slice(0, 6)) await enter(0n, user, true, 100n);
+      for (const user of users.slice(6, 8)) await enter(0n, user, false, 1_000n);
+      await cover.write.closeJoining([0n]);
+      await finishClosing(cover, 0n);
+
+      assert.equal(await phase(), CANCELLED);
+      assert.ok((await chainTime()) < cutoff);
     });
 
     void it('still works after expiry', async () => {

@@ -29,7 +29,12 @@ void describe('QuietCover price trigger', async function () {
   const wallets = await viem.getWalletClients();
   const [, outsider, ...users] = wallets.map((w) => w.account.address);
 
-  const deploySource = () => viem.deployContract('TestPriceSource');
+  /** A source whose price is `HIGH`. */
+  async function deploySource() {
+    const deployed = await viem.deployContract('TestPriceSource');
+    await deployed.write.set([HIGH, BigInt(await chainTime())]);
+    return deployed;
+  }
 
   let token: Token;
   let cover: Cover;
@@ -40,7 +45,10 @@ void describe('QuietCover price trigger', async function () {
     source = await deploySource();
   });
 
-  /** A round that expires two hours from now, joined by 3 buyers and 3 investors. */
+  /**
+   * A round that expires two hours from now, joined by 3 buyers and 3 investors. Every source must
+   * already have a price that allows joining.
+   */
   async function createRound(
     sources: Address[] = [source.address],
     maxAges: number[] = sources.map(() => MAX_AGE),
@@ -49,6 +57,7 @@ void describe('QuietCover price trigger', async function () {
     const terms = {
       ...(await roundTerms(sources[0])),
       triggerPrice8: TRIGGER,
+      joinPrice8: TRIGGER,
       lowFor: LOW_FOR,
       maxGap: MAX_GAP,
       sources,
@@ -189,6 +198,7 @@ void describe('QuietCover price trigger', async function () {
       const other = await deploySource();
       const id = await activeRound([source.address, other.address]);
       await source.write.set([HIGH, BigInt(await chainTime())]);
+      await other.write.set([0n, BigInt(await chainTime())]);
 
       await viem.assertions.revertWithCustomError(cover.write.observe([id]), cover, 'InvalidPrice');
     });
@@ -366,6 +376,8 @@ void describe('QuietCover price trigger', async function () {
       const feed = await viem.deployContract('TestChainlinkFeed', [8]);
       const chainlink = await viem.deployContract('ChainlinkSource', [feed.address]);
       const demo = await viem.deployContract('DemoPriceFeed', ['Demo USDT/USD']);
+      await feed.write.set([HIGH, BigInt(await chainTime())]);
+      await demo.write.setPrice([HIGH]);
       const id = await activeRound([chainlink.address, demo.address, source.address]);
 
       /** Publishes all three prices and reads them at `time`. */

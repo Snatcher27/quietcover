@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { check } from 'prettier';
 import { parseEther, type Address } from 'viem';
-import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { generatePrivateKey } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
 import { createChainlinkRound, createDemoRound, deploy, readDeployment } from '../scripts/deploy.ts';
@@ -346,9 +346,9 @@ void describe('scripts', async function () {
 
     void it('settles an expired round whose price source cannot be read', async () => {
       const { keeper, phase, account } = await keeping();
-      // A feed address with nothing at it: every read of the source reverts.
-      const feed = privateKeyToAccount(generatePrivateKey()).address;
-      const broken = await viem.deployContract('ChainlinkSource', [feed]);
+      const feed = await viem.deployContract('TestChainlinkFeed', [8]);
+      await feed.write.set([99_920_000n, BigInt(await chainTime())]);
+      const broken = await viem.deployContract('ChainlinkSource', [feed.address]);
       const cover = await viem.getContractAt('QuietCover', keeper.cover);
       const [terms] = await cover.read.getRound([1n]);
       const now = await chainTime();
@@ -356,6 +356,8 @@ void describe('scripts', async function () {
         account,
       });
       for (const user of users) await joinRound(cover, 2n, user, users.indexOf(user) < 3, 100n * UNIT);
+      // Nothing is left at the feed's address: every read of the source reverts.
+      await (await viem.getTestClient()).setCode({ address: feed.address, bytecode: '0x' });
       await keepUntil(keeper, 2n, PHASE.active);
       assert.equal((await readRound(keeper, 2n)).lastReading, 0);
 

@@ -489,6 +489,8 @@ void describe('visitor rounds', async function () {
     await assert.rejects(joinOpenRound({ ...stopped, id: 0n, investorFirst: true }), /connection lost/);
     const { cutoff } = await readRound(made.keeper(), 0n);
     await increaseTime(cutoff - 600 - (await chainTime()));
+    // Nobody can join on the price of three days ago.
+    await made.chainlink.write.set([99_920_000n, BigInt(await chainTime())]);
 
     await joinOpenRound({ ...made.options(), id: 0n, investorFirst: true });
     assert.equal((await readRound(made.keeper(), 0n)).participants, 6);

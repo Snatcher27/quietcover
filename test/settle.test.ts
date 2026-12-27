@@ -4,6 +4,7 @@ import { zeroHash, type Address, type Hex } from 'viem';
 
 import {
   assertUnreadable,
+  chainTime,
   closeAndFinish,
   collect,
   contractBalance,
@@ -259,6 +260,39 @@ void describe('QuietCover settling and collecting', async function () {
       await cover.write.settle([0n]);
       assert.equal(await collectChecked(0n, buyers[0]), 500n * UNIT);
     });
+
+    for (const triggered of [true, false]) {
+      void it(`pays a full round closed before the cutoff, triggered = ${String(triggered)}`, async () => {
+        const terms = { ...(await roundTerms(feed.address)), maxParticipants: 6 };
+        await cover.write.createRound([terms]);
+        await fill(1n);
+        await cover.write.closeJoining([1n]);
+        await finishClosing(cover, 1n);
+
+        // Cover runs from here to the expiry set at the start.
+        await viem.assertions.revertWithCustomError(cover.write.settle([1n]), cover, 'TooEarly');
+        if (triggered) {
+          await triggerRounds(cover, feed, [1n]);
+          assert.equal(await phase(1n), TRIGGERED);
+          await cover.write.settle([1n]);
+          assert.ok((await chainTime()) < terms.cutoff);
+        } else {
+          await cover.write.observe([1n]);
+          for (const time of [terms.cutoff, terms.expiry - 1]) {
+            await setNextBlockTime(time);
+            await viem.assertions.revertWithCustomError(cover.write.settle([1n]), cover, 'TooEarly');
+          }
+          await setNextBlockTime(terms.expiry);
+          await cover.write.settle([1n]);
+        }
+        const [stored] = await cover.read.getRound([1n]);
+        assert.equal(stored.expiry, terms.expiry);
+        assert.equal(await collectChecked(1n, buyers[0]), triggered ? 500n * UNIT : 0n);
+        // Capital 10,000 and premium 20, less 1,000 of cover if triggered.
+        const share = await collectChecked(1n, investors[0]);
+        assertPayout(share, [{ ideal: triggered ? 4_510n : 5_010n, base: 5_000n }]);
+      });
+    }
 
     for (const triggered of [true, false]) {
       void it(`pays a position with nothing paid zero, triggered = ${String(triggered)}`, async () => {
