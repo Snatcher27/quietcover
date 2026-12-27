@@ -191,6 +191,8 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
   const received = position.payout ? opener.opened[position.payout] : undefined;
   const state = statusOf(round, now);
   const canCollect = currentStep(round, now) === 'collect' && !position.collected;
+  const canReveal =
+    CAN_REVEAL.includes(round.phase) && !position.collected && position.filled === null && stake?.paid !== 0n;
   const title = `position-${String(round.id)}`;
   const openThis = () => {
     onAsk();
@@ -220,19 +222,12 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
           />
         )}
         <MoveForward round={round} now={now} />
-        {!position.collected && position.filled === null && stake?.paid !== 0n && (
-          <Reveal {...{ account, round, tx, onAsk }} />
-        )}
+        {canReveal && <Reveal {...{ account, round, tx, onAsk }} />}
         <p>
           <Link to={`/public/${String(round.id)}`}>See what the world sees of round {round.id}</Link>
         </p>
       </Window>
-      <Values
-        isRunning={round.phase === Phase.Active || round.phase === Phase.Triggered}
-        position={position}
-        stake={stake}
-        opened={opener.opened}
-      />
+      <Values canReveal={canReveal} position={position} stake={stake} opened={opener.opened} />
     </Envelope>
   );
 }
@@ -354,7 +349,6 @@ const CAN_REVEAL: readonly Phase[] = [Phase.Active, Phase.Triggered, Phase.Settl
 /** Optional, and open to both sides, so that asking for it says nothing. */
 function Reveal({ account, round, tx, onAsk }: ActionProps) {
   const { busy } = useBusy(account, round, tx);
-  if (!CAN_REVEAL.includes(round.phase)) return null;
   return (
     <details>
       <summary>How much of the cover was filled?</summary>
@@ -390,11 +384,11 @@ interface ValuesProps {
   position: Position;
   stake: Stake | null;
   opened: Opener['opened'];
-  /** Whether cover has started and the round is not over: only then does the filled cover raise a question. */
-  isRunning: boolean;
+  /** Whether the step that works out the filled cover is offered. */
+  canReveal: boolean;
 }
 
-function Values({ position, stake, opened, isRunning }: ValuesProps) {
+function Values({ position, stake, opened, canReveal }: ValuesProps) {
   const { filled, payout, collected } = position;
   const show = (value: bigint | undefined) =>
     value === undefined ? <Sealed /> : <span className="unsealed">{formatAmount(value)}</span>;
@@ -414,7 +408,7 @@ function Values({ position, stake, opened, isRunning }: ValuesProps) {
       value: show(stake ? stake.cover + stake.deposit : undefined),
     },
     { label: 'You paid', value: show(stake?.paid) },
-    ...(!isInvestor && (filled || isRunning)
+    ...(filled || (canReveal && !isInvestor)
       ? [{ label: 'Cover you got', value: filled ? show(opened[filled]) : 'Can be worked out' }]
       : []),
     { label: 'You received', value: collected && payout ? show(opened[payout]) : 'Not collected' },

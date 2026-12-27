@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type RefObject, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Address, Hex } from 'viem';
 
@@ -100,16 +100,28 @@ function OneRound({
   const all = positions.data?.positions ?? [];
   const mine = all.find(({ who }) => who === account);
 
-  const [picked, setPicked] = useState<Address | null>(null);
+  const [picked, setPicked] = useState<{ who: Address; below: boolean } | null>(null);
   const record = useRef<HTMLElement>(null);
-  const shown = all.find(({ who }) => who === picked) ?? mine ?? all[0];
+  // A pick from the table below the record moves up to it, once it shows the wallet picked.
+  useEffect(() => {
+    if (!picked?.below) return;
+    window.scrollTo({ top: 0 });
+    record.current?.focus({ preventScroll: true });
+  }, [picked]);
+  const shown = all.find(({ who }) => who === picked?.who) ?? mine ?? all[0];
   const join = found.find(({ who }) => who === shown?.who);
   const isLoading = joins.isPending || (positions.isPending && positions.fetchStatus !== 'idle');
   const failed = joins.error ?? positions.error;
 
   return (
     <>
-      <Picker {...{ round, rounds, now, shown, account }} joined={all} pick={setPicked} />
+      <Picker
+        {...{ round, rounds, now, shown, account }}
+        joined={all}
+        pick={(who) => {
+          setPicked({ who, below: false });
+        }}
+      />
       {joins.data?.recorded && (
         <p role="status">
           The public node did not list who joined, so the list, with its times, comes from a copy kept on this site.
@@ -124,6 +136,7 @@ function OneRound({
           ref={record}
           position={shown}
           join={join}
+          isCopy={joins.data?.recorded === true}
           account={account}
           hasMine={mine !== undefined}
           round={round}
@@ -160,9 +173,7 @@ function OneRound({
           positions={all}
           shown={shown}
           pick={(who) => {
-            setPicked(who);
-            window.scrollTo({ top: 0 });
-            record.current?.focus({ preventScroll: true });
+            setPicked({ who, below: true });
           }}
         />
       )}
@@ -259,13 +270,15 @@ interface LetterProps {
   round: Round;
   position: Position;
   join: Join | undefined;
+  /** Whether `join` is from the site's own copy. */
+  isCopy: boolean;
   account: Address | undefined;
   hasMine: boolean;
   pickMine: () => void;
 }
 
 /** The scene of this page: the closed envelope as it lies on the chain, beside the letter inside it. */
-function Letter({ ref, round, position, join, account, hasMine, pickMine }: LetterProps) {
+function Letter({ ref, round, position, join, isCopy, account, hasMine, pickMine }: LetterProps) {
   const { who, paid, cover, deposit, filled, payout, collected } = position;
   const opener = useOpen();
   const { opened, opening, open } = opener;
@@ -345,7 +358,7 @@ function Letter({ ref, round, position, join, account, hasMine, pickMine }: Lett
             <td role="cell" />
             <th role="columnheader" scope="col">
               <span className="letter__head">The world sees</span>
-              <span className="fine">Read from BNB testnet just now</span>
+              <span className="fine">Read from BNB testnet just now{isCopy && '; join time from the site’s copy'}</span>
             </th>
             <th role="columnheader" scope="col" aria-label={isMine ? 'You see' : undefined}>
               <span className="letter__head" ref={heading} tabIndex={-1}>
@@ -545,8 +558,9 @@ function Limits() {
         <div>
           <h3>From the outcome</h3>
           <p>
-            Whether a round paid out, did not, or was cancelled is public, and so are its price checks. That tells which
-            side did well, but not who was on it.
+            Whether a round paid out, did not, or was cancelled is public, and so are its price checks. When a round
+            finishes, that tells which side did well, but not who was on it. A cancelled round gives everyone back
+            exactly what they paid.
           </p>
         </div>
         <div>

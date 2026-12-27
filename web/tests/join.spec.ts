@@ -619,3 +619,25 @@ test('a join in one round is not announced on the page of another', async ({ pag
   await expect(page.getByLabel('How much cover').or(page.getByLabel('Buy cover')).first()).toBeVisible();
   await expect(page.getByText('Your join is on the chain.')).toHaveCount(0);
 });
+
+test('sealing for one round, and what went wrong with it, stay on that round’s page', async ({ page }) => {
+  const account = await newAccount();
+  const [first, second] = [await openRound(), await openRound()];
+  await prepare(account, 100n);
+  const wallet = await addWallet(page, account);
+  await go(page, first);
+  await choose(page, 'Buy cover', '100');
+  await page.evaluate(() => {
+    Object.assign(window, { sealing: new Promise((_, reject) => Object.assign(window, { fail: reject })) });
+  });
+  await button(page, /^Seal and join/).click();
+  await expect(page.locator('.todo [aria-current]')).toHaveText('Sealing in your browser');
+  await go(page, second);
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { fail: (error: Error) => void }).fail(new Error('busy'));
+  });
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
+  expect(await wallet.asked()).toEqual([]);
+});

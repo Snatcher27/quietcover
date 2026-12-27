@@ -269,6 +269,29 @@ test('a buyer can have the filled cover worked out, and then open it', async ({ 
   await expect(page.getByText('How much of the cover was filled?')).toHaveCount(0);
 });
 
+test('the filled cover has a row wherever it can be worked out, and nowhere else', async ({ page }) => {
+  const id = await openRound(7);
+  const [buyer] = await fillRound(id);
+  const short = await newAccount();
+  await joinAs(short, id, 'buy', 5_000n, 1n);
+  await startCover(id);
+  const wallet = await addWallet(page, short);
+  await page.goto('/#/positions');
+  await openMine(page);
+  // It paid nothing, so there is no cover to work out.
+  await expect(card(page, id)).toContainText('Nothing was charged');
+  await expect(card(page, id)).not.toContainText('Cover you got');
+
+  await endCover(id, { payout: true });
+  await wallet.switchTo(buyer);
+  await page.reload();
+  await openMine(page);
+  // Over, but not collected yet: the step is still offered, and so the row is there.
+  await expect(button(page, 'Collect my money')).toBeVisible();
+  await expect(card(page, id)).toContainText('Cover you gotCan be worked out');
+  await expect(page.getByText('How much of the cover was filled?')).toBeVisible();
+});
+
 test('a visitor who joined nothing can move a round from its cutoff to its end', async ({ page }) => {
   const id = await openRound();
   await fillRound(id);
@@ -397,6 +420,30 @@ test('a price check that is no longer due is not put down to someone else', asyn
   await expect(main(page)).not.toContainText(/Someone (has|else)/);
 });
 
+test('a step that failed by itself is not put down to someone who does it later', async ({ page }) => {
+  const id = await openRound();
+  await fillRound(id);
+  await startCover(id);
+  await setPrice(95_000_000n);
+  await addWallet(page, await newAccount());
+  await page.goto('/');
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Check the price').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    // The price goes out of date while the transaction is on its way.
+    await chain.increaseTime({ seconds: 400 });
+    await chain.mine({ blocks: 1 });
+  } finally {
+    await chain.setAutomine(true);
+  }
+  await expect(main(page).getByRole('alert')).toContainText('The network refused that step');
+  await endCover(id, { payout: true });
+  await expect(card(page, id)).toContainText('Finished with a payout', { timeout: 20_000 });
+  await expect(main(page)).not.toContainText(/Someone (has|else)/);
+  await expect(main(page).getByRole('alert')).toContainText('The network refused that step');
+});
+
 test('when the public answer does not come, it can be asked for again', async ({ page }) => {
   const id = await openRound();
   await fillRound(id);
@@ -457,10 +504,16 @@ test('the public view shows the real record of a round without a wallet', async 
   await page.getByLabel('Wallet', { exact: true }).selectOption(investor);
   await expect(letter).toContainText(investor);
 
-  // From the lower table, the focus goes up to the record with the view.
+  // From the lower table, the focus goes up to the record, once that shows the wallet picked.
+  await page.evaluate(() => {
+    document.addEventListener('focusin', ({ target }) => {
+      Object.assign(window, { focused: (target as Element).getAttribute('aria-label') });
+    });
+  });
   await rows.last().getByRole('button').press('Enter');
   await expect(letter).toContainText(short);
   await expect(page.getByRole('region', { name: /^Both sides of the record of/ })).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { focused: string }).focused)).toContain(short.slice(0, 6));
 });
 
 test('the public view opens the owner’s side of the same record, and forgets it with the account', async ({ page }) => {
@@ -499,6 +552,7 @@ test('the public view tells what the contract makes public about both sides', as
   const limits = page.getByRole('region', { name: 'What the outside can still learn' });
   await expect(limits).toContainText('whether at least 3 buyers and 3 investors paid');
   await expect(limits).toContainText('exactly three of each, and that everyone paid');
+  await expect(limits).toContainText('A cancelled round gives everyone back exactly what they paid');
   await expect(limits).toContainText('Whether a round paid out, did not, or was cancelled is public');
 });
 

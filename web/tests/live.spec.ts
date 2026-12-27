@@ -63,4 +63,7 @@ test('without the node that lists past events, round 3 is shown from the site’
   await expect(page.locator('.everyone__table tbody tr')).toHaveCount(7, { timeout: 40_000 });
   await expect(page.getByText('comes from a copy kept on this site')).toBeVisible();
   await expect(page.locator('.reference')).toHaveCount(4);
+  await expect(
+    page.getByText('Read from BNB testnet just now; join time from the site’s copy', { exact: true }),
+  ).toBeVisible();
 });

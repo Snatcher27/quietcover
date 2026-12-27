@@ -105,9 +105,9 @@ const NOT_DUE: Note = {
 };
 
 /** What became of the step of the last transaction, for when the network refused it. */
-function fateOf(kind: PublicKind, round: Round, step: PublicKind | null): Fate {
-  if (isDone(kind, round)) return 'done';
-  return step === kind ? 'due' : 'over';
+function fateOf({ subject, ended }: Transactions, step: PublicKind | null): Fate {
+  if (ended?.overtaken) return 'done';
+  return step === subject?.kind ? 'due' : 'over';
 }
 
 function WithAccount({ account, round, step }: { account: Address; round: Round; step: PublicKind | null }) {
@@ -128,7 +128,7 @@ function WithAccount({ account, round, step }: { account: Address; round: Round;
         {note && !note.title && <p>{note.text}</p>}
       </div>
       {note?.title && <Notice title={note.title}>{note.text}</Notice>}
-      {mine && <TransactionStatus tx={tx} fate={fateOf(tx.subject?.kind as PublicKind, round, step)} />}
+      {mine && <TransactionStatus tx={tx} fate={fateOf(tx, step)} />}
     </div>
   );
 }

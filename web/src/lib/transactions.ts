@@ -4,12 +4,15 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { Address, Hex, PublicClient } from 'viem';
-import { getBlockNumber, getTransaction, getTransactionCount, getTransactionReceipt } from 'viem/actions';
+import { getBlockNumber, getTransaction, getTransactionCount, getTransactionReceipt, readContract } from 'viem/actions';
 import { useConfig, usePublicClient } from 'wagmi';
 import { getConnection, writeContract, type WriteContractParameters } from 'wagmi/actions';
 
-import { CHAIN, GAS } from './config';
+import { quietCoverAbi } from './abi';
+import { ADDRESSES, CHAIN, GAS } from './config';
 import { useAfterReceipt, WALLET_KEY } from './contract';
+import { isDone, PUBLIC_KINDS } from './nextStep';
+import type { Phase } from './roundStatus';
 import { isRefusal, isSurelyUnsent, walletProblem } from './wallet';
 
 export type Kind = keyof typeof GAS;
@@ -82,6 +85,27 @@ export async function followUp(
   return now - since >= UNKNOWN_AFTER ? { state: 'unknown' } : { state: 'waiting', nonce: noted, missingSince: since };
 }
 
+/**
+ * Whether a public step that was refused had been done by another transaction by the end of that block. Asked once,
+ * when it ends: what someone does later is not why this one failed. If it cannot be read, nobody is named.
+ */
+async function wasOvertaken(client: PublicClient, { kind, round }: Pending, blockNumber: bigint): Promise<boolean> {
+  const step = PUBLIC_KINDS.find((one) => one === kind);
+  if (!step || round === undefined) return false;
+  try {
+    const [, phase, , , lastReading, triggered] = await readContract(client, {
+      address: ADDRESSES.quietCover,
+      abi: quietCoverAbi,
+      functionName: 'getRound',
+      args: [BigInt(round)],
+      blockNumber,
+    });
+    return isDone(step, { phase: phase as Phase, lastReading, triggered });
+  } catch {
+    return false;
+  }
+}
+
 /** What one wallet is doing, shared by every part of the page. */
 interface Activity {
   /** The wallet is asking its owner to confirm this. */
@@ -90,7 +114,13 @@ interface Activity {
   subject: { kind: Kind; round?: number } | null;
   pending: Pending | null;
   /** How the last transaction ended. */
-  ended: { kind: Kind; hash: Hex; how: 'success' | 'reverted' | 'replaced' } | null;
+  ended: {
+    kind: Kind;
+    hash: Hex;
+    how: 'success' | 'reverted' | 'replaced';
+    /** It was refused, and by then another transaction had done what it was for. */
+    overtaken: boolean;
+  } | null;
   /**
    * What went wrong when the wallet was last asked. Saying no is a choice, not an error. Unless it is
    * `certain`, the wallet may have sent the transaction all the same. `mined` is how many of the wallet's
@@ -186,7 +216,9 @@ export function useTransactions(account: Address) {
       // The new state is read first, so that the step just done is never offered again.
       await afterReceipt(progress);
       const how = progress.state === 'mined' ? progress.status : 'replaced';
-      change(account, { pending: null, ended: { kind: sent.kind, hash: sent.hash, how } });
+      const overtaken = how === 'reverted' && (await wasOvertaken(client, sent, progress.blockNumber));
+      if (activityOf(account).pending?.hash !== sent.hash) return progress;
+      change(account, { pending: null, ended: { kind: sent.kind, hash: sent.hash, how, overtaken } });
     } else if (progress.state === 'waiting') {
       const { nonce, missingSince } = progress;
       if (nonce !== sent.nonce || missingSince !== sent.missingSince) {

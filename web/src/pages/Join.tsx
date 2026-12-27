@@ -114,8 +114,8 @@ function JoinRound({ round, offset }: { round: Round; offset: number }) {
         </p>
       </header>
       {isConnected && address && chainId === CHAIN.id ? (
-        // Everything about an account goes with it when another one takes its place.
-        <WithWallet key={address} account={address} {...props} />
+        // Everything about an account and a round goes with them when others take their place.
+        <WithWallet key={`${address} ${String(props.round.id)}`} account={address} {...props} />
       ) : (
         <Desk
           {...props}

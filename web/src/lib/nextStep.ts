@@ -34,12 +34,14 @@ export function nextStep(round: Round, now: number): PublicKind | null {
   }
 }
 
+type Progress = Pick<Round, 'phase' | 'triggered' | 'lastReading'>;
+
 /**
  * Whether the chain shows that a transaction has done `step`. That a step is not due any more does not
  * prove it: the price may have changed or gone out of date, or cover may have ended. `before` is the round
  * as it was when the step was still due.
  */
-export function isDone(step: PublicKind, { phase, triggered, lastReading }: Round, before?: Round): boolean {
+export function isDone(step: PublicKind, { phase, triggered, lastReading }: Progress, before?: Progress): boolean {
   switch (step) {
     case 'close':
       return phase !== Phase.Joining;
