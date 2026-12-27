@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Chain 97. RPC `https://bsc-testnet.bnbchain.org`. cUSDCMock `0xbD875FBC6048461f703691793049Da082CeF9e78`, 6 decimals; underlying `0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC`.
-- Chainlink USDT/USD `0xEca2605f0BCF2BA5966372C99837b1F182d3D620`; Pyth `0x5744Cbf430D99456a0A8771208b674F27f8EF0Fb`.
+- Chainlink USDT/USD `0xEca2605f0BCF2BA5966372C99837b1F182d3D620`. Pyth: withdrawn.
 - Each transaction stays under 20,000,000 HCU total and 5,000,000 HCU depth.
 - Ratio scale is `2^14`. `maxAmount * maxParticipants <= 2^49`. Rate at most 1,000 bps.
 - Minimum 3 funded investors and 3 paid buyers. One join per address per round.
@@ -36,7 +36,7 @@
 |---|---|
 | `contracts/QuietCover.sol` | Rounds, joining, closing, triggering, settling, collecting |
 | `contracts/EncryptedRatio.sol` | `floor(n * 2^14 / d)` on encrypted numbers |
-| `contracts/prices/IPriceSource.sol`, `ChainlinkSource.sol`, `PythSource.sol`, `DemoPriceFeed.sol` | One price interface, three sources |
+| `contracts/prices/IPriceSource.sol`, `ChainlinkSource.sol`, `DemoPriceFeed.sol` | One price interface, two sources |
 | `contracts/test/TestConfidentialToken.sol`, `RatioHarness.sol` | Tests only |
 | `test/helpers.ts` | Encrypt, decrypt, time travel, round setup |
 | `test/*.test.ts` | One file per contract area |
@@ -88,7 +88,7 @@ A checkpoint before the rest is built. Needs the user's test-only wallet with te
 - [ ] **Step 2:** Mint underlying, wrap to cUSDCMock, call `setOperator(address,uint48)`, and confirm a contract can pull an encrypted amount with `confidentialTransferFrom(address,address,euint64)`.
 - [ ] **Step 3:** In a throwaway page, encrypt one value and decrypt it through a real browser and the SDK's `web()` transport. Record any required response headers.
 - [ ] **Step 4:** Try to compile OpenZeppelin confidential contracts 0.5.3 with `@fhevm/solidity` 0.14.9. If it fails, use only `IERC7984` and write a minimal test token.
-- [ ] **Step 5:** Try one Pyth update on chain 97. If it cannot be made to work within this step, drop `PythSource` and note it.
+- [ ] **Step 5:** Withdrawn (Pyth dropped: its data needs an API key).
 - [ ] **Step 6:** If division exceeds a limit, split it into two calls holding `rem` and `q` between them. Write results to `docs/measurements.md`, delete the throwaway page, commit.
 
 ### Task 3: Creating and joining rounds
@@ -148,10 +148,10 @@ event Joined(uint256 indexed id, address indexed who);
 
 ### Task 5: Price readings and trigger
 
-**Files:** Modify `contracts/QuietCover.sol`; create `contracts/prices/ChainlinkSource.sol`, `contracts/prices/PythSource.sol` (if Task 2 kept it); test `test/trigger.test.ts`.
+**Files:** Modify `contracts/QuietCover.sol`; create `contracts/prices/ChainlinkSource.sol`; test `test/trigger.test.ts`.
 
 **Interfaces:**
-- Produces: `observe(uint256 id)`; event `Reading(uint256 indexed id, bool low, uint40 lowSince)`; `ChainlinkSource(address feed)`, `PythSource(address pyth, bytes32 priceId)`, both `IPriceSource`.
+- Produces: `observe(uint256 id)`; event `Reading(uint256 indexed id, bool low, uint40 lowSince)`; `ChainlinkSource(address feed)`, an `IPriceSource`.
 
 - [ ] **Step 1: Write failing tests** (trigger 0.95, low for 60 s, maximum gap 30 s):
   - exactly 0.95 counts as low; 0.95000001 does not.
@@ -161,7 +161,7 @@ event Joined(uint256 indexed id, address indexed who);
   - a stale source, zero or negative price: revert with no state change.
   - reading before Active or at expiry: revert.
   - a round first closed after expiry can still finish as not triggered.
-  - sources scale 8-decimal Chainlink and exponent -8 Pyth prices to the same `price8`.
+  - `ChainlinkSource` scales the feed's price to `price8`.
 - [ ] **Step 2:** Run, expect FAIL. **Step 3:** Implement. **Step 4:** Run, expect PASS. Commit `add price trigger`.
 
 ### Task 6: Settling and collecting
@@ -190,7 +190,7 @@ event Joined(uint256 indexed id, address indexed who);
 **Files:** Create `scripts/deploy.ts`, `scripts/keeper.ts`, `scripts/rehearsal.ts`, `deployments/97.json`; test `test/keeper.test.ts`.
 
 **Interfaces:**
-- Produces: `nextAction(round, now, price): 'close' | 'finish' | 'observe' | 'settle' | null`; `deployments/97.json` as `{ quietCover, demoFeed, chainlinkSource, pythSource?, token, underlying, demoRounds: number[], liveRound: number }`.
+- Produces: `nextAction(round, now, price): 'close' | 'finish' | 'observe' | 'settle' | null`; `deployments/97.json` as `{ quietCover, demoFeed, chainlinkSource, token, underlying, demoRounds: number[], liveRound: number }`.
 
 - [ ] **Step 1:** Write failing tests for `nextAction` in every phase, before and after cutoff and expiry. Implement. Expect PASS.
 - [ ] **Step 2:** Deploy; verify source code publicly; create one live round (Chainlink maximum age from its documented update interval) and one short demo round.

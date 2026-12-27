@@ -313,9 +313,18 @@ void describe('QuietCover rounds and joining', async function () {
     });
 
     void it('accepts 3 sources and a smallest premium of exactly one unit', async () => {
-      await cover.write.createRound([
-        { ...(await roundTerms(source)), minAmount: 50n, sources: [source, bob, carol], maxAges: [1, 1, 1] },
-      ]);
+      const sources = [source];
+      for (const label of ['second', 'third']) {
+        sources.push((await viem.deployContract('DemoPriceFeed', [label])).address);
+      }
+
+      await cover.write.createRound([{ ...(await roundTerms(source)), minAmount: 50n, sources, maxAges: [1, 1, 1] }]);
+    });
+
+    void it('accepts a gap one second shorter than the timer', async () => {
+      const terms = await roundTerms(source);
+
+      await cover.write.createRound([{ ...terms, maxGap: terms.lowFor - 1 }]);
     });
 
     void it('accepts a timer one second shorter than the time from cutoff to expiry', async () => {
@@ -340,12 +349,14 @@ void describe('QuietCover rounds and joining', async function () {
 
     type Terms = Awaited<ReturnType<typeof roundTerms>>;
     type ErrorName =
+      | 'GapTooLong'
       | 'InvalidAmounts'
       | 'InvalidRate'
       | 'InvalidSchedule'
       | 'InvalidSources'
       | 'InvalidTrigger'
       | 'PoolTooLarge'
+      | 'SourceHasNoCode'
       | 'TimerTooLong'
       | 'TooFewParticipants';
     const fourSources = others.slice(0, 4);
@@ -365,6 +376,8 @@ void describe('QuietCover rounds and joining', async function () {
         'TimerTooLong',
       ],
       ['no gap between readings is allowed', () => ({ maxGap: 0 }), 'InvalidSchedule'],
+      ['the gap allowed is as long as the timer', (t) => ({ maxGap: t.lowFor }), 'GapTooLong'],
+      ['a source is not a contract', () => ({ sources: [alice] }), 'SourceHasNoCode'],
       ['there are fewer than 6 participants', () => ({ maxParticipants: 5 }), 'TooFewParticipants'],
       ['expiry is not after cutoff', (t) => ({ expiry: t.cutoff }), 'InvalidSchedule'],
       ['the cutoff has passed', () => ({ cutoff: 1 }), 'InvalidSchedule'],

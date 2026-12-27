@@ -112,8 +112,9 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
   proportion. Someone controlling every other address could estimate the last person's amount.
 - Address minimums do not prove different people.
 - Money is locked until settlement. Rounds are short (7 days suggested; minutes for the demo).
-- Requiring every source to agree prevents false payouts, but a broken source can block a real one. The site
+- Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
   shows source health.
+- The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
 - A buyer need not own the insured coin.
 
 ## Parts

@@ -41,7 +41,10 @@ void describe('QuietCover price trigger', async function () {
   });
 
   /** A round that expires two hours from now, joined by 3 buyers and 3 investors. */
-  async function createRound(sources: Address[] = [source.address]): Promise<bigint> {
+  async function createRound(
+    sources: Address[] = [source.address],
+    maxAges: number[] = sources.map(() => MAX_AGE),
+  ): Promise<bigint> {
     const id = await cover.read.roundCount();
     const terms = {
       ...(await roundTerms(sources[0])),
@@ -49,7 +52,7 @@ void describe('QuietCover price trigger', async function () {
       lowFor: LOW_FOR,
       maxGap: MAX_GAP,
       sources,
-      maxAges: sources.map(() => MAX_AGE),
+      maxAges,
     };
     await cover.write.createRound([terms]);
     for (const [i, user] of users.slice(0, 6).entries()) {
@@ -66,8 +69,8 @@ void describe('QuietCover price trigger', async function () {
     await finishClosing(cover, id);
   }
 
-  async function activeRound(sources?: Address[]) {
-    const id = await createRound(sources);
+  async function activeRound(sources?: Address[], maxAges?: number[]) {
+    const id = await createRound(sources, maxAges);
     await activate(id);
     return id;
   }
@@ -79,7 +82,7 @@ void describe('QuietCover price trigger', async function () {
 
   const running = { phase: ACTIVE, triggered: false };
 
-  /** Publishes `price` now and reads it `after` seconds after the time `from`. */
+  /** Publishes `price` now and reads it at `time`. */
   async function observeAt(id: bigint, time: number, price: bigint) {
     await source.write.set([price, BigInt(await chainTime())]);
     await setNextBlockTime(time);
@@ -188,6 +191,47 @@ void describe('QuietCover price trigger', async function () {
       await source.write.set([HIGH, BigInt(await chainTime())]);
 
       await viem.assertions.revertWithCustomError(cover.write.observe([id]), cover, 'InvalidPrice');
+    });
+  });
+
+  void describe('the age limit of each source', () => {
+    /** An active round whose first source may be 100 seconds old and second 300. */
+    async function twoLimits() {
+      const other = await deploySource();
+      const id = await activeRound([source.address, other.address], [100, 300]);
+      const t = await soon();
+
+      /** Reads at `t` both prices, each published that many seconds before. */
+      async function observeAged(first: number, second: number) {
+        await source.write.set([LOW, BigInt(t - first)]);
+        await other.write.set([LOW, BigInt(t - second)]);
+        await setNextBlockTime(t);
+        return cover.write.observe([id]);
+      }
+      const rejects = (first: number, second: number, stale: Address) =>
+        viem.assertions.revertWithCustomErrorWithArgs(observeAged(first, second), cover, 'StalePrice', [
+          (address: string) => address.toLowerCase() === stale.toLowerCase(),
+        ]);
+      return { id, t, other: other.address, observeAged, rejects };
+    }
+
+    void it('accepts a second source older than the limit of the first', async () => {
+      const { id, t, observeAged } = await twoLimits();
+      await observeAged(100, 300);
+
+      assert.equal((await state(id)).lowSince, t);
+    });
+
+    void it('rejects a second source older than its own limit', async () => {
+      const { other, rejects } = await twoLimits();
+
+      await rejects(0, 301, other);
+    });
+
+    void it('rejects a first source older than its own limit, whatever the second allows', async () => {
+      const { rejects } = await twoLimits();
+
+      await rejects(101, 0, source.address);
     });
   });
 

@@ -105,7 +105,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     error PoolTooLarge();
     error InvalidSchedule();
     error TimerTooLong();
+    error GapTooLong();
     error InvalidSources();
+    error SourceHasNoCode(IPriceSource source);
     error InvalidTrigger();
     error InvalidPrice(IPriceSource source);
     error StalePrice(IPriceSource source);
@@ -140,6 +142,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         // Readings are taken from the cutoff at the earliest and before expiry.
         if (t.lowFor >= t.expiry - t.cutoff) revert TimerTooLong();
         if (t.triggerPrice8 == 0) revert InvalidTrigger();
+        // A longer gap would let a recovery pass unseen between the two readings that trigger.
+        if (t.maxGap >= t.lowFor) revert GapTooLong();
         _checkSources(t.sources, t.maxAges);
 
         id = roundCount++;
@@ -324,12 +328,13 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         return (position.paid, position.cover, position.deposit, position.joined, position.collected);
     }
 
-    /// @dev One to MAX_SOURCES different sources, each with an age limit.
-    function _checkSources(IPriceSource[] calldata sources, uint32[] calldata maxAges) private pure {
+    /// @dev One to MAX_SOURCES different contracts, each with an age limit.
+    function _checkSources(IPriceSource[] calldata sources, uint32[] calldata maxAges) private view {
         uint256 count = sources.length;
         if (count == 0 || count > MAX_SOURCES || count != maxAges.length) revert InvalidSources();
         for (uint256 i = 0; i < count; i++) {
             if (address(sources[i]) == address(0) || maxAges[i] == 0) revert InvalidSources();
+            if (address(sources[i]).code.length == 0) revert SourceHasNoCode(sources[i]);
             for (uint256 j = 0; j < i; j++) {
                 if (sources[j] == sources[i]) revert InvalidSources();
             }
