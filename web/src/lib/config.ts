@@ -22,5 +22,11 @@ export const wagmiConfig = createConfig({
   chains: [CHAIN],
   // Wallets that announce themselves (EIP-6963) are found on their own. This is for older ones.
   connectors: [injected()],
-  transports: { [CHAIN.id]: fallback(RPC_URLS.map((url) => http(url, { timeout: 10_000, retryCount: 1 }))) },
+  // Each node gets one try: a visitor waits 12 seconds at most before the site says neither answers.
+  transports: {
+    [CHAIN.id]: fallback(
+      RPC_URLS.map((url) => http(url, { timeout: 6_000, retryCount: 0 })),
+      { retryCount: 0 },
+    ),
+  },
 });

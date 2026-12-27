@@ -70,9 +70,16 @@ test('fetchRounds reads every round with the price of each source', async () => 
   const { rounds, block, time } = await fetchRounds(client, 0n);
   expect({ block, time }).toEqual({ block: 100n, time: 5_100 });
   expect(rounds.map(({ id }) => id)).toEqual([0, 1]);
-  expect(rounds[0]).toMatchObject({ coin: 'USDT', cutoff: 10_000, phase: 0, participants: 3 });
+  expect(rounds[0]).toMatchObject({ coin: 'USDT', cutoff: 10_000, readAt: 5_100, phase: 0, participants: 3 });
   expect(rounds[0]!.sources).toEqual([
-    { address: ADDRESSES.chainlinkSource, maxAge: 93_600, demo: false, price8: 99_000_000n, updatedAt: 4_900 },
+    {
+      address: ADDRESSES.chainlinkSource,
+      maxAge: 93_600,
+      demo: false,
+      price8: 99_000_000n,
+      updatedAt: 4_900,
+      readAt: 5_100,
+    },
   ]);
   expect(rounds[1]!.sources[0]!.demo).toBe(true);
 });

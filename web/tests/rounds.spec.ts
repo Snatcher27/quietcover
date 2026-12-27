@@ -48,6 +48,8 @@ async function addWallet(page: Page, { refuses = false } = {}) {
       const provider = {
         on: (name: string, listener: (value: unknown) => void) => (listeners[name] ??= []).push(listener),
         removeListener: () => undefined,
+        // A wallet's failures arrive as rejections.
+        // eslint-disable-next-line @typescript-eslint/require-await
         request: async ({ method, params }: { method: string; params?: [{ chainId: string }] }) => {
           if (method === 'eth_requestAccounts' || method === 'wallet_requestPermissions') {
             if (refuses) throw Object.assign(new Error('User rejected'), { code: 4001 });
@@ -105,16 +107,26 @@ for (const width of [1280, 390]) {
     await expect(live).toContainText('This round relies on one source, Chainlink.');
     await expect(live).not.toContainText('Demo price');
 
+    await expect(live).toContainText('A drop that starts after 19 Jan, 07:50 UTC is too late to pay out.');
+
     const demo = round(page, 1);
     await expect(demo).toContainText('Cover is running');
     await expect(demo.locator('.price')).toHaveText('$0.95Demo price');
     await expect(demo).toContainText(/Running: low for 1 minute 4\d seconds of the 10 minutes needed\./);
     await expect(demo.getByText('Sealed', { exact: true })).toHaveCount(2);
 
-    const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-    expect(content).toBeLessThanOrEqual(view!);
+    const [content, view] = await page.evaluate(
+      () => [document.documentElement.scrollWidth, window.innerWidth] as const,
+    );
+    expect(content).toBeLessThanOrEqual(view);
   });
 }
+
+test('nodes that never answer lead to a retry message within 20 seconds', async ({ page }) => {
+  await page.route(/bsc-testnet/, () => undefined);
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('The rounds could not be loaded', { timeout: 20_000 });
+});
 
 test('a failed RPC shows a retry message, and trying again loads the rounds', async ({ page }) => {
   const down = { now: true };
@@ -151,6 +163,14 @@ test('an older answer never replaces a newer one, and a later failure keeps the 
   await page.goto('/');
   await expect(round(page, 0)).toContainText('4 of 20');
 
+  // Notes every count that is ever on the page, however briefly.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    (window as unknown as { seen: Set<string> }).seen = seen;
+    new MutationObserver(() => {
+      for (const [count] of document.body.innerText.matchAll(/\d+ of 20/g)) seen.add(count);
+    }).observe(document.body, { childList: true, characterData: true, subtree: true });
+  });
   // One refresh is three requests, one after the other.
   let answered = 0;
   page.on('requestfinished', (request) => (answered += request.url().includes('bsc-testnet') ? 1 : 0));
@@ -160,7 +180,6 @@ test('an older answer never replaces a newer one, and a later failure keeps the 
     await page.clock.fastForward(15_000);
     expect(answered).toBeGreaterThanOrEqual(3);
   }).toPass();
-  await expect(round(page, 0)).toContainText('4 of 20');
 
   state.block = 1_010n;
   state.rounds = [{ ...liveRound, participants: 5 }, demoRound];
@@ -169,12 +188,22 @@ test('an older answer never replaces a newer one, and a later failure keeps the 
     await expect(round(page, 0)).toContainText('5 of 20', { timeout: 300 });
   }).toPass();
 
+  const seen = await page.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen]);
+  expect(seen).toContain('5 of 20');
+  expect(seen).not.toContain('3 of 20');
+
   down.now = true;
   await expect(async () => {
     await page.clock.fastForward(15_000);
     await expect(page.getByRole('alert')).toContainText('BNB testnet is not answering', { timeout: 300 });
   }).toPass();
   await expect(round(page, 0)).toContainText('5 of 20');
+
+  // Two days on with no answer, nothing may be claimed that was not read.
+  await page.clock.fastForward(100 * HOUR * 1000);
+  await expect(round(page, 0)).toContainText('Open to join');
+  await expect(round(page, 0)).toContainText('Fresh.');
+  await expect(round(page, 1)).not.toContainText('There was no payout');
 });
 
 test('says so when there are no rounds, and when none is open', async ({ page }) => {
@@ -192,13 +221,24 @@ test('a stale and a broken price say so, and older finished rounds wait behind a
   const state = chain();
   state.prices[SOURCES.chainlink] = { price8: 99_920_070n, updatedAt: NOW - 30 * HOUR };
   state.prices[SOURCES.demo] = undefined;
-  state.rounds = [liveRound, demoRound, ...Array(5).fill({ ...demoRound, phase: 5, triggered: true })];
+  state.rounds = [
+    liveRound,
+    demoRound,
+    ...Array.from({ length: 5 }, () => ({ ...demoRound, phase: 5, triggered: true })),
+  ];
   await mock(page, state);
   await page.goto('/');
   await expect(round(page, 0)).toContainText('Out of date. Updated 1 day 6 hours ago. The limit is 1 day 2 hours');
   await expect(round(page, 1)).toContainText('No price');
+  await expect(round(page, 1)).toContainText('cannot be checked');
   await expect(round(page, 1)).toContainText('Not usable.');
   await expect(page.getByRole('article')).toHaveCount(5);
+  await expect(round(page, 6)).toContainText('Finished with a payout');
+  await expect(round(page, 6)).toContainText('If you joined, you can now collect.');
+  await expect(round(page, 6).getByText('Demo price', { exact: true })).toBeVisible();
+  await expect(round(page, 6).getByText('Wallets joined')).toBeHidden();
+  await round(page, 6).getByText('Details of round 6').click();
+  await expect(round(page, 6).getByText('Wallets joined')).toBeVisible();
   await page.getByRole('button', { name: 'Show 2 older rounds' }).click();
   await expect(page.getByRole('article')).toHaveCount(7);
 });

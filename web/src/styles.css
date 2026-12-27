@@ -334,6 +334,33 @@ main:focus {
   padding: var(--gap);
   border-radius: 3px;
 }
+.envelope--finished {
+  display: block;
+  padding: 14px;
+}
+.envelope--finished > .terms {
+  gap: 14px;
+  padding-block: 20px;
+}
+.envelope--finished .terms h3 {
+  font-size: 1.3rem;
+}
+summary {
+  width: fit-content;
+  padding-block: 6px;
+  font-weight: 620;
+  color: var(--blue);
+  cursor: pointer;
+}
+summary:hover {
+  text-decoration: underline;
+}
+details > .terms {
+  margin-top: 14px;
+}
+details .slip {
+  border: 1px solid var(--line);
+}
 .envelope--loading {
   display: block;
   margin-top: clamp(28px, 4vw, 48px);
@@ -389,24 +416,24 @@ main:focus {
 .status--done {
   color: var(--ink-soft);
 }
-.terms dl {
+.facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px 24px;
 }
-.terms dt,
+.facts dt,
 .source__title {
   font-size: 0.95rem;
   color: var(--ink-soft);
 }
-.terms dd:not(.fine) {
+.facts dd:not(.fine) {
   font-size: 1.15rem;
   font-weight: 640;
 }
 .steps {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
 }
 .steps li {
   display: grid;
@@ -494,9 +521,14 @@ main:focus {
   gap: 8px;
   margin-top: 12px;
 }
-.privacy__limits {
-  max-width: 72ch;
-  margin-top: 18px;
+.notes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 28px;
+}
+.notes p {
+  margin-top: 8px;
 }
 .footer {
   margin-top: clamp(48px, 7vw, 96px);
@@ -555,7 +587,8 @@ main:focus {
   .envelope,
   .privacy,
   .privacy .envelope,
-  .footer__row {
+  .footer__row,
+  .notes {
     grid-template-columns: minmax(0, 1fr);
   }
   .how {
@@ -599,19 +632,19 @@ main:focus {
   .terms {
     gap: 18px;
   }
-  .terms dl {
+  .facts {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
-  .terms dl > div {
+  .facts > div {
     display: grid;
     grid-template-columns: minmax(0, 6fr) minmax(0, 11fr);
     column-gap: 12px;
   }
-  .terms dt {
+  .facts dt {
     grid-row: span 2;
   }
-  .terms dd {
+  .facts dd {
     grid-column: 2;
   }
   .steps li {

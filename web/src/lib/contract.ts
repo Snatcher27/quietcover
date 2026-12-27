@@ -1,6 +1,6 @@
 // Reading the contract. Every value shown together comes from one block, and nothing shown is ever
 // replaced by something older.
-import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import {
   parseAbi,
@@ -78,12 +78,12 @@ export async function fetchRounds(client: PublicClient, minBlock: bigint): Promi
     ids.map((id) => ({ ...quietCover, functionName: 'getRound', args: [BigInt(id)] }) as const),
     counted.block,
   );
-  const raw = found.results.map((answer) => {
+  const raw = found.results.map((answer, id) => {
     if (answer.status !== 'success') throw answer.error;
-    return answer.result;
+    return { id, values: answer.result };
   });
 
-  const addresses = [...new Set(raw.flatMap(([terms]) => terms.sources))];
+  const addresses = [...new Set(raw.flatMap(({ values: [terms] }) => terms.sources))];
   const prices = await readAtOrAfter(
     client,
     addresses.flatMap((address) => [
@@ -103,20 +103,23 @@ export async function fetchRounds(client: PublicClient, minBlock: bigint): Promi
       demo: demo?.status === 'success' ? (demo.result as boolean) : address === ADDRESSES.demoFeed || null,
       price8,
       updatedAt: updatedAt === null ? null : Number(updatedAt),
+      readAt: prices.time,
     };
   };
 
-  const rounds = raw.map(([terms, phase, participants, lowSince, lastReading, triggered], id): Round => {
+  const rounds = raw.map(({ id, values }): Round => {
+    const [terms, phase, participants, lowSince, lastReading, triggered] = values;
     const { sources, maxAges, ...rest } = terms;
     return {
       ...rest,
       id,
+      readAt: found.time,
       phase: phase as Phase,
       participants,
       lowSince,
       lastReading,
       triggered,
-      sources: sources.map((address, i) => source(address, maxAges[i]!)),
+      sources: sources.map((address, i) => source(address, maxAges[i] ?? 0)),
     };
   });
   return { block: found.block, time: prices.time, rounds };
@@ -143,6 +146,12 @@ const ROUNDS_KEY = ['rounds'] as const;
 /** The latest block that a receipt of the user's was in. Every read must be at least as new. */
 let receiptBlock = 0n;
 
+async function refreshRounds(client: PublicClient, queryClient: QueryClient): Promise<Snapshot> {
+  const fetched = await fetchRounds(client, receiptBlock);
+  const shown = queryClient.getQueryData<Snapshot>(ROUNDS_KEY);
+  return keepNewer(shown, { ...fetched, offset: chainOffset(fetched.time, Date.now(), shown?.offset) });
+}
+
 /** Every round, refreshed every 15 seconds. Needs no wallet. */
 export function useRounds() {
   const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
@@ -150,23 +159,19 @@ export function useRounds() {
   return useQuery(
     queryOptions({
       queryKey: ROUNDS_KEY,
-      queryFn: async () => {
-        const fetched = await fetchRounds(client, receiptBlock);
-        const shown = queryClient.getQueryData<Snapshot>(ROUNDS_KEY);
-        return keepNewer(shown, { ...fetched, offset: chainOffset(fetched.time, Date.now(), shown?.offset) });
-      },
+      queryFn: () => refreshRounds(client, queryClient),
       // After a failed first load the page offers a retry, and must not flicker between the two.
       refetchInterval: ({ state }) => (state.data ? 15_000 : false),
-      // The transport already tries both nodes twice.
+      // The transport already tries both nodes.
       retry: false,
     }),
   );
 }
 
-/** One round. `round` is undefined while loading, and also if there is no round with this id. */
+/** One round. `round` is undefined while loading, if it cannot be read, and if no round has this id. */
 export function useRound(id: number) {
   const query = useRounds();
-  return { ...query, round: query.data?.rounds[id] };
+  return { ...query, round: query.data?.rounds.find((round) => round.id === id) };
 }
 
 /**

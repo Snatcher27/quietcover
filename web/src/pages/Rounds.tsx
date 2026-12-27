@@ -4,13 +4,15 @@ import { RoundCard } from '../components/RoundCard';
 import { Button, Envelope, Notice, Sealed, Window } from '../components/ui';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { formatTime } from '../lib/format';
-import { currentStep, isDemo, type Round, type Step } from '../lib/roundStatus';
+import { currentStep, isDemo, type Round } from '../lib/roundStatus';
 
-const GROUPS: { step: Step; title: string }[] = [
-  { step: 'join', title: 'Joining now' },
-  { step: 'cover', title: 'Under way' },
-  { step: 'collect', title: 'Finished' },
-];
+const GROUPS = ['Joining now', 'Under way', 'Finished'] as const;
+
+function groupOf(round: Round, now: number): (typeof GROUPS)[number] {
+  const step = currentStep(round, now);
+  return step === 'join' ? 'Joining now' : step === 'collect' ? 'Finished' : 'Under way';
+}
+
 /** Demo rounds are short and add up, so older finished ones wait behind a button. */
 const FINISHED_SHOWN = 3;
 
@@ -39,20 +41,23 @@ function Loading() {
 /** Real rounds first, then the newest. */
 const byInterest = (a: Round, b: Round) => Number(isDemo(a)) - Number(isDemo(b)) || b.id - a.id;
 
-function RoundList({ snapshot }: { snapshot: Snapshot }) {
-  const now = useChainNow(snapshot.offset);
+/** `failing`: the chain does not answer, so time stands still at the last read. */
+function RoundList({ snapshot, failing }: { snapshot: Snapshot; failing: boolean }) {
+  const chainNow = useChainNow(snapshot.offset);
+  const now = failing ? snapshot.time : chainNow;
   const [showAll, setShowAll] = useState(false);
-  if (snapshot.rounds.length === 0) {
+  const { rounds: all } = snapshot;
+  if (all.length === 0) {
     return <p className="empty">There are no rounds yet. The first one will appear here as soon as it is created.</p>;
   }
-  return GROUPS.map(({ step, title }) => {
-    const rounds = snapshot.rounds.filter((round) => currentStep(round, now) === step).sort(byInterest);
-    const shown = step === 'collect' && !showAll ? rounds.slice(0, FINISHED_SHOWN) : rounds;
+  return GROUPS.map((title, index) => {
+    const rounds = all.filter((round) => groupOf(round, now) === title).sort(byInterest);
+    const shown = title === 'Finished' && !showAll ? rounds.slice(0, FINISHED_SHOWN) : rounds;
     const hidden = rounds.length - shown.length;
-    if (rounds.length === 0 && step !== 'join') return null;
+    if (rounds.length === 0 && title !== 'Joining now') return null;
     return (
-      <section key={step} aria-labelledby={`group-${step}`} className="group">
-        <h2 id={`group-${step}`}>{title}</h2>
+      <section key={title} aria-labelledby={`group-${String(index)}`} className="group">
+        <h2 id={`group-${String(index)}`}>{title}</h2>
         {rounds.length === 0 && <p className="empty">No round is open to join right now.</p>}
         {shown.map((round) => (
           <RoundCard key={round.id} round={round} now={now} />
@@ -74,6 +79,7 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
 
 export function Rounds() {
   const { data, error, isFetching, refetch } = useRounds();
+  const failing = error !== null;
   const retry = (
     <Button disabled={isFetching} onClick={() => void refetch()}>
       {isFetching ? 'Trying again' : 'Try again'}
@@ -83,7 +89,7 @@ export function Rounds() {
     <>
       <Hero />
       <div className="page">
-        {error &&
+        {failing &&
           (data ? (
             <Notice title="BNB testnet is not answering" action={retry}>
               Prices and statuses below are from {formatTime(data.time)} and may have changed.
@@ -93,7 +99,7 @@ export function Rounds() {
               BNB testnet did not answer. Check your internet connection, then try again.
             </Notice>
           ))}
-        {data ? <RoundList snapshot={data} /> : !error && <Loading />}
+        {data ? <RoundList snapshot={data} failing={failing} /> : !failing && <Loading />}
         <HowItWorks />
         <Privacy />
       </div>
@@ -172,7 +178,7 @@ function HowItWorks() {
           <h3>Cover runs</h3>
           <p>
             The price is checked again and again. If it stays at or below the trigger for the full time, the round pays
-            out. One check back above the trigger restarts the timer.
+            out. That full time must pass before cover ends. One check back above the trigger restarts the timer.
           </p>
         </li>
         <li>
@@ -198,7 +204,7 @@ function Privacy() {
             <li>Your wallet address, and when you joined and collected</li>
             <li>The terms of each round, its price checks and its outcome</li>
             <li>Whether at least 3 buyers and 3 investors joined, as a yes or no</li>
-            <li>Any amount you turn into private test USDC before joining</li>
+            <li>Any amount of ordinary test USDC you make private, or turn back into ordinary test USDC</li>
           </ul>
         </div>
         <Envelope className="privacy__sealed">
@@ -206,11 +212,12 @@ function Privacy() {
             <h3>Only you can open</h3>
             <ul>
               <li>Whether you bought cover or invested</li>
-              <li>Your amount, your premium and your payout</li>
+              <li>Your amount and your premium</li>
+              <li>How much cover you got, and your payout</li>
             </ul>
           </Window>
           <Window>
-            <h3>Nobody can open, ever</h3>
+            <h3>Nobody is allowed to open</h3>
             <ul>
               <li>The total cover, investments and premiums in a round</li>
               <li>How many buyers and how many investors joined</li>
@@ -218,10 +225,33 @@ function Privacy() {
           </Window>
         </Envelope>
       </div>
-      <p className="privacy__limits">
-        <strong>The limits.</strong> Your own result can hint at how much cover others bought. Someone who controlled
-        every other wallet in a round could estimate your amount.
-      </p>
+      <div className="notes">
+        <div>
+          <h3>How it works while sealed</h3>
+          <p>
+            The contract adds up the totals, checks that cover never exceeds the money behind it, and works out every
+            payout on the encrypted numbers. It never opens them, and no one, including us, can change it to let someone
+            in.
+          </p>
+        </div>
+        <div>
+          <h3>Who holds the key</h3>
+          <p>
+            Zama’s network does, split between its operators. They open a value only for someone the contract allows,
+            and you prove that is you with a wallet signature. You are trusting that enough of them do not break this
+            rule together. Private balances are kept by Zama’s test token, which Zama can update.
+          </p>
+        </div>
+        <div>
+          <h3>What can still be worked out</h3>
+          <p>
+            If you invest, your own return shows quite exactly how the round’s premiums, or its payouts, compare with
+            all the money invested. When amounts are round numbers, that can be enough to estimate the totals. If your
+            cover is only partly filled, you learn the share every buyer got. Someone who controlled every other wallet
+            in a round could estimate your amount.
+          </p>
+        </div>
+      </div>
     </section>
   );
 }

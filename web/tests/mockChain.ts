@@ -1,14 +1,18 @@
 // A stand-in for BNB testnet, for tests: it answers the multicalls the site makes from `state`,
 // through the real ABI, so a change to the contract's interface breaks the tests.
+import { readFileSync } from 'node:fs';
+
 import { decodeFunctionData, encodeFunctionResult, multicall3Abi, parseAbi, type Hex } from 'viem';
 
 import { priceSourceAbi, quietCoverAbi } from '../src/lib/abi.ts';
 
 const MULTICALL = '0xca11bde05977b3631167028862be2a173976ca11';
-export const SOURCES = {
-  chainlink: '0xBa682ADB4d504Fe3158A4D3F61b0de61F5FDbe55',
-  demo: '0x38b69e04CC8270Eee7C68ffD7979aBF2751dc05e',
-} as const;
+// Read as a file, as Playwright runs this in Node, which does not import JSON the way Vite does.
+const deployment = JSON.parse(readFileSync(new URL('../../deployments/97.json', import.meta.url), 'utf8')) as Record<
+  'chainlinkSource' | 'demoFeed',
+  Hex
+>;
+export const SOURCES = { chainlink: deployment.chainlinkSource, demo: deployment.demoFeed };
 
 const clockAbi = parseAbi([
   'function getBlockNumber() view returns (uint256)',
@@ -29,7 +33,8 @@ export interface MockRound {
 export interface MockState {
   block: bigint;
   time: number;
-  rounds: MockRound[];
+  /** One that is `undefined` cannot be read. */
+  rounds: (MockRound | undefined)[];
   /** A source left out of here reverts. */
   prices: Record<string, { price8: bigint; updatedAt: number } | undefined>;
 }
@@ -96,11 +101,11 @@ export function answerRpc(state: MockState, method: string, params: unknown): He
   const { data } = (params as [{ data: Hex }])[0];
   const call = decodeFunctionData({ abi: multicall3Abi, data });
   if (call.functionName !== 'aggregate3') throw new Error('not a multicall');
-  const result = call.args[0].map(({ target, callData }) => {
+  const result = call.args[0].map(({ target, callData }): { success: boolean; returnData: Hex } => {
     try {
       return { success: true, returnData: answer(state, target, callData) };
     } catch {
-      return { success: false, returnData: '0x' as Hex };
+      return { success: false, returnData: '0x' };
     }
   });
   return encodeFunctionResult({ abi: multicall3Abi, functionName: 'aggregate3', result });
