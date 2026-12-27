@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push makes the run of an older one pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+      - run: npm ci
+      # The type check and lint need the contract types that compiling generates.
+      - run: npm run compile
+      - run: npm run build:ts
+      - run: npm run lint
+      - run: npm test
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+      # The local chain of the browser tests is the repository root's Hardhat, with the compiled contracts.
+      - run: npm ci && npm run compile
+        working-directory: .
+      - run: npm ci
+      - name: Check that the site's copy of the contract interfaces is current
+        run: npm run abi && npx prettier --write src/lib/abi.ts && git diff --exit-code src/lib/abi.ts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Install the browser
+        run: |
+          npx playwright install --with-deps --no-shell chromium
+          node -e "console.log('CHROMIUM_PATH=' + require('@playwright/test').chromium.executablePath())" >> "$GITHUB_ENV"
+      # Builds the site, then tests it in the browser against a mock of the chain.
+      - run: npm run test:browser
+      # Builds it for a local chain and tests joining, following and collecting there. Nothing here uses a public network.
+      - run: npm run test:join
