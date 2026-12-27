@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -77,7 +77,8 @@ void describe('the lock of an account', () => {
   void it('stops every script with its own exit code while another run holds it', () => {
     // A key made for this test. Each script stops at the lock, before it asks any node anything.
     const key = generatePrivateKey();
-    const release = acquireLock(`quietcover-97-${privateKeyToAccount(key).address.toLowerCase()}`);
+    const name = `quietcover-97-${privateKeyToAccount(key).address.toLowerCase()}`;
+    const release = acquireLock(name);
     const directory = folder();
     const env = {
       PATH: process.env.PATH,
@@ -104,6 +105,8 @@ void describe('the lock of an account', () => {
       assert.deepEqual(readdirSync(directory), []);
     } finally {
       release();
+      // The scripts' own directory, so what was left for this key is removed.
+      for (const file of readdirSync('/tmp').filter((found) => found.startsWith(name))) rmSync(join('/tmp', file));
     }
   });
 });

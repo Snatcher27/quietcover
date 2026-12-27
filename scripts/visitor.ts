@@ -23,15 +23,18 @@ import {
   type Context,
 } from './chain.ts';
 import { createRound, DEMO, deploymentPath, requireDeployment, UNIT, type Deployment } from './deploy.ts';
-import { keepOnce, PHASE, readRound, roundCount, sleep } from './keeper.ts';
+import { finishedRounds, keepOnce, PHASE, readRound, roundCount, sleep } from './keeper.ts';
 import { loadParticipants, testWallets, type Participant } from './rehearsal.ts';
 import { bscTestnetZama, type Zama } from './zama.ts';
 
 /** How long a visitor round is open for joining, and then runs, in seconds. */
 const JOIN = 60 * 60;
 const TERM = 2 * 60 * 60;
-/** Filling a round takes a few minutes: with less time to join than this it could close first. */
-const MIN_JOIN = 300;
+/**
+ * Filling a round takes a few minutes, and longer when an encryption or decryption has to be asked
+ * again: with less time to join than this it could close first.
+ */
+const MIN_JOIN = 15 * 60;
 /** A round with less time than this left to join is no longer one a visitor can count on. */
 const TIME_TO_VISIT = 300;
 /** QuietCover's CLOSING_TIME: a term must leave this on top of the time the price must stay low. */
@@ -71,6 +74,7 @@ export interface VisitorOptions extends Context {
   join?: number;
   term?: number;
   daily?: number;
+  encryptSeconds?: number;
 }
 
 /**
@@ -138,9 +142,13 @@ function setUp(options: VisitorOptions) {
     if (noted === undefined) return undefined;
     const id = BigInt(noted);
     const round = await readRound(context, id);
-    const open = round.phase === PHASE.joining && (await chainNow(context)) < round.cutoff;
+    // A round that strangers have filled can take no more of ours.
+    const open =
+      round.phase === PHASE.joining &&
+      (await chainNow(context)) < round.cutoff &&
+      round.participants < round.maxParticipants;
     if (open || (await wallets.missing(id, seats())).length === 0) return fill(n, id);
-    log(`visitor round ${noted} closed before it was filled, so it is left as it is`);
+    log(`visitor round ${noted} closed or filled up before ours had joined, so it is left as it is`);
     sender.note(nextKey, String(n + 1));
     return undefined;
   }
@@ -157,9 +165,7 @@ function setUp(options: VisitorOptions) {
     const readings = (from: number, until: number, maxGap: number) =>
       BigInt(Math.ceil(Math.max(0, until - from) / Math.floor(maxGap / 2 || 1))) * READING_GAS;
     let gas = OPEN_GAS + END_GAS + readings(0, term, DEMO.maxGap);
-    const count = await roundCount(context);
-    for (let id = 0n; id < count; id++) {
-      const round = await readRound(context, id);
+    for (const round of await unfinishedRounds()) {
       if (round.phase === PHASE.cancelled || round.phase === PHASE.settled) continue;
       gas += END_GAS + readings(Math.max(now, round.cutoff), round.expiry, round.maxGap);
     }
@@ -190,27 +196,32 @@ function setUp(options: VisitorOptions) {
     const id = await createRound(context, cover, source, plan, `create ${idKey(n)}`);
     sender.note(openedKey, JSON.stringify([...opened, now]));
     sender.note(idKey(n), String(id));
-    return fill(n, BigInt(id));
+    // An earlier run may have created it and stopped, long enough ago that joining has closed.
+    return (await finishPending()) ?? createAndFill();
+  }
+
+  /** Every round that may still change. */
+  async function unfinishedRounds() {
+    const finished = finishedRounds(context);
+    const count = await roundCount(context);
+    const rounds = [];
+    for (let id = 0n; id < count; id++) {
+      if (!finished.has(id)) rounds.push(await readRound(context, id));
+    }
+    return rounds;
   }
 
   /** How many filled rounds a visitor can still join. */
   async function openRounds(): Promise<number> {
     const now = await chainNow(context);
-    const count = await roundCount(context);
-    let open = 0;
-    for (let id = 0n; id < count; id++) {
-      const round = await readRound(context, id);
-      if (
+    return (await unfinishedRounds()).filter(
+      (round) =>
         round.phase === PHASE.joining &&
         round.sources[0] === source &&
         round.cutoff - now >= TIME_TO_VISIT &&
         round.participants >= SEATS &&
-        round.participants < round.maxParticipants
-      ) {
-        open++;
-      }
-    }
-    return open;
+        round.participants < round.maxParticipants,
+    ).length;
   }
 
   return { context, finishPending, createAndFill, openRounds };

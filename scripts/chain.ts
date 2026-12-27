@@ -59,7 +59,10 @@ export function derivedSecret(label: string, env: Env = process.env): Hex {
     .digest('hex')}`;
 }
 
-/** The most that may be spent, in wei, over every run that shares a journal. */
+/**
+ * The most that may be spent, in wei, over every run that shares a journal. Each script keeps its
+ * own journal, so this is not a limit for the wallet: together they may spend it once each.
+ */
 export function spendCap(env: Env = process.env): bigint {
   const value = requireEnv('MAX_SPEND_BNB', env);
   if (!/^\d+(\.\d{1,18})?$/.test(value)) throw new Error('MAX_SPEND_BNB must be a number of BNB, such as 0.01');

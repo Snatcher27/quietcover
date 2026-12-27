@@ -78,6 +78,8 @@ void describe('scripts', async function () {
       const first = await deploy(context('deploy.json'), options);
       const { publicDemoFeed, ...earlier } = first;
       writeFileSync(options.path, JSON.stringify(earlier));
+      // Long enough for the owner's demo price to be old, which the deploy must leave as it is.
+      await increaseTime(2 * 3600);
       const sent = await transactions(account.address);
 
       const second = await deploy(context('other.json'), options);

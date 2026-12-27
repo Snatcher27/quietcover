@@ -145,11 +145,11 @@ async function callFor(context: KeeperContext, id: bigint, action: Action) {
 }
 
 /** `work`, or an error once `seconds` have passed. */
-export async function within<T>(seconds: number, work: Promise<T>): Promise<T> {
+export async function within<T>(seconds: number, work: Promise<T>, what = 'decryption'): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const error = new Error(`decryption gave no answer within ${String(seconds)} s`);
+      const error = new Error(`${what} gave no answer within ${String(seconds)} s`);
       error.name = 'TimeoutError';
       reject(error);
     }, seconds * 1000);
@@ -252,6 +252,13 @@ export async function keeperTick(context: KeeperContext, memory = newMemory()) {
   return { done, failed };
 }
 
+const finishedKey = (cover: Address) => `finished rounds of ${cover}`;
+
+/** The rounds an earlier run found cancelled or settled, which never change again. */
+export function finishedRounds({ sender, cover }: Pick<KeeperContext, 'sender' | 'cover'>): Set<bigint> {
+  return new Set((JSON.parse(sender.note(finishedKey(cover)) ?? '[]') as string[]).map(BigInt));
+}
+
 /**
  * For a scheduler: does everything that is due, including what each step makes due, such as
  * finishing after closing, and returns. Throws if anything could not be done.
@@ -262,7 +269,7 @@ export async function keepOnce(context: KeeperContext): Promise<void> {
     unresolved = error;
     context.log(describe(error));
   });
-  const memory = newMemory();
+  const memory = { ...newMemory(), finished: finishedRounds(context) };
   let failed: bigint[] = [];
   // A round goes through at most close, finish, a reading and settle without waiting.
   for (let pass = 0; pass < 4; pass++) {
@@ -270,6 +277,7 @@ export async function keepOnce(context: KeeperContext): Promise<void> {
     failed = tick.failed;
     if (tick.done === 0) break;
   }
+  context.sender.note(finishedKey(context.cover), JSON.stringify([...memory.finished].map(String)));
   if (failed.length > 0) throw new Error(`could not serve round ${failed.map(String).join(', ')}: see above`);
   if (unresolved !== undefined) throw new Error('a transaction left by an earlier run is unresolved: see above');
 }

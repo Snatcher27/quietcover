@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { decodeFunctionData, keccak256, parseAbi, toHex, type Address, type Hex } from 'viem';
@@ -123,7 +123,7 @@ void describe('visitor rounds', async function () {
   void it('refuses too short a joining time before spending anything', async () => {
     const made = await prepared();
     const sent = await transactions(made.account.address);
-    await assert.rejects(visitorRound(made.options({ join: 299 })), /at least 300 s/);
+    await assert.rejects(visitorRound(made.options({ join: 899 })), /at least 900 s/);
     await assert.rejects(visitorRound(made.options({ term: 400 })), /at least 420 s/);
     assert.equal(await transactions(made.account.address), sent);
   });
@@ -327,5 +327,63 @@ void describe('visitor rounds', async function () {
     const made = await prepared();
     for (let opened = 0; opened < 8; opened++) await visitorRound(made.options());
     await assert.rejects(visitorRound(made.options()), /8 visitor rounds in the last 24 hours/);
+  });
+
+  void it('does not read a finished round again in a later run', async () => {
+    const made = await prepared();
+    // The deployment's demo round has nobody in it, so it is cancelled.
+    await increaseTime(600);
+    await keepOnce(made.keeper());
+    assert.equal((await readRound(made.keeper(), 1n)).phase, PHASE.cancelled);
+
+    const asked: unknown[] = [];
+    const watched = {
+      ...publicClient,
+      readContract: ((args: { functionName: string; args?: unknown[] }) => {
+        if (args.functionName === 'getRound') asked.push(args.args?.[0]);
+        return publicClient.readContract(args as never);
+      }) as typeof publicClient.readContract,
+    };
+    await maintain({ ...made.options(made.context('visitor.json', undefined, watched)), wanted: 1 });
+    assert.ok(asked.includes(0n));
+    assert.ok(!asked.includes(1n), String(asked));
+  });
+
+  void it('does not wait for ever for an encryption', { timeout: 20_000 }, async () => {
+    const made = await prepared();
+    const silent = { ...zama, encryptJoin: () => new Promise<never>(() => undefined) };
+    await assert.rejects(
+      visitorRound({ ...made.options({ zama: silent }), encryptSeconds: 0.5 }),
+      /encryption gave no answer within 0.5 s/,
+    );
+  });
+
+  void it('opens another round at once if the one it had created closed before its id was noted', async () => {
+    const made = await prepared();
+    await assert.rejects(visitorRound(made.options({ zama: failingAt(1) })), /connection lost/);
+    // As if the run had stopped between the round's creation and the note of its id.
+    const path = join(made.folder, 'visitor.json');
+    const journal = JSON.parse(readFileSync(path, 'utf8')) as { notes: Record<string, string> };
+    journal.notes = Object.fromEntries(
+      Object.entries(journal.notes).filter(([key]) => !key.startsWith('visitor round 0 ')),
+    );
+    writeFileSync(path, JSON.stringify(journal));
+    await increaseTime(3600);
+
+    assert.equal(await visitorRound(made.options()), 3);
+  });
+
+  void it('leaves a round that strangers filled, and opens another', async () => {
+    const made = await prepared();
+    await assert.rejects(visitorRound(made.options({ zama: failingAt(3) })), /connection lost/);
+    const strangers = (await viem.getWalletClients()).slice(2, 12).map((wallet) => wallet.account.address);
+    const token = await viem.getContractAt('TestWrapper', made.token.address);
+    for (const stranger of strangers) {
+      await token.write.setOperator([made.cover.address, 2 ** 48 - 1], { account: stranger });
+      await joinRound(made.cover, 2n, stranger, true, UNIT);
+    }
+    assert.equal((await readRound(made.keeper(), 2n)).participants, 12);
+
+    assert.equal(await visitorRound(made.options()), 3);
   });
 });

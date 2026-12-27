@@ -217,9 +217,12 @@ export interface WalletOptions extends Context {
   sleep: (seconds: number) => Promise<unknown>;
   /** How long to wait for a private decryption before asking again. */
   decryptSeconds?: number;
+  /** How long to wait for an encryption, the first of which downloads Zama's public key. */
+  encryptSeconds?: number;
 }
 
 const DECRYPT_SECONDS = 60;
+const ENCRYPT_SECONDS = 180;
 
 interface JoinSteps {
   fund?: (waiting: readonly Participant[]) => Promise<void>;
@@ -353,9 +356,10 @@ export function testWallets(options: WalletOptions) {
     await fund(waiting);
     for (const who of waiting) {
       const { address } = who.account;
-      const input = await sender.timed(`encrypt join of ${address}`, () =>
-        zama.encryptJoin(cover, address, who.role !== 'investor', who.amount),
-      );
+      const input = await sender.timed(`encrypt join of ${address}`, () => {
+        const encrypted = zama.encryptJoin(cover, address, who.role !== 'investor', who.amount);
+        return within(options.encryptSeconds ?? ENCRYPT_SECONDS, encrypted, 'encryption');
+      });
       await beforeSend?.(who);
       const args = [id, input.side, input.amount, input.proof] as const;
       const data = encodeFunctionData({ abi: coverAbi, functionName: 'join', args });

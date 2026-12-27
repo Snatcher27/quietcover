@@ -268,7 +268,6 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
   }
   await save({ quietCover: quietCover.address });
 
-  await setDemoPrice(context, demoFeed.address, PEG);
   await checkSource(context, chainlinkSource.address, live.maxAge, 'The Chainlink price');
   await checkSource(context, publicDemoFeed.address, demo.maxAge, 'The demo price');
 
