@@ -1,9 +1,9 @@
 // Moves rounds forward: closes joining, finishes closing, reads the price and settles.
 // Run: node scripts/keeper.ts            (keeps running)
 //      node scripts/keeper.ts cancel-stuck <round id>
-import { encodeFunctionData, type Address, type ContractFunctionArgs } from 'viem';
+import { encodeFunctionData, type Address, type ContractFunctionArgs, type Hex } from 'viem';
 
-import { artifact, chainNow, cli, liveContext, sourceAbi, SpendCapError, type Context } from './chain.ts';
+import { artifact, chainNow, cli, describe, liveContext, sourceAbi, SpendCapError, type Context } from './chain.ts';
 import { deploymentPath, requireDeployment } from './deploy.ts';
 import { bscTestnetZama, type Zama } from './zama.ts';
 
@@ -28,6 +28,7 @@ export interface SourcePrice {
   maxAge: number;
 }
 
+const DECRYPT_SECONDS = 30;
 /** As QuietCover: how far ahead of the block a price's time may be. */
 const MAX_AHEAD = 60;
 
@@ -69,27 +70,39 @@ function readingDue(round: RoundState, now: number, price: readonly SourcePrice[
 export interface KeeperContext extends Context {
   cover: Address;
   zama: Zama;
+  /** How long to wait for a public decryption, which took 7.4 s when measured live. */
+  decryptSeconds?: number;
 }
 
-export async function readRound(context: Pick<KeeperContext, 'publicClient' | 'cover'>, id: bigint) {
-  const [terms, phase, participants, lowSince, lastReading, triggered] = await context.publicClient.readContract({
-    address: context.cover,
-    abi: artifact('QuietCover').abi,
-    functionName: 'getRound',
-    args: [id],
-  });
+export async function readRound(context: Pick<KeeperContext, 'publicClient' | 'sender' | 'cover'>, id: bigint) {
+  const [terms, phase, participants, lowSince, lastReading, triggered] = await context.sender.read((at) =>
+    context.publicClient.readContract({
+      address: context.cover,
+      abi: artifact('QuietCover').abi,
+      functionName: 'getRound',
+      args: [id],
+      ...at,
+    }),
+  );
   return { ...terms, phase, participants, lowSince, lastReading, triggered };
 }
 
 /** The price of each source. One that cannot be read counts as having none. */
 export async function readPrice(
-  { publicClient }: Pick<Context, 'publicClient'>,
+  { publicClient, sender }: Pick<Context, 'publicClient' | 'sender'>,
   round: Awaited<ReturnType<typeof readRound>>,
 ): Promise<SourcePrice[]> {
   return Promise.all(
     round.sources.map(async (address, i) => {
-      const [price8, updatedAt] = await publicClient.readContract({ address, abi: sourceAbi, functionName: 'read' });
-      return { price8, updatedAt: Number(updatedAt), maxAge: round.maxAges[i] };
+      const maxAge = round.maxAges[i];
+      try {
+        const [price8, updatedAt] = await sender.read((at) =>
+          publicClient.readContract({ address, abi: sourceAbi, functionName: 'read', ...at }),
+        );
+        return { price8, updatedAt: Number(updatedAt), maxAge };
+      } catch {
+        return { price8: 0n, updatedAt: 0, maxAge };
+      }
     }),
   );
 }
@@ -107,14 +120,17 @@ async function callFor(context: KeeperContext, id: bigint, action: Action) {
     case 'settle':
       return encodeFunctionData({ abi, functionName: 'settle', args: [id] });
     case 'finish': {
-      const handle = await context.publicClient.readContract({
-        address: context.cover,
-        abi,
-        functionName: 'enoughHandle',
-        args: [id],
-      });
+      const handle = await context.sender.read((at) =>
+        context.publicClient.readContract({
+          address: context.cover,
+          abi,
+          functionName: 'enoughHandle',
+          args: [id],
+          ...at,
+        }),
+      );
       const { cleartexts, proof } = await context.sender.timed(`decrypt yes/no of round ${String(id)}`, () =>
-        context.zama.publicDecryptBool(handle),
+        within(context.decryptSeconds ?? DECRYPT_SECONDS, context.zama.publicDecryptBool(handle)),
       );
       const args: CoverCall = [id, cleartexts, proof];
       return encodeFunctionData({ abi, functionName: 'finishClosing', args });
@@ -122,34 +138,82 @@ async function callFor(context: KeeperContext, id: bigint, action: Action) {
   }
 }
 
+/** `work`, or an error once `seconds` have passed. */
+async function within<T>(seconds: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`decryption gave no answer within ${String(seconds)} s`));
+    }, seconds * 1000);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendAction(context: KeeperContext, id: bigint, action: Action, data: Hex) {
+  const name = `${action} round ${String(id)} of ${context.cover}`;
+  return context.sender.send(name, context.account, { to: context.cover, data }, { repeat: true });
+}
+
 /**
  * Sends one action. While it is unconfirmed, asking again waits for the same transaction and sends
  * nothing new.
  */
 export async function performAction(context: KeeperContext, id: bigint, action: Action) {
-  const name = `${action} round ${String(id)} of ${context.cover}`;
-  const data = await callFor(context, id, action);
-  return context.sender.send(name, context.account, { to: context.cover, data }, { repeat: true });
+  return sendAction(context, id, action, await callFor(context, id, action));
 }
 
-/** Does what each round needs once. A round that fails is reported and left for the next time. */
+/**
+ * Does what each round needs once. A round that fails is reported and left for the next time.
+ * Rounds to be finished come last, so that waiting for their decryptions holds up no other round.
+ */
 export async function keeperTick(context: KeeperContext, finished = new Set<bigint>()): Promise<void> {
-  const count = await context.publicClient.readContract({
-    address: context.cover,
-    abi: artifact('QuietCover').abi,
-    functionName: 'roundCount',
-  });
+  const report = (id: bigint, error: unknown) => {
+    if (error instanceof SpendCapError) throw error;
+    context.log(`round ${String(id)}: ${describe(error)}`);
+  };
+  const count = await context.sender.read((at) =>
+    context.publicClient.readContract({
+      address: context.cover,
+      abi: artifact('QuietCover').abi,
+      functionName: 'roundCount',
+      ...at,
+    }),
+  );
+  const closing: bigint[] = [];
   for (let id = 0n; id < count; id++) {
     if (finished.has(id)) continue;
     try {
       const round = await readRound(context, id);
       if (round.phase === PHASE.cancelled || round.phase === PHASE.settled) finished.add(id);
-      const price = round.phase === PHASE.active ? await readPrice(context, round) : [];
-      const action = nextAction(round, await chainNow(context), price);
-      if (action) await performAction(context, id, action);
+      const now = await chainNow(context);
+      // Settling needs no price, so none is read from expiry on.
+      const price = round.phase === PHASE.active && now < round.expiry ? await readPrice(context, round) : [];
+      const action = nextAction(round, now, price);
+      if (action === 'finish') closing.push(id);
+      else if (action) await performAction(context, id, action);
     } catch (error) {
-      if (error instanceof SpendCapError) throw error;
-      context.log(`round ${String(id)}: ${error instanceof Error ? error.message : String(error)}`);
+      report(id, error);
+    }
+  }
+  // Decrypted side by side, then sent one at a time, as they share one account.
+  const calls = closing.map((id) => ({
+    id,
+    data: callFor(context, id, 'finish').then(
+      (data) => ({ data }),
+      (error: unknown) => ({ error }),
+    ),
+  }));
+  for (const { id, data } of calls) {
+    try {
+      const answer = await data;
+      if ('error' in answer) throw answer.error;
+      await sendAction(context, id, 'finish', answer.data);
+    } catch (error) {
+      report(id, error);
     }
   }
 }
@@ -164,13 +228,17 @@ export async function runKeeper(
   }: { pollSeconds: number; sleep: (seconds: number) => Promise<void>; stop?: () => boolean },
 ): Promise<void> {
   const finished = new Set<bigint>();
+  const report = (error: unknown) => {
+    if (error instanceof SpendCapError) throw error;
+    context.log(describe(error));
+  };
   while (!stop()) {
+    // What was left pending. One that cannot be resolved must not stop the other rounds.
+    await context.sender.recover().catch(report);
     try {
-      await context.sender.recover();
       await keeperTick(context, finished);
     } catch (error) {
-      if (error instanceof SpendCapError) throw error;
-      context.log(error instanceof Error ? error.message : String(error));
+      report(error);
     }
     await sleep(pollSeconds);
   }

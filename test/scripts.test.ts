@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { parseEther, type Address } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
 import { createDemoRound, deploy, readDeployment, setDemoPrice } from '../scripts/deploy.ts';
@@ -103,6 +104,79 @@ void describe('scripts', async function () {
     });
   });
 
+  void it('deploys into a folder that does not exist yet', async () => {
+    const { context, options, folder } = await setup();
+    const path = join(folder, 'deployments', '97.json');
+
+    const deployment = await deploy(context('deploy.json'), { ...options, path });
+    assert.equal(readDeployment(path).quietCover, deployment.quietCover);
+  });
+
+  /**
+   * A node that lags once after each receipt: the next read answers from the block before it, and a
+   * request for the receipt's own block is refused. The public BSC testnet node does this.
+   */
+  function laggingClient(): typeof publicClient {
+    let behind: bigint | undefined;
+    type Read<A, R> = (args: A) => Promise<R>;
+    const stale = <A extends { blockNumber?: bigint }, R>(read: Read<A, R>): Read<A, R> => {
+      return (args) => {
+        const head = behind;
+        behind = undefined;
+        if (head === undefined) return read(args);
+        if (args.blockNumber !== undefined && args.blockNumber > head) {
+          return Promise.reject(new Error('header not found'));
+        }
+        return read({ ...args, blockNumber: head, blockTag: undefined });
+      };
+    };
+    const seen = <A, R extends { blockNumber: bigint }>(read: Read<A, R>): Read<A, R> => {
+      return async (args) => {
+        const receipt = await read(args);
+        behind = receipt.blockNumber - 1n;
+        return receipt;
+      };
+    };
+    return {
+      ...publicClient,
+      getTransactionReceipt: seen(publicClient.getTransactionReceipt),
+      waitForTransactionReceipt: seen(publicClient.waitForTransactionReceipt),
+      readContract: stale(publicClient.readContract as never),
+      getCode: stale(publicClient.getCode),
+      getBalance: stale(publicClient.getBalance),
+    };
+  }
+
+  void it('deploys, keeps and rehearses on a node that serves stale state after a receipt', async () => {
+    const made = await setup();
+    const client = laggingClient();
+    const context = (journal: string) => {
+      const sender = createSender({
+        publicClient: client,
+        chainId: CHAIN,
+        cap: parseEther('5'),
+        journalPath: join(made.folder, journal),
+      });
+      return { ...made.context(journal), publicClient: client, sender };
+    };
+    const deployment = await deploy(context('deploy.json'), made.options);
+    const keysFile = join(made.folder, 'keys.json');
+    const report = await rehearse({
+      ...context('rehearsal.json'),
+      zama,
+      deployment,
+      keysFile,
+      reportPath: join(made.folder, 'report.json'),
+      sleep,
+    });
+    assert.equal(report.rounds.length, 2);
+    // Nothing was sent twice: each name of a step appears once, apart from repeated readings.
+    const names = report.steps
+      .filter((step) => step.hash && !/^(fund:|observe|set demo price|wrap|mint|approve)/.test(step.name))
+      .map((step) => step.name);
+    assert.deepEqual(names, [...new Set(names)]);
+  });
+
   void describe('keeper', async () => {
     const users = (await viem.getWalletClients()).slice(1, 7).map((wallet) => wallet.account.address);
 
@@ -158,6 +232,47 @@ void describe('scripts', async function () {
       assert.equal(await phase(0n), PHASE.joining);
     });
 
+    void it('serves other rounds while a decryption hangs', { timeout: 20_000 }, async () => {
+      const { keeper, context, options, lines, phase } = await keeping();
+      await createDemoRound(context('deploy.json'), options.path);
+      await increaseTime(600);
+      const cover = await viem.getContractAt('QuietCover', keeper.cover);
+      keeper.decryptSeconds = 0.5;
+      keeper.zama = {
+        ...zama,
+        publicDecryptBool: async (handle) =>
+          handle === (await cover.read.enoughHandle([1n]))
+            ? new Promise<never>(() => undefined)
+            : zama.publicDecryptBool(handle),
+      };
+      // Round 2 has nobody in it, so finishing it cancels it.
+      await keepUntil(keeper, 2n, PHASE.cancelled);
+
+      assert.equal(await phase(1n), PHASE.closing);
+      assert.ok(lines.some((line) => /round 1: .*no answer within 0.5 s/.test(line)));
+    });
+
+    void it('settles an expired round whose price source cannot be read', async () => {
+      const { keeper, phase, account } = await keeping();
+      // A feed address with nothing at it: every read of the source reverts.
+      const feed = privateKeyToAccount(generatePrivateKey()).address;
+      const broken = await viem.deployContract('ChainlinkSource', [feed]);
+      const cover = await viem.getContractAt('QuietCover', keeper.cover);
+      const [terms] = await cover.read.getRound([1n]);
+      const now = await chainTime();
+      await cover.write.createRound([{ ...terms, cutoff: now + 600, expiry: now + 2400, sources: [broken.address] }], {
+        account,
+      });
+      for (const user of users) await joinRound(cover, 2n, user, users.indexOf(user) < 3, 100n * UNIT);
+      await keepUntil(keeper, 2n, PHASE.active);
+      assert.equal((await readRound(keeper, 2n)).lastReading, 0);
+
+      await increaseTime(2400);
+      await keeperTick(keeper);
+      await keepUntil(keeper, 2n, PHASE.settled);
+      assert.equal(await phase(2n), PHASE.settled);
+    });
+
     void it('does not send an action again while it is pending', async () => {
       const { keeper, account, options } = await keeping();
       keeper.sender = createSender({
@@ -194,8 +309,15 @@ void describe('scripts', async function () {
       const deployment = await deploy(made.context('deploy.json'), made.options);
       const keysFile = join(made.folder, 'keys.json');
       const reportPath = join(made.folder, 'report.json');
-      const run = (encryption: typeof zama = zama) =>
-        rehearse({ ...made.context('rehearsal.json'), zama: encryption, deployment, keysFile, reportPath, sleep });
+      const run = (encryption: typeof zama = zama, wait: (seconds: number) => Promise<void> = sleep) =>
+        rehearse({
+          ...made.context('rehearsal.json'),
+          zama: encryption,
+          deployment,
+          keysFile,
+          reportPath,
+          sleep: wait,
+        });
       const confirmed = () =>
         (readJson(join(made.folder, 'rehearsal.json')) as { log: { name: string; hash?: string }[] }).log;
       return { ...made, deployment, keysFile, reportPath, run, confirmed };
@@ -307,6 +429,50 @@ void describe('scripts', async function () {
         report.rounds.map((round) => round.id),
         [3, 4],
       );
+    });
+
+    void it('opens a new round after one that should have triggered ran out', async () => {
+      const made = await prepared();
+      const cover = await viem.getContractAt('QuietCover', made.deployment.quietCover);
+      // The run stops while the first rehearsal round, round 2, is active.
+      await assert.rejects(
+        made.run(zama, async (seconds) => {
+          if ((await cover.read.getRound([2n]))[1] === PHASE.active) throw new Error('outage');
+          await increaseTime(seconds);
+        }),
+        /outage/,
+      );
+      await increaseTime(3600);
+      await assert.rejects(made.run(), /not as planned/);
+
+      const report = await made.run();
+      checkReport(report);
+      assert.deepEqual(
+        report.rounds.map((round) => round.id),
+        [3, 4],
+      );
+    });
+
+    void it('refuses a journal that belongs to another deployment', async () => {
+      const first = await prepared();
+      await first.run();
+      // Deployed again, with the same keys file and journal.
+      const path = join(first.folder, 'again.json');
+      const other = await deploy(first.context('deploy-again.json'), { ...first.options, path });
+      const sent = await transactions(first.account.address);
+
+      await assert.rejects(
+        rehearse({
+          ...first.context('rehearsal.json'),
+          zama,
+          deployment: other,
+          keysFile: first.keysFile,
+          reportPath: first.reportPath,
+          sleep,
+        }),
+        /journal .* belongs to QuietCover/,
+      );
+      assert.equal(await transactions(first.account.address), sent);
     });
 
     void it('stops at once when the spending cap is reached, instead of retrying', async () => {

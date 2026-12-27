@@ -101,7 +101,8 @@ async function ensureContract(
   data: Hex,
 ): Promise<{ address: Address; deployed: boolean }> {
   const { sender, account, publicClient } = context;
-  const hasCode = async (address: Address) => (await publicClient.getCode({ address })) !== undefined;
+  const hasCode = async (address: Address) =>
+    (await sender.read((at) => publicClient.getCode({ address, ...at }))) !== undefined;
   const recorded = file[key];
   if (recorded && (await hasCode(recorded))) return { address: recorded, deployed: false };
 
@@ -115,11 +116,9 @@ async function ensureContract(
 
 /** Sets the demo price, unless it already is `price8` and fresh. */
 export async function setDemoPrice(context: Context, feed: Address, price8: bigint, fresh = 3600): Promise<void> {
-  const [current, updatedAt] = await context.publicClient.readContract({
-    address: feed,
-    abi: sourceAbi,
-    functionName: 'read',
-  });
+  const [current, updatedAt] = await context.sender.read((at) =>
+    context.publicClient.readContract({ address: feed, abi: sourceAbi, functionName: 'read', ...at }),
+  );
   if (current === price8 && (await chainNow(context)) - Number(updatedAt) <= fresh) return;
   const data = encodeFunctionData({ abi: artifact('DemoPriceFeed').abi, functionName: 'setPrice', args: [price8] });
   const name = `set demo price to ${String(price8)}`;
@@ -128,11 +127,9 @@ export async function setDemoPrice(context: Context, feed: Address, price8: bigi
 
 /** Refuses to build a round on a source that gives no believable price. */
 async function checkSource(context: Context, source: Address, maxAge: number, label: string): Promise<void> {
-  const [price8, updatedAt] = await context.publicClient.readContract({
-    address: source,
-    abi: sourceAbi,
-    functionName: 'read',
-  });
+  const [price8, updatedAt] = await context.sender.read((at) =>
+    context.publicClient.readContract({ address: source, abi: sourceAbi, functionName: 'read', ...at }),
+  );
   const age = (await chainNow(context)) - Number(updatedAt);
   // Within a tenth of the peg, published, not from the future and not older than the round allows.
   if (price8 < (PEG * 9n) / 10n || price8 > (PEG * 11n) / 10n || updatedAt === 0n || age < -60 || age > maxAge) {

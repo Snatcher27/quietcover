@@ -12,6 +12,7 @@ import {
   artifact,
   chainNow,
   cli,
+  describe,
   liveContext,
   readJson,
   requireEnv,
@@ -159,6 +160,14 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
   const { abi: coverAbi } = artifact('QuietCover');
   const participants = loadParticipants(keysFile);
   const context: KeeperContext = { ...options, cover };
+  // Its notes and steps are about one contract, and would be false or dangerous for another.
+  const owner = sender.note('deployment') ?? sender.note('deployment', cover);
+  if (owner !== cover) {
+    throw new Error(
+      `The journal beside the keys file belongs to QuietCover ${String(owner)}, not ${cover}. ` +
+        'Move it aside to rehearse again with the same wallets.',
+    );
+  }
   await sender.recover();
 
   /** Sends from `from`, topped up by the main wallet if it is another. Callers check the chain first. */
@@ -168,12 +177,15 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
 
   const balanceOf = async ({ account }: Participant) =>
     zama.decrypt64(
-      await publicClient.readContract({
-        address: token,
-        abi: tokenAbi,
-        functionName: 'confidentialBalanceOf',
-        args: [account.address],
-      }),
+      await sender.read((at) =>
+        publicClient.readContract({
+          address: token,
+          abi: tokenAbi,
+          functionName: 'confidentialBalanceOf',
+          args: [account.address],
+          ...at,
+        }),
+      ),
       token,
       account,
     );
@@ -189,17 +201,17 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
     const total = wanted.reduce((a, b) => a + b.amount, 0n);
     if (total > 0n) {
       const read = { address: underlying, abi: tokenAbi } as const;
-      const held = await publicClient.readContract({ ...read, functionName: 'balanceOf', args: [main.address] });
+      const held = await sender.read((at) =>
+        publicClient.readContract({ ...read, functionName: 'balanceOf', args: [main.address], ...at }),
+      );
       if (held < total) {
         const args = [main.address, total - held] as const;
         const data = encodeFunctionData({ abi: tokenAbi, functionName: 'mint', args });
         await send('mint test money', main, underlying, data);
       }
-      const allowed = await publicClient.readContract({
-        ...read,
-        functionName: 'allowance',
-        args: [main.address, token],
-      });
+      const allowed = await sender.read((at) =>
+        publicClient.readContract({ ...read, functionName: 'allowance', args: [main.address, token], ...at }),
+      );
       if (allowed < total) {
         const data = encodeFunctionData({ abi: tokenAbi, functionName: 'approve', args: [token, total] });
         await send('approve test money', main, underlying, data);
@@ -211,12 +223,15 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       }
     }
     for (const { account } of waiting) {
-      const operator = await publicClient.readContract({
-        address: token,
-        abi: tokenAbi,
-        functionName: 'isOperator',
-        args: [account.address, cover],
-      });
+      const operator = await sender.read((at) =>
+        publicClient.readContract({
+          address: token,
+          abi: tokenAbi,
+          functionName: 'isOperator',
+          args: [account.address, cover],
+          ...at,
+        }),
+      );
       if (!operator) {
         // Far enough for any rehearsal. These wallets hold only test money.
         const until = (await chainNow(context)) + 30 * 24 * 3600;
@@ -227,17 +242,22 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
   }
 
   const position = (id: bigint, { account }: Participant) =>
-    publicClient.readContract({
-      address: cover,
-      abi: coverAbi,
-      functionName: 'getPosition',
-      args: [id, account.address],
-    });
+    sender.read((at) =>
+      publicClient.readContract({
+        address: cover,
+        abi: coverAbi,
+        functionName: 'getPosition',
+        args: [id, account.address],
+        ...at,
+      }),
+    );
 
   const missing = async (id: bigint) => {
     const joined = await Promise.all(participants.map(async (who) => (await position(id, who))[3]));
     return participants.filter((_, i) => !joined[i]);
   };
+
+  const unusable = (id: bigint) => `round ${String(id)} is not to be used again`;
 
   /**
    * The id of the round for part `index`: the one noted by an earlier run, unless it was cancelled
@@ -257,6 +277,7 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
         return BigInt(id);
       }
       const id = BigInt(noted);
+      if (sender.note(unusable(id))) continue;
       const round = await readRound(context, id);
       const late = async () =>
         (round.phase > PHASE.joining || (await chainNow(context)) >= round.cutoff) && (await missing(id)).length > 0;
@@ -301,7 +322,7 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       } catch (error) {
         // A decryption that is not ready yet, or a passing RPC fault. Not the spending cap.
         if (error instanceof SpendCapError || ++failures > 30) throw error;
-        log(error instanceof Error ? error.message : String(error));
+        log(describe(error));
       }
       await options.sleep(POLL);
     }
@@ -322,12 +343,15 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
         const data = encodeFunctionData({ abi: coverAbi, functionName: 'collect', args: [id] });
         await send(`collect round ${String(id)} as ${address}`, who.account, cover, data);
       }
-      const handle = await publicClient.readContract({
-        address: cover,
-        abi: coverAbi,
-        functionName: 'lastPayout',
-        args: [id, address],
-      });
+      const handle = await sender.read((at) =>
+        publicClient.readContract({
+          address: cover,
+          abi: coverAbi,
+          functionName: 'lastPayout',
+          args: [id, address],
+          ...at,
+        }),
+      );
       const payout = await zama.decrypt64(handle, cover, who.account);
       const after = await balanceOf(who);
       const report: ParticipantReport = {
@@ -361,6 +385,8 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       const { triggered } = await readRound(context, id);
       const report = { id: Number(id), triggered, participants: await collectRound(id, triggered) };
       if (triggered !== plan.triggers) {
+        // Otherwise every later run would find this round and stop here again.
+        sender.note(unusable(id), 'yes');
         throw new Error(`round ${String(id)} triggered = ${String(triggered)}: paid out correctly, but not as planned`);
       }
       result = sender.note(key, JSON.stringify(report)) ?? '';
@@ -380,7 +406,7 @@ export async function sweep({ sender, publicClient, account, keysFile }: Context
   await sender.recover();
   for (const who of loadParticipants(keysFile)) {
     const { address } = who.account;
-    const balance = await publicClient.getBalance({ address });
+    const balance = await sender.read((at) => publicClient.getBalance({ address, ...at }));
     // The same price for the sum and for the transaction, so that nothing is left over.
     const gasPrice = await publicClient.getGasPrice();
     const fee = 21_000n * gasPrice;

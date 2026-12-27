@@ -22,8 +22,110 @@ void describe('sender', async function () {
     await testClient.dropTransaction({ hash });
   };
   const journalPath = () => join(mkdtempSync(join(tmpdir(), 'quietcover-')), 'journal.json');
-  const sender = (path: string | undefined, cap = parseEther('1'), chainId = CHAIN) =>
-    createSender({ publicClient, chainId, cap, journalPath: path, receiptTimeout: 1_000 });
+  const sender = (path: string | undefined, cap = parseEther('1'), chainId = CHAIN, client = publicClient) =>
+    createSender({ publicClient: client, chainId, cap, journalPath: path, receiptTimeout: 1_000, replacedAfter: 3 });
+  const steps = (path: string) => (JSON.parse(readFileSync(path, 'utf8')) as { steps: Record<string, unknown> }).steps;
+
+  /** A node that does not have the receipt for the first `times` questions, as a lagging one. */
+  function lagging(times: number): typeof publicClient {
+    let left = times;
+    const hidden = () => {
+      const error = new Error('not found');
+      error.name = 'TransactionReceiptNotFoundError';
+      return Promise.reject(error);
+    };
+    return {
+      ...publicClient,
+      getTransactionReceipt: (args) => (left-- > 0 ? hidden() : publicClient.getTransactionReceipt(args)),
+      waitForTransactionReceipt: (args) => (left-- > 0 ? hidden() : publicClient.waitForTransactionReceipt(args)),
+    };
+  }
+
+  /** A node that refuses every broadcast. */
+  const refusing = (): typeof publicClient => ({
+    ...publicClient,
+    request: ((args: { method: string }, options?: never) =>
+      args.method === 'eth_sendRawTransaction'
+        ? Promise.reject(new Error('transaction underpriced'))
+        : publicClient.request(args as never, options)) as typeof publicClient.request,
+  });
+
+  /** Runs `work` while blocks keep arriving, as on a real chain. */
+  async function whileMining<T>(work: () => Promise<T>): Promise<T> {
+    const miner = setInterval(() => void testClient.mine({ blocks: 1 }), 100);
+    try {
+      return await work();
+    } finally {
+      clearInterval(miner);
+    }
+  }
+
+  /** Leaves a payment called `pay` pending in the journal at `path`. */
+  async function leavePending(path: string, account: Awaited<ReturnType<typeof newAccount>>, value: bigint) {
+    await testClient.setAutomine(false);
+    try {
+      await assert.rejects(sender(path).send('pay', account, { to, value }));
+    } finally {
+      await testClient.setAutomine(true);
+    }
+  }
+
+  void it('keeps a mined step whose receipt the node does not have yet', async () => {
+    const account = await newAccount();
+    const path = journalPath();
+    const before = await received();
+    await leavePending(path, account, 3n);
+    await testClient.mine({ blocks: 1 });
+
+    const late = sender(path, undefined, undefined, lagging(3));
+    await whileMining(async () => {
+      await late.recover();
+      await late.send('pay', account, { to, value: 3n });
+    });
+    assert.equal((await received()) - before, 3n);
+    assert.equal(await publicClient.getTransactionCount({ address: account.address }), 1);
+  });
+
+  void it('never drops or resends a confirmed step whose receipt is gone', async () => {
+    const account = await newAccount();
+    const path = journalPath();
+    await sender(path).send('pay', account, { to, value: 3n });
+    const before = await received();
+
+    const pruned = sender(path, undefined, undefined, lagging(Infinity));
+    await assert.rejects(pruned.send('pay', account, { to, value: 3n }), /no longer returns its receipt/);
+    assert.ok('pay' in steps(path));
+    assert.equal(await received(), before);
+  });
+
+  void it('keeps a pending step that a node refuses to take again', async () => {
+    const account = await newAccount();
+    const path = journalPath();
+    const before = await received();
+    await testClient.setAutomine(false);
+    try {
+      await assert.rejects(sender(path).send('pay', account, { to, value: 3n }));
+      const spent = sender(path).spent();
+      await dropPending();
+      const again = sender(path, undefined, undefined, refusing());
+      await assert.rejects(again.send('pay', account, { to, value: 3n }), /Nothing new was sent/);
+      assert.equal(again.spent(), spent);
+      assert.ok('pay' in steps(path));
+    } finally {
+      await testClient.setAutomine(true);
+    }
+    assert.equal(await received(), before);
+  });
+
+  void it('forgets a new step that the node refuses the first time', async () => {
+    const account = await newAccount();
+    const path = journalPath();
+    const refused = sender(path, undefined, undefined, refusing());
+
+    await assert.rejects(refused.send('pay', account, { to, value: 3n }), /underpriced/);
+    assert.deepEqual(steps(path), {});
+    assert.equal(refused.spent(), 0n);
+  });
 
   void it('refuses to send on any chain but the expected one', async () => {
     const account = await newAccount();
@@ -147,7 +249,7 @@ void describe('sender', async function () {
     }
     // Another transaction takes the nonce.
     await sender(undefined).send('other', account, { to, value: 1n });
-    await sender(path).recover();
+    await whileMining(() => sender(path).recover());
     await sender(path).send('pay', account, { to, value: 9n });
     assert.equal((await received()) - before, 10n);
   });

@@ -2,7 +2,8 @@
 // transaction is sent. Sending keeps a journal, so that a run that stops can be started again
 // without paying twice, and stops before the money spent would pass the cap.
 import type { ArtifactMap } from 'hardhat/types/artifacts';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import {
   createPublicClient,
   formatEther,
@@ -65,6 +66,7 @@ export function artifact<Name extends keyof typeof SOURCES>(name: Name) {
 /** Replaces `path` in one step, so that a stopped run never leaves half a file. */
 export function writeJson(path: string, value: unknown, mode = 0o644): void {
   const json = JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? String(v) : v), 2);
+  mkdirSync(dirname(path), { recursive: true });
   writeFileSync(`${path}.tmp`, `${json}\n`, { mode });
   renameSync(`${path}.tmp`, path);
 }
@@ -79,6 +81,17 @@ export const sourceAbi = parseAbi(['function read() view returns (uint256 price8
 
 export async function chainNow({ publicClient }: { publicClient: PublicClient }): Promise<number> {
   return Number((await publicClient.getBlock()).timestamp);
+}
+
+const REFUSED = /underpriced|insufficient funds|enough funds|minimum needed|gas price too low|less than block/i;
+const isRefusal = (error: unknown) => REFUSED.test(String(error));
+const MISSING_BLOCK =
+  /header not found|block not found|unknown block|missing trie|resource not available|block.*out of range/i;
+
+/** One line for an error, without the request behind it, which may hold the RPC's address. */
+export function describe(error: unknown): string {
+  const short = (error as { shortMessage?: string } | undefined)?.shortMessage;
+  return short ?? (error instanceof Error ? error.message : String(error));
 }
 
 export class SpendCapError extends Error {}
@@ -117,6 +130,8 @@ interface Journal {
   steps: Partial<Record<string, Step>>;
   notes: Partial<Record<string, string>>;
   log: LogEntry[];
+  /** The latest block a receipt was in. Later reads must be at least as new. */
+  block?: string;
 }
 
 export interface SenderOptions {
@@ -126,6 +141,8 @@ export interface SenderOptions {
   /** Without one, nothing survives the run. */
   journalPath?: string;
   receiptTimeout?: number;
+  /** How many blocks without a receipt it takes to call a used nonce another transaction's. */
+  replacedAfter?: number;
   log?: (line: string) => void;
 }
 
@@ -139,7 +156,8 @@ interface SendOptions {
 export type Sender = ReturnType<typeof createSender>;
 
 export function createSender(options: SenderOptions) {
-  const { publicClient, chainId, cap, journalPath, receiptTimeout = 180_000, log = () => undefined } = options;
+  const { publicClient, chainId, cap, journalPath, log = () => undefined } = options;
+  const { receiptTimeout = 180_000, replacedAfter = 20 } = options;
   const journal: Journal = (journalPath ? (readJson(journalPath) as Journal | undefined) : undefined) ?? {
     spent: '0',
     steps: {},
@@ -174,42 +192,110 @@ export function createSender(options: SenderOptions) {
     save();
   }
 
-  /** Broadcasts a signed step, as often as needed, until its receipt is known. */
-  async function confirm(name: string, step: Step, started: number): Promise<TransactionReceipt> {
-    let receipt = await findReceipt(step.hash);
-    if (!receipt) {
-      let refused: unknown;
+  const head = () => publicClient.getBlockNumber({ cacheTime: 0 });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+  /**
+   * Answers `query` as of a block no earlier than any receipt seen, asking again while the node
+   * does not have that block yet. A node may serve older state right after it serves a receipt.
+   */
+  async function read<T>(query: (at: { blockNumber: bigint }) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      const latest = await head();
+      const seen = BigInt(journal.block ?? '0');
       try {
-        await sendRawTransaction(publicClient, { serializedTransaction: step.raw });
+        return await query({ blockNumber: latest > seen ? latest : seen });
       } catch (error) {
-        // Often only "already known". The receipt decides.
-        refused = error;
-        if (
-          /underpriced|insufficient funds|enough funds|minimum needed|gas price too low|less than block/i.test(
-            String(error),
-          )
-        ) {
-          drop(name, step);
-          throw error;
-        }
-      }
-      try {
-        receipt = await publicClient.waitForTransactionReceipt({
-          hash: step.hash,
-          timeout: receiptTimeout,
-          pollingInterval: 500,
-        });
-      } catch (error) {
-        const used = await publicClient.getTransactionCount({ address: step.from });
-        if (used <= step.nonce) throw refused ?? error;
-        receipt = await findReceipt(step.hash);
-      }
-      // viem may answer with the receipt of a transaction that replaced this one.
-      if (receipt?.transactionHash !== step.hash) {
-        drop(name, step);
-        throw new Error(`${name}: ${step.hash} was replaced by another transaction with the same nonce`);
+        if (attempt >= 10 || !MISSING_BLOCK.test(String(error))) throw error;
+        await pause();
       }
     }
+  }
+
+  /** The receipt, looked for until `replacedAfter` more blocks have arrived, then `undefined`. */
+  async function lookOverBlocks(name: string, hash: Hex): Promise<TransactionReceipt | undefined> {
+    const from = await head();
+    const deadline = Date.now() + receiptTimeout;
+    for (;;) {
+      const receipt = await findReceipt(hash);
+      if (receipt) return receipt;
+      if ((await head()) >= from + BigInt(replacedAfter)) return undefined;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `${name}: cannot tell whether ${hash} was mined, as no new blocks arrive. Nothing new was sent.`,
+        );
+      }
+      await pause();
+    }
+  }
+
+  const isMined = (hash: Hex) =>
+    publicClient.getTransaction({ hash }).then(
+      (transaction) => (transaction.blockNumber as bigint | null) !== null,
+      () => false,
+    );
+
+  /** Broadcasts a step, as often as needed, until its receipt is known. */
+  async function receiptOf(name: string, step: Step, fresh: boolean): Promise<TransactionReceipt> {
+    const known = await findReceipt(step.hash);
+    if (known) return known;
+
+    if (step.done) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await pause();
+        const receipt = await findReceipt(step.hash);
+        if (receipt) return receipt;
+      }
+      throw new Error(
+        `${name}: ${step.hash} was confirmed earlier, but the RPC no longer returns its receipt. ` +
+          'Nothing new was sent. Try another BSC_RPC.',
+      );
+    }
+
+    let refused: unknown;
+    try {
+      await sendRawTransaction(publicClient, { serializedTransaction: step.raw });
+    } catch (error) {
+      // Often only "already known". The receipt decides.
+      refused = error;
+      // Refused the first time it was ever offered, so no node has it. Later, another node may.
+      if (fresh && isRefusal(error)) {
+        drop(name, step);
+        throw error;
+      }
+    }
+    let receipt: TransactionReceipt | undefined;
+    try {
+      receipt = await publicClient.waitForTransactionReceipt({
+        hash: step.hash,
+        timeout: receiptTimeout,
+        pollingInterval: 500,
+      });
+    } catch {
+      // Only a used nonce can show that this transaction will never be mined.
+      if ((await publicClient.getTransactionCount({ address: step.from })) <= step.nonce) {
+        const reason = isRefusal(refused) ? ` The RPC refuses it: ${describe(refused)}.` : '';
+        throw new Error(
+          `${name}: ${step.hash} is not mined.${reason} Nothing new was sent. Run again later; if it never ` +
+            `can be mined, send any other transaction from ${step.from} to use nonce ${String(step.nonce)}.`,
+        );
+      }
+      receipt = await lookOverBlocks(name, step.hash);
+      if (!receipt && (await isMined(step.hash))) {
+        throw new Error(`${name}: ${step.hash} is mined, but its receipt is not served. Nothing new was sent.`);
+      }
+    }
+    // viem answers with the receipt of a transaction that replaced this one, if it finds it.
+    if (receipt?.transactionHash !== step.hash) {
+      drop(name, step);
+      throw new Error(`${name}: ${step.hash} was replaced by another transaction with the same nonce`);
+    }
+    return receipt;
+  }
+
+  async function confirm(name: string, step: Step, started: number, fresh = false): Promise<TransactionReceipt> {
+    const receipt = await receiptOf(name, step, fresh);
+    if (receipt.blockNumber > BigInt(journal.block ?? '0')) journal.block = String(receipt.blockNumber);
     if (step.done) return receipt;
 
     const fee = receipt.gasUsed * receipt.effectiveGasPrice;
@@ -271,7 +357,9 @@ export function createSender(options: SenderOptions) {
     // Fails here, before anything is paid, if the transaction would revert.
     // With the price given, the node checks the balance against it and not against its own default.
     const request = { account: account.address, to, data, value };
-    const estimate = await publicClient.estimateGas(price === undefined ? request : { ...request, gasPrice: price });
+    const estimate = await read((at) =>
+      publicClient.estimateGas({ ...request, ...at, ...(price === undefined ? {} : { gasPrice: price }) }),
+    );
     // Contract code may use more than estimated when it is mined. A payment to a wallet costs
     // exactly 21,000, though some nodes estimate more, and a sweep must leave nothing over.
     const gas = data ? (estimate * 5n) / 4n : 21_000n;
@@ -286,12 +374,16 @@ export function createSender(options: SenderOptions) {
       );
     }
     if (payer) {
-      const balance = await publicClient.getBalance({ address: account.address });
+      const balance = await read((at) => publicClient.getBalance({ address: account.address, ...at }));
       if (balance < cost) {
         await send(`fund:${name}`, payer, { to: account.address, value: cost - balance }, { repeat: true });
       }
     }
-    const nonce = await publicClient.getTransactionCount({ address: account.address, blockTag: 'pending' });
+    // Never lower than after the latest receipt seen, which a lagging node may not count yet.
+    const nonce = Math.max(
+      await publicClient.getTransactionCount({ address: account.address, blockTag: 'pending' }),
+      await read((at) => publicClient.getTransactionCount({ address: account.address, ...at })),
+    );
     const raw = await account.signTransaction({ chainId, type: 'legacy', to, data, value, gas, gasPrice, nonce });
     const step: Step = {
       from: account.address,
@@ -306,11 +398,12 @@ export function createSender(options: SenderOptions) {
     journal.steps[name] = step;
     spend(BigInt(step.held));
     save();
-    return confirm(name, step, started);
+    return confirm(name, step, started, true);
   }
 
   return {
     send,
+    read,
     forget,
     /** Confirms every step a stopped run left pending, so that the chain can be trusted again. */
     async recover() {
@@ -322,7 +415,7 @@ export function createSender(options: SenderOptions) {
         } catch (error) {
           // Reverted or replaced steps are gone from the journal, and will be decided afresh.
           if (journal.steps[name]) throw error;
-          log(error instanceof Error ? error.message : String(error));
+          log(describe(error));
         }
       }
     },

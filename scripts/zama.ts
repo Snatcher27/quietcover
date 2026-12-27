@@ -81,6 +81,8 @@ export function zamaFromClient(client: SdkClient, permitDays = 1): Zama {
     async publicDecryptBool(handle) {
       const { clearValues, checkSignaturesArgs } = await client.decryptPublicValuesWithSignatures({
         encryptedValues: [handle],
+        // The SDK waits an hour by default.
+        options: { timeout: 30_000 },
       });
       return {
         value: clearValues[0].value as boolean,
