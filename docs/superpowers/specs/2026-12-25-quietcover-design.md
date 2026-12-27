@@ -134,10 +134,30 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
   including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds
   on the owner's `DemoPriceFeed`.
 - The 6 pre-joined wallets of a visitor round are ours, so the round shows how the product works, not that
-  strangers are in it. Their amounts are unknown to outsiders, but we can work them out, and with our own returns
-  we can then work out a lone visitor's side and, closely, their amount. An outsider who joins the same round
-  learns from their own return something about the total of the others, which hidden random amounts blur but do
-  not remove.
+  strangers are in it.
+- **In a small round a lone visitor's cover can often be seen through.** A stranger who also joins and reads their
+  own return learns the ratio of all cover asked to all capital. Knowing the ranges our amounts are drawn from, they
+  can then often tell that a lone visitor bought cover, and roughly how much, more surely the larger the amount.
+  This comes from there being few participants, not from broken encryption, and shrinks as more people join.
+  In our simulation, with one stranger investing:
+
+  | Visitor's cover | Certain they bought | Over 90% sure they bought |
+  |---|---|---|
+  | 1,000 | 0% of rounds | 11% of rounds |
+  | 2,000 | 0% | 17% |
+  | 5,000 | 11% | 64% |
+  | 10,000 | 81% | 100% |
+
+  At 5,000 the stranger places the amount within about 1,400 to 8,600 (90% range). A stranger who takes all 5 free
+  places does somewhat better at being certain (17% of rounds at 5,000, 88% at 10,000). With other people in the
+  round whose amounts the stranger does not know, being over 90% sure at 10,000 falls to 12% of rounds with 2 of
+  them and under 1% with 5. A lone visitor who invests is harder to place: over 90% sure in 33% of rounds at 5,000.
+- **We can work out a lone visitor's side and, closely, their amount**: we know our six amounts and read our own
+  returns.
+  <br>Simulation assumptions: a triggered round (a stranger can trigger it) at a 2% rate with the contract's
+  rounding; our amounts even over their ranges; the stranger knows the ranges and their own entries; "over 90%
+  sure" supposes that beforehand buying and investing, and every amount from 1 to 10,000, seem equally likely to
+  them; other people are as likely to buy as to invest, any amount up to 10,000.
 - A buyer need not own the insured coin.
 
 ## Parts
@@ -174,15 +194,15 @@ A visitor can therefore see a payout alone: `scripts/visitor.ts` opens a demo ro
 and 3 investors from our test wallets, the visitor joins as the seventh, and after closing drops the price and
 takes readings until the round triggers (120 seconds low, readings at most 100 seconds apart).
 
-Each pre-joined buyer asks 100 to 600 and each investor gives 4,000 to 10,000, so a lone visitor is covered in
-full. The amounts are drawn with HMAC-SHA256 over chain, contract, round and seat, keyed by a secret derived from
-the deployer key: a resumed run finds the same ones, and nobody without the key can compute them. Money is wrapped
-in fixed sums, as wrapping is public.
+Each pre-joined buyer asks 100 to 4,600 and each investor gives 8,000 to 10,000, so a lone visitor is covered in
+full (at most 23,800 asked against at least 24,000). The amounts are drawn with HMAC-SHA256 over chain, contract,
+round and seat, keyed by a secret derived from the deployer key: a resumed run finds the same ones, and nobody
+without the key can compute them. Money is wrapped in fixed sums, as wrapping is public.
 
-The scripts that send from the deployer account take one lock per account and chain on the machine they run on,
-so only one runs at a time (a second exits with code 75). `maintain` always serves existing rounds, and opens a
-new one only within a daily limit (8) and if the spending cap and the wallet cover it and all unfinished rounds.
-`MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each keep their own.
+The scripts that send from the deployer account take one lock per account and chain, kept in the user's home,
+so only one of a user's runs on a machine goes at a time (a second exits with code 75). `maintain` always serves
+existing rounds, and opens a new one only within a daily limit (8) and if the spending cap and the wallet cover it
+and all unfinished rounds. `MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each keep their own.
 
 The timer counts readings, not new publications: while a price is within its stale limit, the same publication
 counts again at every reading.

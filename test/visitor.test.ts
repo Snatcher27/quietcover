@@ -112,6 +112,26 @@ void describe('visitor rounds', async function () {
     assert.equal((await collect(made.cover, id, visitor)).payout, 10_000n * UNIT);
   });
 
+  void it('keeps a round within its own limits, and can cover in full whatever a lone visitor asks', async () => {
+    const made = await prepared();
+    const round = await readRound(made.keeper(), BigInt(await visitorRound(made.options())));
+    const most = (seat: number) => {
+      const many = Array.from({ length: 2_000 }, (_, id) =>
+        visitorAmounts(secret, CHAIN_ID, made.cover.address, BigInt(id)),
+      );
+      return many.map((amounts) => amounts[seat]);
+    };
+    const seatsDrawn = [0, 1, 2, 3, 4, 5].map(most);
+    for (const drawn of seatsDrawn) {
+      assert.ok(drawn.every((amount) => amount >= round.minAmount && amount <= round.maxAmount));
+    }
+    const largest = (drawn: bigint[]) => drawn.reduce((a, b) => (a > b ? a : b));
+    const smallest = (drawn: bigint[]) => drawn.reduce((a, b) => (a < b ? a : b));
+    const asked = seatsDrawn.slice(0, 3).reduce((total, drawn) => total + largest(drawn), round.maxAmount);
+    const capital = seatsDrawn.slice(3).reduce((total, drawn) => total + smallest(drawn), 0n);
+    assert.ok(asked <= capital, `${String(asked)} asked against ${String(capital)}`);
+  });
+
   void it('takes the times to join and run from the options', async () => {
     const made = await prepared();
     const id = BigInt(await visitorRound(made.options({ join: 900, term: 1800 })));
@@ -143,15 +163,15 @@ void describe('visitor rounds', async function () {
     ]) {
       assert.ok(other.every((amount, seat) => amount !== drawn[seat]));
     }
-    // Buyers 100 to 600, investors 4,000 to 10,000, to the smallest unit, over the whole range.
+    // Buyers 100 to 4,600, investors 8,000 to 10,000, to the smallest unit, over the whole range.
     const many = Array.from({ length: 200 }, (_, id) => visitorAmounts(secret, 97, cover, BigInt(id)));
     for (const [seat, low, high] of [
-      [0, 100n, 600n],
-      [1, 100n, 600n],
-      [2, 100n, 600n],
-      [3, 4_000n, 10_000n],
-      [4, 4_000n, 10_000n],
-      [5, 4_000n, 10_000n],
+      [0, 100n, 4_600n],
+      [1, 100n, 4_600n],
+      [2, 100n, 4_600n],
+      [3, 8_000n, 10_000n],
+      [4, 8_000n, 10_000n],
+      [5, 8_000n, 10_000n],
     ] as const) {
       const values = many.map((amounts) => amounts[seat]);
       assert.ok(values.every((value) => value >= low * UNIT && value <= high * UNIT));
@@ -196,10 +216,10 @@ void describe('visitor rounds', async function () {
           return decodeFunctionData({ abi, data: input }).args[1];
         }),
     );
-    // Ten rounds of the most a seat can take: a premium of 12, or 10,000 of capital.
+    // Ten rounds of the most a seat can take: a premium of 92, or 10,000 of capital.
     assert.deepEqual(
       wrapped,
-      [120n, 120n, 120n, 100_000n, 100_000n, 100_000n].map((value) => value * UNIT),
+      [920n, 920n, 920n, 100_000n, 100_000n, 100_000n].map((value) => value * UNIT),
     );
   });
 

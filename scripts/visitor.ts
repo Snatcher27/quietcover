@@ -42,12 +42,13 @@ const CLOSING_TIME = 300;
 const PLACES = 12;
 /**
  * The wallets that take part, the first 3 buyers and the next 3 investors, and the least and most
- * each may ask or give, in whole tokens. The investors' least, 12,000 together, covers the buyers'
- * most, 1,800, and a visitor asking the 10,000 that one entry may: so a lone visitor is covered in
- * full. The ranges are wide, so that the amounts cannot be found by trying a short list.
+ * each may ask or give, in whole tokens. The investors' least, 24,000 together, covers the buyers'
+ * most, 13,800, and a visitor asking the 10,000 that one entry may: so a lone visitor is covered in
+ * full. The buyers' range is wide and the investors' narrow, so that what a visitor asks is harder to
+ * tell from the share of cover to capital, which anyone who joins can read off their own return.
  */
-const BUYER = { least: 100n, most: 600n };
-const INVESTOR = { least: 4_000n, most: 10_000n };
+const BUYER = { least: 100n, most: 4_600n };
+const INVESTOR = { least: 8_000n, most: 10_000n };
 const RANGES = [BUYER, BUYER, BUYER, INVESTOR, INVESTOR, INVESTOR];
 const SEATS = RANGES.length;
 /** A wallet short of private money is given enough for this many rounds, to send fewer transactions. */
