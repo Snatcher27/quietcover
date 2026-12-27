@@ -89,9 +89,10 @@ interface Activity {
   ended: { kind: Kind; hash: Hex; how: 'success' | 'reverted' | 'replaced' } | null;
   /**
    * What went wrong when the wallet was last asked. Saying no is a choice, not an error. Unless it is
-   * `certain`, the wallet may have sent the transaction all the same.
+   * `certain`, the wallet may have sent the transaction all the same. `mined` is how many of the wallet's
+   * transactions were on the chain before it was asked, if known: once there are more, the doubt is over.
    */
-  failed: { refused: boolean; certain: boolean; text: string } | null;
+  failed: { refused: boolean; certain: boolean; text: string; mined?: number } | null;
 }
 
 const activities = new Map<string, Activity>();
@@ -124,10 +125,12 @@ function change(account: Address, part: Partial<Activity>) {
   const before = activityOf(account);
   const next = { ...before, ...part };
   activities.set(key, next);
+  // Another tab may have noted a transaction of its own since. Only a new one of this tab's replaces that.
+  const isOwn = before.pending !== null && read(key)?.hash === before.pending.hash;
   stored(() => {
-    if (next.pending) localStorage.setItem(key, JSON.stringify(next.pending));
-    // Another tab may have noted a transaction of its own since.
-    else if (before.pending && read(key)?.hash === before.pending.hash) localStorage.removeItem(key);
+    if (next.pending) {
+      if (isOwn || next.pending.hash !== before.pending?.hash) localStorage.setItem(key, JSON.stringify(next.pending));
+    } else if (isOwn) localStorage.removeItem(key);
   });
   listeners.forEach((listener) => {
     listener();
@@ -165,7 +168,7 @@ export function useTransactions(account: Address) {
   const afterReceipt = useAfterReceipt();
   const subscribe = useMemo(() => subscribeTo(account), [account]);
   const activity = useSyncExternalStore(subscribe, () => activityOf(account));
-  const { pending } = activity;
+  const { pending, failed } = activity;
 
   const follow = async (sent: Pending) => {
     const progress = await followUp(client, account, sent, Date.now());
@@ -191,6 +194,25 @@ export function useTransactions(account: Address) {
     queryFn: pending === null ? skipToken : () => follow(pending),
   });
 
+  const doubt = failed && !failed.certain && failed.mined !== undefined ? { ...failed, mined: failed.mined } : null;
+  useQuery({
+    queryKey: ['doubt', account, doubt?.mined],
+    refetchInterval: 3_000,
+    retry: false,
+    queryFn:
+      doubt === null
+        ? skipToken
+        : async () => {
+            const mined = await getTransactionCount(client, { address: account });
+            if (mined > doubt.mined) {
+              // The page shows what it did before the notice goes.
+              await afterReceipt({ blockNumber: await getBlockNumber(client) });
+              change(account, { failed: null });
+            }
+            return mined;
+          },
+  });
+
   const send = useCallback(
     async (kind: Kind, call: Call) => {
       adopt(account);
@@ -198,17 +220,23 @@ export function useTransactions(account: Address) {
       // The wallet may have switched to another account while something was being prepared for this one.
       if (asking || pending || getConnection(config).address !== account) return;
       change(account, { asking: kind, ended: null, failed: null });
+      const mined = getTransactionCount(client, { address: account }).catch(() => undefined);
       try {
         const hash = await writeContract(config, { ...call, account, chainId: CHAIN.id, gas: GAS[kind] });
         change(account, { asking: null, pending: { kind, hash, sentAt: Date.now() } });
       } catch (error) {
-        const failed = { refused: isRefusal(error), certain: isSurelyUnsent(error), text: walletProblem(error) };
+        const failed = {
+          refused: isRefusal(error),
+          certain: isSurelyUnsent(error),
+          text: walletProblem(error),
+          mined: await mined,
+        };
         change(account, { asking: null, failed });
         // If it was sent after all, the wallet's state shows it as busy.
         if (!failed.certain) void queryClient.invalidateQueries({ queryKey: WALLET_KEY });
       }
     },
-    [account, config, queryClient],
+    [account, client, config, queryClient],
   );
 
   return {

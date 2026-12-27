@@ -9,7 +9,7 @@ test('walletProblem names the cause in plain words', () => {
   expect(walletProblem(new Error('wrapped', { cause: { code: -32002 } }))).toBe(
     'Your wallet already has a request waiting. Open it to answer.',
   );
-  expect(walletProblem(new Error('0xdeadbeef internal'))).toBe('Your wallet could not do that.');
+  expect(walletProblem(new Error('0xdeadbeef internal'))).toBe('Your wallet reported an error.');
   expect(walletProblem(new Error('x', { cause: new Error('insufficient funds for gas * price + value') }))).toBe(
     'This wallet does not have enough tBNB for the network fee.',
   );

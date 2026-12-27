@@ -424,6 +424,7 @@ function WithWallet({ account, ...props }: WithWalletProps) {
 
   if (!wallet || !step) {
     const sent = tx.pending ?? tx.ended;
+    const undone = tx.ended?.how === 'reverted' || tx.ended?.how === 'replaced';
     return error ? (
       <Notice
         title="Your wallet’s balances could not be read"
@@ -437,7 +438,9 @@ function WithWallet({ account, ...props }: WithWalletProps) {
         {sent && (
           <>
             {' '}
-            Your last transaction was sent, so do not send it again.{' '}
+            {undone
+              ? 'Your last transaction did not go through as sent.'
+              : 'Your last transaction was sent, so do not send it again.'}{' '}
             <a href={transactionUrl(sent.hash)}>See it on BscScan</a>
           </>
         )}

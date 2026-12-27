@@ -414,6 +414,77 @@ test('when the wallet cannot be read after sending, the page still says that som
   }
 });
 
+test('a refused transaction is not described as one that must not be repeated', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n);
+  await addWallet(page, account);
+  await go(page, id);
+  await choose(page, 'Invest', '100');
+  await chain.setAutomine(false);
+  try {
+    await button(page, /^Seal and join/).click();
+    await expect(page.getByText('Waiting for the network. This usually')).toBeVisible();
+    await page.route(RPC_URLS[0], (route) =>
+      route.request().postData()?.includes('4d2301cc') ? route.abort() : route.continue(),
+    );
+    // It is mined after joining has closed, so the contract refuses it.
+    await passTime(3 * 3_600);
+  } finally {
+    await chain.setAutomine(true);
+  }
+  const notice = page.getByRole('main').getByRole('alert').filter({ hasText: 'balances could not be read' });
+  await expect(notice).toContainText('Your last transaction did not go through');
+  await expect(notice).not.toContainText('do not send it again');
+  await expect(notice.getByRole('link')).toHaveAttribute('href', /\/tx\/0x[0-9a-f]{64}$/);
+});
+
+test('the doubt about a transaction ends once the chain shows that it went through', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n, false);
+  const wallet = await addWallet(page, account);
+  await go(page, id);
+  await expect(button(page, 'Allow for one hour')).toBeVisible();
+  await wallet.breakDown();
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Allow for one hour').click();
+    await expect(heading(page, 'Your wallet is still busy')).toBeVisible();
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+  await expect(page.getByText('It is not clear whether that was sent')).toHaveCount(0);
+});
+
+test('a tab that updates its own note leaves the note of another tab alone', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n, false);
+  await addWallet(page, account);
+  await go(page, id);
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Allow for one hour').click();
+    await expect.poll(() => note(page)).toContain('nonce');
+    const own = (await note(page))!;
+    const { hash } = JSON.parse(own) as { hash: Hex };
+    const others = own.replace(hash, `0x${'ab'.repeat(32)}`);
+    await page.evaluate((text) => {
+      const key = Object.keys(localStorage).find((one) => one.startsWith('quietcover'));
+      localStorage.setItem(key!, text);
+    }, others);
+    // This tab now notes since when its own transaction is missing.
+    await chain.dropTransaction({ hash });
+    await page.waitForTimeout(5_000);
+    expect(await note(page)).toBe(others);
+  } finally {
+    await chain.setAutomine(true);
+  }
+});
+
 test('two tabs know of each other’s transaction', async ({ page }) => {
   const account = await newAccount();
   const id = await openRound();

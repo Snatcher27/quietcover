@@ -24,7 +24,7 @@ export const isSurelyUnsent = (error: unknown) =>
 const NO_ANSWER = /^(HttpRequestError|TimeoutError|RpcRateLimitError)$/;
 
 /** What went wrong in the wallet, for the person using it, or `otherwise` if that is not known. */
-export function walletProblem(error: unknown, otherwise = 'Your wallet could not do that.'): string {
+export function walletProblem(error: unknown, otherwise = 'Your wallet reported an error.'): string {
   if (isRefusal(error)) return DECLINED;
   for (const { code, name, message } of causes(error)) {
     const known = PROBLEMS[code];
