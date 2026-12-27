@@ -59,8 +59,14 @@ Gas is public, so a buyer and an investor should cost the same.
 | Collect, round 2 | 634,094 | 634,094 | 634,094 |
 | Collect, round 3 | 600,078 | 600,074 to 600,078 | 600,078 |
 
-The first wallet to join a round pays a little more, whichever side it takes. The rest differ by at most 60 gas out of 1.4
-million when joining and 4 out of 600,000 when collecting.
+The first wallet to join a round pays more: 34,500 gas in round 2 and 9,100 in round 3. The others differ by at most 60
+gas out of 1.4 million when joining and 4 out of 600,000 when collecting.
+
+In both rounds the first to join was a buyer, so these figures alone do not show that an investor would pay the same. A
+local test does (`costs the first to join a round the same extra gas` in [join.test.ts](../test/join.test.ts)). It lets a
+buyer join one new round first, and an investor another. QuietCover runs the same instructions for both, and being first
+adds the same one cost inside it, 17,100 gas for writing the round's count of wallets for the first time. What being first
+costs in the token's and Zama's contracts on testnet was not traced.
 
 ## Key transactions
 

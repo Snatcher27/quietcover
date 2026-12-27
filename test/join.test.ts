@@ -251,6 +251,45 @@ void describe('QuietCover rounds and joining', async function () {
       assert.ok(Math.abs(investor.gas - buyer.gas) / buyer.gas < 0.01, `gas ${String(investor.gas)}`);
     });
 
+    void it('costs the first to join a round the same extra gas whether they buy or invest', async () => {
+      const amount = 1_000n * UNIT;
+      const second = others[0];
+      await funded(alice, bob, second);
+      // The very first join also creates the contract's token balance, so it is not compared.
+      await join(cover, 0n, alice, true, amount);
+
+      async function joined(id: bigint, user: `0x${string}`, isBuyer: boolean) {
+        const hash = await join(cover, id, user, isBuyer, amount);
+        const { gasUsed } = await publicClient.waitForTransactionReceipt({ hash });
+        return { gas: Number(gasUsed), execution: await ownExecution(hash) };
+      }
+      /** The first join of a new round, and which of its own instructions cost more than in the second. */
+      async function first(id: bigint, isBuyer: boolean) {
+        await cover.write.createRound([await roundTerms(source)]);
+        const join1 = await joined(id, bob, isBuyer);
+        const join2 = await joined(id, second, isBuyer);
+        assert.equal(join2.execution.length, join1.execution.length);
+        const extra = join1.execution.flatMap((step, i) =>
+          step === join2.execution[i] ? [] : [[step, join2.execution[i]].map((s) => s.replace(/^\d+ /, ''))],
+        );
+        return { ...join1, extra, added: join1.gas - join2.gas };
+      }
+      const buyer = await first(1n, true);
+      const investor = await first(2n, false);
+
+      // One write, to the slot with the round's count of participants, which was zero until then.
+      assert.deepEqual(buyer.extra, [['SSTORE 20000', 'SSTORE 2900']]);
+      assert.deepEqual(investor.extra, buyer.extra);
+      assert.deepEqual(investor.execution, buyer.execution);
+      // Total gas, as what being first adds on each side. The two first joins are not compared with
+      // each other: the local mock stores every plaintext on-chain, where a zero is cheaper.
+      const gap = Math.abs(buyer.added - investor.added);
+      assert.ok(
+        gap < 1_000,
+        `being first adds ${String(buyer.added)} for a buyer, ${String(investor.added)} for an investor`,
+      );
+    });
+
     void it('emits Joined with the round and the joiner', async () => {
       await funded(alice);
       await viem.assertions.emitWithArgs(join(cover, 0n, alice, true, UNIT), cover, 'Joined', [
