@@ -23,7 +23,7 @@ import {
   liveContext,
   readJson,
   sourceAbi,
-  writeJson,
+  writeCommittedJson,
   type Context,
 } from './chain.ts';
 
@@ -209,11 +209,11 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
   const { path, token, underlying, chainlinkFeed, live = LIVE, demo = DEMO } = options;
   await context.sender.recover();
   const file = readDeployment(path);
-  const save = (change: Partial<Deployment>) => {
+  const save = async (change: Partial<Deployment>) => {
     Object.assign(file, change);
-    writeJson(path, file);
+    await writeCommittedJson(path, file);
   };
-  save({ token, underlying, demoRounds: file.demoRounds ?? [] });
+  await save({ token, underlying, demoRounds: file.demoRounds ?? [] });
 
   const feed = artifact('DemoPriceFeed');
   const demoFeed = await ensureContract(
@@ -222,7 +222,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     'demoFeed',
     encodeDeployData({ abi: feed.abi, bytecode: feed.bytecode, args: ['Demo USDT/USD'] }),
   );
-  save({ demoFeed: demoFeed.address });
+  await save({ demoFeed: demoFeed.address });
   const chainlink = artifact('ChainlinkSource');
   const chainlinkSource = await ensureContract(
     context,
@@ -231,7 +231,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     encodeDeployData({ abi: chainlink.abi, bytecode: chainlink.bytecode, args: [chainlinkFeed] }),
     { getter: 'feed', value: chainlinkFeed },
   );
-  save({ chainlinkSource: chainlinkSource.address });
+  await save({ chainlinkSource: chainlinkSource.address });
   const cover = artifact('QuietCover');
   const quietCover = await ensureContract(
     context,
@@ -243,9 +243,9 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
   if (quietCover.deployed) {
     // Rounds recorded for an earlier contract do not exist in this one.
     delete file.liveRound;
-    save({ demoRounds: [] });
+    await save({ demoRounds: [] });
   }
-  save({ quietCover: quietCover.address });
+  await save({ quietCover: quietCover.address });
 
   await setDemoPrice(context, demoFeed.address, PEG);
   await checkSource(context, chainlinkSource.address, live.maxAge, 'The Chainlink price');
@@ -253,7 +253,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
 
   if (file.liveRound === undefined) {
     const name = `create live round of ${quietCover.address}`;
-    save({ liveRound: await createRound(context, quietCover.address, chainlinkSource.address, live, name) });
+    await save({ liveRound: await createRound(context, quietCover.address, chainlinkSource.address, live, name) });
   }
   if (!file.demoRounds?.length) await createDemoRound(context, path, demo);
   return requireDeployment(path);
@@ -267,7 +267,7 @@ export async function createDemoRound(context: Context, path: string, plan: Roun
   await setDemoPrice(context, demoFeed, PEG);
   const name = `create demo round ${String(demoRounds.length)} of ${quietCover}`;
   const id = await createRound(context, quietCover, demoFeed, plan, name);
-  writeJson(path, { ...file, demoRounds: [...demoRounds, id] });
+  await writeCommittedJson(path, { ...file, demoRounds: [...demoRounds, id] });
   return id;
 }
 

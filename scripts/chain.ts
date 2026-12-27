@@ -4,6 +4,7 @@
 import type { ArtifactMap } from 'hardhat/types/artifacts';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { format } from 'prettier';
 import {
   createPublicClient,
   formatEther,
@@ -63,12 +64,24 @@ export function artifact<Name extends keyof typeof SOURCES>(name: Name) {
   return JSON.parse(readFileSync(url, 'utf8')) as { abi: ArtifactMap[Name]['abi']; bytecode: Hex };
 }
 
+const toJson = (value: unknown) =>
+  JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? String(v) : v), 2);
+
 /** Replaces `path` in one step, so that a stopped run never leaves half a file. */
-export function writeJson(path: string, value: unknown, mode = 0o644): void {
-  const json = JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? String(v) : v), 2);
+function replaceFile(path: string, content: string, mode: number): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(`${path}.tmp`, `${json}\n`, { mode });
+  writeFileSync(`${path}.tmp`, content, { mode });
   renameSync(`${path}.tmp`, path);
+}
+
+/** `value` as JSON, with bigints as strings. */
+export function writeJson(path: string, value: unknown, mode = 0o644): void {
+  replaceFile(path, `${toJson(value)}\n`, mode);
+}
+
+/** `writeJson` for a file that is committed, laid out as `npm run lint` wants it, by prettier.config.js. */
+export async function writeCommittedJson(path: string, value: unknown): Promise<void> {
+  replaceFile(path, await format(toJson(value), { parser: 'json', printWidth: 120 }), 0o644);
 }
 
 /** The file's content, or `undefined` if there is no file. */

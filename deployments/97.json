@@ -1,9 +1,7 @@
 {
   "token": "0xbD875FBC6048461f703691793049Da082CeF9e78",
   "underlying": "0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC",
-  "demoRounds": [
-    1
-  ],
+  "demoRounds": [1],
   "demoFeed": "0x38b69e04CC8270Eee7C68ffD7979aBF2751dc05e",
   "chainlinkSource": "0xBa682ADB4d504Fe3158A4D3F61b0de61F5FDbe55",
   "quietCover": "0x2a0a4eb45Ad2E19560ac783FEfd3E22C1525c0f5",

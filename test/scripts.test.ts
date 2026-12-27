@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, writeFileSync, readFileSync, statSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { check } from 'prettier';
 import { parseEther, type Address } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
@@ -620,6 +621,19 @@ void describe('scripts', async function () {
       assert.throws(() => loadParticipants(join(process.cwd(), 'keys.json')), /outside the repository/);
       assert.throws(() => loadParticipants('keys.json'), /outside the repository/);
     });
+  });
+
+  void it('writes the deployment file the way prettier wants it, however many demo rounds there are', async () => {
+    const { context, options } = await setup();
+    await deploy(context('deploy.json'), options);
+    const formatted = () => check(readFileSync(options.path, 'utf8'), { parser: 'json', printWidth: 120 });
+    assert.equal(await formatted(), true);
+
+    // Enough earlier rounds that the list needs more than one line.
+    const file = readJson(options.path) as object;
+    writeFileSync(options.path, JSON.stringify({ ...file, demoRounds: Array.from({ length: 60 }, (_, i) => i) }));
+    await createDemoRound(context('deploy.json'), options.path);
+    assert.equal(await formatted(), true);
   });
 
   void it('cancels a stuck round only when asked', async () => {
