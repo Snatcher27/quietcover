@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { ADDRESSES, explorerUrl } from '../lib/config';
+import { DROP_SECONDS, priceAt, publicFeedOf } from '../lib/drop';
 import { formatAmount, formatDuration, formatPrice, formatRate, formatTime, premiumFor, timeLeft } from '../lib/format';
 import {
   currentStep,
@@ -18,7 +19,8 @@ import {
 import { shortAddress } from '../lib/wallet';
 import { DemoBadge, Envelope, Price, Sealed, Window } from './ui';
 
-function sourceName({ address, demo }: PriceSource): string {
+function sourceName({ address, demo, droppedUntil }: PriceSource): string {
+  if (droppedUntil !== undefined) return 'a demo price that anyone can lower';
   if (address === ADDRESSES.chainlinkSource) return 'Chainlink';
   return demo ? 'a demo price, set by hand' : shortAddress(address);
 }
@@ -26,9 +28,20 @@ function sourceName({ address, demo }: PriceSource): string {
 const HEALTH = { fresh: 'Fresh.', stale: 'Out of date.', broken: 'Not usable.' };
 
 /** The latest price from one source, and whether it can be used. `needed`: the round is checking it. */
-export function SourcePrice({ source, coin, needed }: { source: PriceSource; coin: string; needed: boolean }) {
+export function SourcePrice({
+  source,
+  coin,
+  needed,
+  now,
+}: {
+  source: PriceSource;
+  coin: string;
+  needed: boolean;
+  now: number;
+}) {
   const health = sourceHealth(source);
-  const { price8, updatedAt, maxAge, readAt } = source;
+  const { updatedAt, maxAge, readAt } = source;
+  const price8 = priceAt(source, now);
   return (
     <div className="source">
       <p className="source__title">{coin} price now</p>
@@ -51,6 +64,9 @@ export function SourcePrice({ source, coin, needed }: { source: PriceSource; coi
 }
 
 function sourceNote(round: Round): string {
+  if (publicFeedOf(round)) {
+    return `Anyone can lower this price for ${formatDuration(DROP_SECONDS)} to show how a payout works. It is not the real ${round.coin} price.`;
+  }
   if (isDemo(round)) {
     return `This price is set by hand to show how a payout works. It is not the real ${round.coin} price.`;
   }
@@ -117,7 +133,7 @@ function Heading({ round, now }: { round: Round; now: number }) {
         {isDemo(round) && <DemoBadge />}
         <span>{status.detail}</span>
       </p>
-      <h3 id={titleId(round)}>
+      <h3 id={titleId(round)} tabIndex={-1}>
         <span className="terms__id">Round {round.id}</span>
         {over ? `Cover for ${what}` : `Pays out if ${what} stays`} at or below {formatPrice(round.triggerPrice8)} for{' '}
         {formatDuration(round.lowFor)}
@@ -238,6 +254,7 @@ export function RoundCard({ round, now, actions }: RoundCardProps) {
               key={source.address}
               source={source}
               coin={round.coin}
+              now={now}
               needed={round.phase === Phase.Active && now < round.expiry}
             />
           ))}

@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 
+import { DropPrice } from '../components/DropPrice';
 import { MoveForward } from '../components/MoveForward';
 import { RoundCard } from '../components/RoundCard';
 import { Button, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
+import { VisitorGuide } from '../components/VisitorGuide';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { formatTime } from '../lib/format';
 import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
@@ -55,6 +57,7 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
                     Join round {round.id}
                   </Link>
                 )}
+                <DropPrice round={round} now={now} />
                 <MoveForward round={round} now={now} />
                 {round.participants > 0 && (
                   <Link to={`/public/${String(round.id)}`}>See what the world sees of round {round.id}</Link>
@@ -78,6 +81,7 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
   });
   return (
     <>
+      <VisitorGuide rounds={all} now={now} />
       {groups}
       {unread.length > 0 && (
         <p className="empty">

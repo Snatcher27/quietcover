@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const CONTRACTS = {
   quietCoverAbi: 'QuietCover.sol/QuietCover',
   priceSourceAbi: 'prices/IPriceSource.sol/IPriceSource',
+  publicDemoFeedAbi: 'prices/PublicDemoFeed.sol/PublicDemoFeed',
 };
 
 const parts = Object.entries(CONTRACTS).map(([name, path]) => {

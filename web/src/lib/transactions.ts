@@ -4,12 +4,19 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { Address, Hex, PublicClient } from 'viem';
-import { getBlockNumber, getTransaction, getTransactionCount, getTransactionReceipt, readContract } from 'viem/actions';
+import {
+  getBlock,
+  getBlockNumber,
+  getTransaction,
+  getTransactionCount,
+  getTransactionReceipt,
+  readContract,
+} from 'viem/actions';
 import { useConfig, usePublicClient } from 'wagmi';
 import { getConnection, writeContract, type WriteContractParameters } from 'wagmi/actions';
 
-import { quietCoverAbi } from './abi';
-import { ADDRESSES, CHAIN, GAS } from './config';
+import { publicDemoFeedAbi, quietCoverAbi } from './abi';
+import { ADDRESSES, CHAIN, GAS, PUBLIC_DEMO_FEED } from './config';
 import { useAfterReceipt, WALLET_KEY } from './contract';
 import { isDone, PUBLIC_KINDS } from './nextStep';
 import type { Phase } from './roundStatus';
@@ -86,13 +93,25 @@ export async function followUp(
 }
 
 /**
- * Whether a public step that was refused had been done by another transaction by the end of that block. Asked once,
+ * Whether something anyone may do that was refused had been done by another transaction by the end of that block. Asked once,
  * when it ends: what someone does later is not why this one failed. If it cannot be read, nobody is named.
  */
 async function wasOvertaken(client: PublicClient, { kind, round }: Pending, blockNumber: bigint): Promise<boolean> {
   const step = PUBLIC_KINDS.find((one) => one === kind);
-  if (!step || round === undefined) return false;
   try {
+    if (kind === 'drop' && PUBLIC_DEMO_FEED) {
+      const [{ timestamp }, droppedUntil] = await Promise.all([
+        getBlock(client, { blockNumber }),
+        readContract(client, {
+          address: PUBLIC_DEMO_FEED,
+          abi: publicDemoFeedAbi,
+          functionName: 'droppedUntil',
+          blockNumber,
+        }),
+      ]);
+      return timestamp < droppedUntil;
+    }
+    if (!step || round === undefined) return false;
     const [, phase, , , lastReading, triggered] = await readContract(client, {
       address: ADDRESSES.quietCover,
       abi: quietCoverAbi,

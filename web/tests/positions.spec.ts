@@ -392,6 +392,7 @@ test('a price check that is no longer due is not put down to someone else', asyn
   await page.goto('/');
   await expect(button(page, 'Check the price')).toBeVisible();
   // The page does not look again by itself before the button is pressed.
+  await page.waitForLoadState('networkidle');
   await page.clock.pauseAt(Date.now() + 1_000);
   await setPrice(100_000_000n);
   await button(page, 'Check the price').click();

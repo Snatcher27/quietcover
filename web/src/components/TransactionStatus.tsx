@@ -16,6 +16,7 @@ const DONE: Record<Kind, string> = {
   settle: 'Done. The final amounts are worked out.',
   cancel: 'Done. The round is cancelled.',
   reveal: 'Done. Your cover has been worked out, and only you can open it.',
+  drop: 'Done. The demo price is low now.',
   collect: 'Collected. The money is in your private balance.',
 };
 

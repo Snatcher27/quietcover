@@ -1,4 +1,4 @@
-import { createPublicClient, type Address, type PublicClient } from 'viem';
+import { createPublicClient, getAddress, type Address, type PublicClient } from 'viem';
 import { createConfig, fallback, http, injected } from 'wagmi';
 
 import { CHAIN, DEPLOYMENT, LOGS_RPC_URL, RPC_URLS } from './network';
@@ -12,6 +12,10 @@ export const ADDRESSES = {
   chainlinkSource: DEPLOYMENT.chainlinkSource as Address,
   demoFeed: DEPLOYMENT.demoFeed as Address,
 };
+
+const { publicDemoFeed } = DEPLOYMENT as { publicDemoFeed?: string };
+/** The demo price that anyone can lower, written as the contract returns addresses. Not every deployment has it. */
+export const PUBLIC_DEMO_FEED = publicDemoFeed === undefined ? undefined : getAddress(publicDemoFeed);
 
 export const FAUCET_URL = 'https://www.bnbchain.org/en/testnet-faucet';
 

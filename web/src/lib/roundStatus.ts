@@ -18,6 +18,8 @@ export interface PriceSource {
   price8: bigint | null;
   updatedAt: number | null;
   readAt: number;
+  /** Only for the demo feed that anyone can lower: until when its latest drop lasts or lasted. */
+  droppedUntil?: number;
 }
 
 export interface Round {
@@ -45,6 +47,10 @@ export interface Round {
 export const MIN_PER_SIDE = 3;
 /** How far ahead of the chain a price's time may be. */
 export const MAX_AHEAD = 60;
+/** In seconds: how long after someone presses the button their transaction may arrive. */
+export const TO_SEND = 30;
+/** How many seconds `now` may be ahead of the chain. */
+export const CLOCK_ERROR = 5;
 
 export interface Status {
   /** `open`: can be joined. `running`: cover is on. `waiting`: a step is due. */

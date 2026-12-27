@@ -239,6 +239,16 @@ test('says so when there are no rounds, and when none is open', async ({ page })
   await expect(page.getByText('No round is open to join right now.')).toBeVisible();
 });
 
+test('while cover runs on Chainlink, or on the owner’s demo price, no drop is offered', async ({ page }) => {
+  const state = chain();
+  state.rounds = [{ ...demoRound, source: SOURCES.chainlink }, demoRound];
+  await mock(page, state);
+  await page.goto('/');
+  await expect(page.getByRole('article')).toHaveCount(2);
+  await expect(page.getByRole('article', { name: /^Round 0 / })).toContainText('Cover is running');
+  await expect(page.getByRole('main')).not.toContainText(/drop the demo price|on your own/i);
+});
+
 test('a stale and a broken price say so, and older finished rounds wait behind a button', async ({ page }) => {
   const state = chain();
   state.prices[SOURCES.chainlink] = { price8: 99_920_070n, updatedAt: NOW - 30 * HOUR };

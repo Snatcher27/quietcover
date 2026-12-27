@@ -980,6 +980,20 @@ fieldset:disabled label {
 .forward .notice {
   margin-block: 0;
 }
+.proven {
+  width: 100%;
+  height: 14px;
+  accent-color: var(--blue);
+}
+.alone {
+  margin-block: clamp(20px, 4vw, 40px);
+}
+.alone__steps {
+  display: grid;
+  gap: 10px;
+  padding-left: 1.4em;
+  list-style: decimal;
+}
 .opening-bar {
   position: relative;
   width: 100%;

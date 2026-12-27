@@ -4,7 +4,7 @@ import { HashRouter, Link, NavLink, Route, Routes } from 'react-router';
 import { NetworkNotice } from './components/NetworkNotice';
 import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
-import { ADDRESSES, explorerUrl, sourceUrl } from './lib/config';
+import { ADDRESSES, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
 import { Rounds } from './pages/Rounds';
 
 /** Add a page here and to the routes below. */
@@ -18,6 +18,7 @@ const CONTRACTS = [
   { name: 'QuietCover', address: ADDRESSES.quietCover },
   { name: 'Chainlink price source', address: ADDRESSES.chainlinkSource },
   { name: 'Demo price', address: ADDRESSES.demoFeed },
+  ...(PUBLIC_DEMO_FEED ? [{ name: 'Demo price anyone can lower', address: PUBLIC_DEMO_FEED }] : []),
 ];
 
 // Downloads of their own, as they bring Zama's SDK.

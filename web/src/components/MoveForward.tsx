@@ -3,18 +3,19 @@ import type { Address, PublicClient } from 'viem';
 import { usePublicClient } from 'wagmi';
 
 import { quietCoverAbi } from '../lib/abi';
-import { ADDRESSES, CHAIN, GAS, GAS_PRICE } from '../lib/config';
-import { minBlock, readAtOrAfter, useRounds } from '../lib/contract';
-import { formatDuration, formatTbnb } from '../lib/format';
+import { ADDRESSES, CHAIN } from '../lib/config';
+import { chainNow, minBlock, readAtOrAfter, useRounds } from '../lib/contract';
+import { dropOf } from '../lib/drop';
+import { formatDuration } from '../lib/format';
 import { isDone, nextStep, PUBLIC_KINDS, type PublicKind } from '../lib/nextStep';
 import { isDemo, isTooLate, MIN_PER_SIDE, Phase, type Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
 import { useHere } from '../lib/useHere';
 import { walletProblem } from '../lib/wallet';
-import { feesFor, useWalletState } from '../lib/walletState';
-import { GetAccount, useAccount } from './NetworkNotice';
-import { FeeNotice, TransactionStatus, type Fate } from './TransactionStatus';
-import { Button, Notice } from './ui';
+import { useAccount } from './NetworkNotice';
+import { StepPanel } from './StepPanel';
+import { TransactionStatus, type Fate } from './TransactionStatus';
+import { Notice } from './ui';
 
 const CALLS = {
   close: 'closeJoining',
@@ -31,6 +32,8 @@ const BUTTONS: Record<PublicKind, string> = {
   settle: 'Work out the amounts',
   cancel: 'Cancel the round',
 };
+
+const titleOf = (step: PublicKind) => `Next step: ${BUTTONS[step].toLowerCase()}`;
 
 function explain(step: PublicKind, round: Round): string {
   switch (step) {
@@ -56,41 +59,26 @@ interface Props {
   now: number;
 }
 
+/** Where anyone can lower the price, a check is worth its fee only during a drop that can still open the payout. */
+function stepOf(round: Round, now: number): PublicKind | null {
+  const step = nextStep(round, now);
+  const drop = step === 'observe' ? dropOf(round, now) : null;
+  return drop && !(drop.state === 'low' && drop.canFinish) ? null : step;
+}
+
 /**
  * The next step of a round that anyone may take, so that no round waits for one person or script. Shows
  * nothing when no step is due, unless there is still something to say about the last one.
  */
 export function MoveForward({ round, now }: Props) {
   const account = useAccount();
-  const step = nextStep(round, now);
+  const step = stepOf(round, now);
   if (account) return <WithAccount key={account} account={account} round={round} step={step} />;
-  return step && <Panel step={step} round={round} gasPrice={GAS_PRICE} action={<GetAccount />} />;
-}
-
-function Panel({
-  step,
-  round,
-  gasPrice,
-  action,
-}: {
-  step: PublicKind;
-  round: Round;
-  gasPrice: bigint;
-  action: React.ReactNode;
-}) {
-  const title = `forward-${String(round.id)}`;
+  if (!step) return null;
   return (
-    <div className="forward" role="group" aria-labelledby={title}>
-      <p id={title} className="forward__title">
-        Next step: {BUTTONS[step].toLowerCase()}
-      </p>
+    <StepPanel kind={step} round={round} title={titleOf(step)}>
       <p>{explain(step, round)}</p>
-      <p className="fine">
-        Anyone can do this, also without having joined. The network fee is at most{' '}
-        {formatTbnb(feesFor([step], gasPrice), 'up')} tBNB.
-      </p>
-      {action}
-    </div>
+    </StepPanel>
   );
 }
 
@@ -119,7 +107,16 @@ function WithAccount({ account, round, step }: { account: Address; round: Round;
   if (!step && !working && !note && !said) return null;
   return (
     <div className="forward-with-status">
-      {step && <StepPanel {...{ account, round, step, tx, act }} isWorking={working !== null} />}
+      {step && (
+        <StepPanel
+          kind={step}
+          round={round}
+          title={titleOf(step)}
+          press={{ account, tx, label: BUTTONS[step], isWorking: working !== null, act: () => void act(step) }}
+        >
+          <p>{explain(step, round)}</p>
+        </StepPanel>
+      )}
       <div role="status" className="progress-note">
         {working === 'checking' && <p>Checking that this step is still needed.</p>}
         {working === 'answer' && (
@@ -131,39 +128,6 @@ function WithAccount({ account, round, step }: { account: Address; round: Round;
       {mine && <TransactionStatus tx={tx} fate={fateOf(tx, step)} />}
     </div>
   );
-}
-
-function StepPanel({
-  account,
-  round,
-  step,
-  tx,
-  act,
-  isWorking,
-}: {
-  account: Address;
-  round: Round;
-  step: PublicKind;
-  tx: Transactions;
-  act: (step: PublicKind) => Promise<void>;
-  isWorking: boolean;
-}) {
-  const { state: wallet } = useWalletState(account, round.id);
-  const gasPrice = wallet?.gasPrice ?? GAS_PRICE;
-  const sending = tx.asking !== null || tx.pending !== null;
-  const isWaiting = !sending && wallet?.busy === true;
-  const action =
-    wallet && !sending && wallet.tbnb < GAS[step] * gasPrice ? (
-      <FeeNotice wallet={wallet} coming={[step]} />
-    ) : (
-      <>
-        <Button busy={isWorking || sending || isWaiting} onClick={() => void act(step)}>
-          {BUTTONS[step]}
-        </Button>
-        {isWaiting && <p className="fine">Your wallet still has a transaction waiting to go through.</p>}
-      </>
-    );
-  return <Panel step={step} round={round} gasPrice={gasPrice} action={action} />;
 }
 
 /** Takes one step: checks that it is still due, fetches the answer if it needs one, and asks the wallet. */
@@ -180,7 +144,7 @@ function useStep(shown: Round, tx: Transactions) {
     const { data } = await refetch({ throwOnError: true });
     const round = data?.rounds.find((one) => one.id === id);
     if (!data || !round) throw new Error('The round could not be read');
-    const due = nextStep(round, data.time) === step;
+    const due = nextStep(round, chainNow(data)) === step;
     if (!due) setNote(isDone(step, round, shown) ? DONE_BY_ANOTHER : NOT_DUE);
     return due;
   };

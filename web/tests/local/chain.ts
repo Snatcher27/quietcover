@@ -15,7 +15,7 @@ import {
   type Hex,
 } from 'viem';
 
-import { quietCoverAbi } from '../../src/lib/abi.ts';
+import { publicDemoFeedAbi, quietCoverAbi } from '../../src/lib/abi.ts';
 import { tokenAbi } from '../../src/lib/tokenAbi.ts';
 import { CHAIN, DEPLOYER, DEPLOYMENT, RPC_URLS } from './network.ts';
 import { FHE_CHAIN, relayer } from './zamaNetwork.ts';
@@ -39,11 +39,13 @@ export default async function setUp() {
     const { contractAddress } = await mined(await chain.deployContract({ abi, bytecode, args, account: DEPLOYER }));
     if (contractAddress?.toLowerCase() !== expected.toLowerCase()) throw new Error(`${name} is not where it should be`);
   };
-  const { underlying, token, quietCover, demoFeed } = DEPLOYMENT;
+  const { underlying, token, quietCover, demoFeed, publicDemoFeed } = DEPLOYMENT;
   await deploy('test/TestWrapper', 'TestUnderlying', [], underlying);
   await deploy('test/TestWrapper', 'TestWrapper', [underlying], token);
   await deploy('QuietCover', 'QuietCover', [token], quietCover);
   await deploy('prices/DemoPriceFeed', 'DemoPriceFeed', ['Demo USDT/USD'], demoFeed);
+
+  await deploy('prices/PublicDemoFeed', 'PublicDemoFeed', [], publicDemoFeed);
 
   // viem has the code of this contract, but does not export it.
   const viem = new URL('../../node_modules/viem/_esm/constants/contracts.js', import.meta.url);
@@ -56,8 +58,12 @@ export default async function setUp() {
 const quietCover = { address: DEPLOYMENT.quietCover, abi: quietCoverAbi } as const;
 const HOUR = 3_600;
 
+/** A round for a lone visitor, as scripts/visitor.ts opens them: on the demo price that anyone can lower. */
+export const openVisitorRound = (terms = {}) =>
+  openRound(12, { lowFor: 120, maxGap: 100, sources: [DEPLOYMENT.publicDemoFeed], maxAges: [86_400], ...terms });
+
 /** Opens a round like the live demo round, and returns its id. It takes joins for two hours. */
-export async function openRound(maxParticipants = 6): Promise<number> {
+export async function openRound(maxParticipants = 6, others = {}): Promise<number> {
   const now = Number((await chain.getBlock()).timestamp);
   const id = await chain.readContract({ ...quietCover, functionName: 'roundCount' });
   const terms = {
@@ -73,6 +79,7 @@ export async function openRound(maxParticipants = 6): Promise<number> {
     maxGap: 300,
     sources: [DEPLOYMENT.demoFeed],
     maxAges: [300],
+    ...others,
   };
   await mined(
     await chain.writeContract({ ...quietCover, functionName: 'createRound', args: [terms], account: DEPLOYER }),
@@ -176,6 +183,17 @@ export const setPrice = async (price8: bigint) => {
   } as const;
   return mined(await chain.writeContract(call));
 };
+
+/** Lowers the demo price that anyone can lower, from someone else than the visitor. */
+export const drop = async () =>
+  mined(
+    await chain.writeContract({
+      address: DEPLOYMENT.publicDemoFeed,
+      abi: publicDemoFeedAbi,
+      functionName: 'drop',
+      account: DEPLOYER,
+    }),
+  );
 
 export async function finishClosing(id: number) {
   const handle = await chain.readContract({ ...quietCover, functionName: 'enoughHandle', args: [BigInt(id)] });

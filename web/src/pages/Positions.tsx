@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Address, Hex } from 'viem';
 
+import { DropPrice } from '../components/DropPrice';
 import { MoveForward } from '../components/MoveForward';
 import { GetAccount, useAccount } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
@@ -12,6 +13,7 @@ import { ZamaRoot } from '../components/ZamaRoot';
 import { quietCoverAbi } from '../lib/abi';
 import { ADDRESSES } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
+import { dropOf } from '../lib/drop';
 import { formatAmount, formatTime, timeLeft } from '../lib/format';
 import { nextStep } from '../lib/nextStep';
 import { usePositions, type Position } from '../lib/positions';
@@ -221,6 +223,7 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
             fate={(tx.subject?.kind === 'collect' ? position.collected : position.filled !== null) ? 'own' : 'due'}
           />
         )}
+        <DropPrice round={round} now={now} />
         <MoveForward round={round} now={now} />
         {canReveal && <Reveal {...{ account, round, tx, onAsk }} />}
         <p>
@@ -240,7 +243,7 @@ function whatNext(round: Round, now: number): string {
     case 'check':
       return `Joining is over. ${due ? 'The step below helps to find out' : 'The contract is checking'} whether enough people joined. If they did, cover starts. If not, you can take back what you paid.`;
     case 'cover':
-      return `Cover runs until ${formatTime(round.expiry)}, or until a payout. You have nothing to do now. Come back after that to collect.`;
+      return `Cover runs until ${formatTime(round.expiry)}, or until a payout. ${dropOf(round, now) ? 'This is a demo price that anyone can lower.' : 'You have nothing to do now. Come back after that to collect.'}`;
     case 'settling':
       return `Cover is over. ${due ? 'Once the step below is done, you can collect.' : 'You can collect as soon as the final amounts are worked out.'}`;
     case 'collect':

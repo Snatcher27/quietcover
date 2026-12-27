@@ -12,8 +12,8 @@ import {
 import { multicall } from 'viem/actions';
 import { usePublicClient } from 'wagmi';
 
-import { priceSourceAbi, quietCoverAbi } from './abi';
-import { ADDRESSES, CHAIN } from './config';
+import { priceSourceAbi, publicDemoFeedAbi, quietCoverAbi } from './abi';
+import { ADDRESSES, CHAIN, PUBLIC_DEMO_FEED } from './config';
 import type { Phase, PriceSource, Round } from './roundStatus';
 
 const clockAbi = parseAbi([
@@ -86,26 +86,28 @@ export async function fetchRounds(client: PublicClient, minBlock: bigint): Promi
   const unread = ids.filter((id) => found.results[id]?.status !== 'success');
 
   const addresses = [...new Set(raw.flatMap(({ values: [terms] }) => terms.sources))];
-  const prices = await readAtOrAfter(
-    client,
-    addresses.flatMap((address) => [
-      { address, abi: priceSourceAbi, functionName: 'read' } as const,
-      { address, abi: priceSourceAbi, functionName: 'isDemo' } as const,
-    ]),
-    found.block,
-  );
+  const asked = addresses.flatMap((address) => [
+    { address, abi: priceSourceAbi, functionName: 'read' } as const,
+    { address, abi: priceSourceAbi, functionName: 'isDemo' } as const,
+    // Only one source has this, so the others are not asked.
+    ...(address === PUBLIC_DEMO_FEED
+      ? [{ address, abi: publicDemoFeedAbi, functionName: 'droppedUntil' } as const]
+      : []),
+  ]);
+  const prices = await readAtOrAfter(client, asked, found.block);
   const source = (address: (typeof addresses)[number], maxAge: number): PriceSource => {
-    const at = addresses.indexOf(address) * 2;
-    const read = prices.results[at];
-    const demo = prices.results[at + 1];
+    const isKnownDemo = address === ADDRESSES.demoFeed || address === PUBLIC_DEMO_FEED;
+    const own = asked.flatMap((call, i) => (call.address === address ? [prices.results[i]] : []));
+    const [read, demo, dropped] = own;
     const [price8, updatedAt] = read?.status === 'success' ? (read.result as readonly [bigint, bigint]) : [null, null];
     return {
       address,
       maxAge,
-      demo: demo?.status === 'success' ? (demo.result as boolean) : address === ADDRESSES.demoFeed || null,
+      demo: demo?.status === 'success' ? (demo.result as boolean) : isKnownDemo || null,
       price8,
       updatedAt: updatedAt === null ? null : Number(updatedAt),
       readAt: prices.time,
+      ...(dropped?.status === 'success' && { droppedUntil: Number(dropped.result) }),
     };
   };
 
@@ -196,6 +198,9 @@ export function useAfterReceipt() {
     [queryClient],
   );
 }
+
+/** The chain's time now, in seconds, for a decision just before sending something. */
+export const chainNow = ({ time, offset }: Snapshot) => Math.max(time, Math.floor(Date.now() / 1000) + offset);
 
 export const minBlock = () => receiptBlock;
 

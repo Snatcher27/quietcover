@@ -1,14 +1,13 @@
 // The one thing that moves a round forward now, by the same rules as `nextAction` in the repository's
 // scripts/keeper.ts, which does this by itself while it runs. Anyone may do it in its place.
-import { MAX_AHEAD, Phase, type PriceSource, type Round } from './roundStatus';
+import { priceAt } from './drop';
+import { CLOCK_ERROR, MAX_AHEAD, Phase, type PriceSource, type Round, TO_SEND } from './roundStatus';
 
 export const PUBLIC_KINDS = ['close', 'finish', 'observe', 'settle', 'cancel'] as const;
 export type PublicKind = (typeof PUBLIC_KINDS)[number];
 
 /** As in the contract: how long after expiry a round that has not finished closing can be cancelled. */
 const STUCK_AFTER = 7 * 86_400;
-/** In seconds: how long after someone presses the button their transaction may arrive. */
-const TO_SEND = 30;
 
 /**
  * `null` if nothing is due, or if the contract would refuse it. What must have come is judged at
@@ -59,12 +58,16 @@ export function isDone(step: PublicKind, { phase, triggered, lastReading }: Prog
 const isUsable = ({ price8, updatedAt, maxAge, readAt }: PriceSource, time: number) =>
   !!price8 && !!updatedAt && updatedAt <= readAt + MAX_AHEAD && time + TO_SEND - updatedAt <= maxAge;
 
-function isReadingDue({ sources, lastReading, lowSince, lowFor, maxGap, triggerPrice8 }: Round, time: number) {
+function isReadingDue({ readAt, sources, lastReading, lowSince, lowFor, maxGap, triggerPrice8 }: Round, time: number) {
   if (sources.length === 0 || !sources.every((source) => isUsable(source, time))) return false;
   if (lastReading === 0) return true;
-  const low = sources.every(({ price8 }) => price8 !== null && price8 <= triggerPrice8);
+  const low = sources.every((source) => {
+    const price8 = priceAt(source, time);
+    return price8 !== null && price8 <= triggerPrice8;
+  });
   // The timer should start, or be cleared, as soon as the price crosses the trigger.
   if (low !== (lowSince !== 0)) return true;
-  if (low && time >= lowSince + lowFor) return true;
+  // A check a moment too early would prove nothing, and cost a fee.
+  if (low && Math.max(readAt, time - CLOCK_ERROR) >= lowSince + lowFor) return true;
   return time - lastReading >= Math.floor(maxGap / 2);
 }

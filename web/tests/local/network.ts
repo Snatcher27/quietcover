@@ -22,6 +22,7 @@ export const DEPLOYMENT = {
   token: deployed(1n),
   quietCover: deployed(2n),
   demoFeed: deployed(3n),
+  publicDemoFeed: deployed(4n),
   chainlinkSource: '0x0000000000000000000000000000000000000001',
 };
 
@@ -39,5 +40,6 @@ export const GAS = {
   cancel: 200_000n,
   reveal: 2_000_000n,
   collect: 5_000_000n,
+  drop: 80_000n,
 } as const;
 export const GAS_PRICE = 100_000_000n;
