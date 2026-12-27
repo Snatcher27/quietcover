@@ -22,7 +22,7 @@ contract QuietCoverHarness is QuietCover {
         return [round.fill, round.coverFilled, round.premiumsKept];
     }
 
-    /// @dev Reaches the phases that no function of QuietCover leads to yet.
+    /// @dev Reaches any phase directly, including Settled, which no function of QuietCover leads to yet.
     function setPhase(uint256 id, Phase phase) external onlyOwner {
         _rounds[id].phase = phase;
     }

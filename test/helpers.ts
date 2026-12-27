@@ -81,8 +81,7 @@ export async function deployCover() {
 
 /** Terms of a round that closes in an hour and expires an hour later. */
 export async function roundTerms(source: Address) {
-  const publicClient = await viem.getPublicClient();
-  const now = Number((await publicClient.getBlock()).timestamp);
+  const now = await chainTime();
   return {
     coin: 'USDT',
     triggerPrice8: 97_000_000n,
@@ -177,4 +176,10 @@ export async function finishClosing(cover: Cover, id: bigint): Promise<Hex> {
 /** Makes the next transaction's block carry exactly `timestamp`. */
 export async function setNextBlockTime(timestamp: number): Promise<void> {
   await networkHelpers.time.setNextBlockTimestamp(timestamp);
+}
+
+/** The latest block's time. */
+export async function chainTime(): Promise<number> {
+  const publicClient = await viem.getPublicClient();
+  return Number((await publicClient.getBlock()).timestamp);
 }

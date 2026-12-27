@@ -6,24 +6,24 @@ import { fileURLToPath } from 'node:url';
 // solc comes from npm so that compiling needs no download from binaries.soliditylang.org.
 const solcPath = fileURLToPath(import.meta.resolve('solc/soljson.js'));
 
+// Tests use the same optimiser as deployment: without it QuietCover is over the contract size limit.
+const compiler = {
+  version: '0.8.27',
+  path: solcPath,
+  settings: {
+    optimizer: {
+      enabled: true,
+      runs: 200,
+    },
+  },
+};
+
 export default defineConfig({
   plugins: [hardhatToolboxViemPlugin, fhevmPlugin],
   solidity: {
     profiles: {
-      default: {
-        version: '0.8.27',
-        path: solcPath,
-      },
-      production: {
-        version: '0.8.27',
-        path: solcPath,
-        settings: {
-          optimizer: {
-            enabled: true,
-            runs: 200,
-          },
-        },
-      },
+      default: compiler,
+      production: compiler,
     },
   },
   networks: {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { zeroHash } from 'viem';
+import { zeroAddress, zeroHash } from 'viem';
 
 import {
   assertUnreadable,
@@ -312,6 +312,12 @@ void describe('QuietCover rounds and joining', async function () {
       assert.equal(await cover.read.roundCount(), 2n);
     });
 
+    void it('accepts 3 sources and a smallest premium of exactly one unit', async () => {
+      await cover.write.createRound([
+        { ...(await roundTerms(source)), minAmount: 50n, sources: [source, bob, carol], maxAges: [1, 1, 1] },
+      ]);
+    });
+
     void it('accepts the largest allowed values', async () => {
       await cover.write.createRound([
         { ...(await roundTerms(source)), maxAmount: 2n ** 46n, maxParticipants: 8, rateBps: 1_000 },
@@ -328,18 +334,39 @@ void describe('QuietCover rounds and joining', async function () {
 
     type Terms = Awaited<ReturnType<typeof roundTerms>>;
     type ErrorName =
-      'InvalidAmounts' | 'InvalidRate' | 'InvalidSchedule' | 'InvalidSources' | 'PoolTooLarge' | 'TooFewParticipants';
+      | 'InvalidAmounts'
+      | 'InvalidRate'
+      | 'InvalidSchedule'
+      | 'InvalidSources'
+      | 'InvalidTrigger'
+      | 'PoolTooLarge'
+      | 'TooFewParticipants';
+    const fourSources = others.slice(0, 4);
     const invalid: [string, (terms: Terms) => Partial<Terms>, ErrorName][] = [
       ['amounts could overflow', () => ({ maxAmount: 2n ** 46n + 1n, maxParticipants: 8 }), 'PoolTooLarge'],
       ['the rate is over 1,000 bps', () => ({ rateBps: 1_001 }), 'InvalidRate'],
       ['the rate is zero', () => ({ rateBps: 0 }), 'InvalidRate'],
       ['the minimum is zero', () => ({ minAmount: 0n }), 'InvalidAmounts'],
-      ['the minimum is above the maximum', () => ({ minAmount: 2n, maxAmount: 1n }), 'InvalidAmounts'],
+      ['the minimum is above the maximum', () => ({ minAmount: UNIT + 1n, maxAmount: UNIT }), 'InvalidAmounts'],
+      // 2% of 49 units is less than one unit.
+      ['the smallest premium is below one unit', () => ({ minAmount: 49n }), 'InvalidAmounts'],
+      ['the trigger is zero', () => ({ triggerPrice8: 0n }), 'InvalidTrigger'],
+      ['the price need not stay low for any time', () => ({ lowFor: 0 }), 'InvalidSchedule'],
+      ['no gap between readings is allowed', () => ({ maxGap: 0 }), 'InvalidSchedule'],
       ['there are fewer than 6 participants', () => ({ maxParticipants: 5 }), 'TooFewParticipants'],
       ['expiry is not after cutoff', (t) => ({ expiry: t.cutoff }), 'InvalidSchedule'],
       ['the cutoff has passed', () => ({ cutoff: 1 }), 'InvalidSchedule'],
       ['there are no sources', () => ({ sources: [], maxAges: [] }), 'InvalidSources'],
       ['a source has no age limit', () => ({ maxAges: [] }), 'InvalidSources'],
+      ['there is an age limit without a source', (t) => ({ maxAges: [...t.maxAges, 300] }), 'InvalidSources'],
+      ['an age limit is zero', () => ({ maxAges: [0] }), 'InvalidSources'],
+      ['a source is the zero address', () => ({ sources: [zeroAddress] }), 'InvalidSources'],
+      [
+        'a source appears twice',
+        (t) => ({ sources: [t.sources[0], t.sources[0]], maxAges: [300, 300] }),
+        'InvalidSources',
+      ],
+      ['there are 4 sources', () => ({ sources: fourSources, maxAges: [300, 300, 300, 300] }), 'InvalidSources'],
     ];
     for (const [name, change, error] of invalid) {
       void it(`reverts when ${name}`, async () => {

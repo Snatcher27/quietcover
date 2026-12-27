@@ -21,7 +21,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     }
 
     /// @notice The public terms of a round. They never change once the round exists.
-    /// @dev `maxAges[i]` is how old, in seconds, the price of `sources[i]` may be.
+    /// @dev `maxAges[i]` is how old, in seconds, the price of `sources[i]` may be. A round triggers
+    /// when readings stay at or below `triggerPrice8` for `lowFor` seconds, with no more than
+    /// `maxGap` seconds between one reading and the next.
     struct Terms {
         string coin;
         uint64 triggerPrice8;
@@ -80,6 +82,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     uint64 private constant FULL_FILL = uint64(1) << EncryptedRatio.BITS;
     /// @dev How long after expiry a round that has not finished closing can be cancelled.
     uint256 private constant STUCK_AFTER = 7 days;
+    uint256 private constant MAX_SOURCES = 3;
+    /// @dev How far ahead of the block a price's time may be, as publishers' clocks differ.
+    uint256 private constant MAX_AHEAD = 60;
 
     /// @notice The confidential token that rounds are paid in.
     IERC7984 public immutable token;
@@ -91,6 +96,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     event RoundCreated(uint256 indexed id);
     event Joined(uint256 indexed id, address indexed who);
     event PhaseChanged(uint256 indexed id, Phase phase);
+    event Reading(uint256 indexed id, bool low, uint40 lowSince);
 
     error UnknownRound(uint256 id);
     error InvalidRate();
@@ -99,6 +105,10 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     error PoolTooLarge();
     error InvalidSchedule();
     error InvalidSources();
+    error InvalidTrigger();
+    error InvalidPrice(IPriceSource source);
+    error StalePrice(IPriceSource source);
+    error RoundExpired();
     error JoiningClosed();
     error AlreadyJoined();
     error RoundFull();
@@ -116,13 +126,18 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     }
 
     /// @notice Opens a new round for joining. Round ids start at 0.
+    /// @dev The smallest cover must have a premium of at least one unit before rounding up, so that
+    /// rounding cannot make a premium a large part of its cover.
     function createRound(Terms calldata t) external onlyOwner returns (uint256 id) {
         if (t.rateBps == 0 || t.rateBps > MAX_RATE_BPS) revert InvalidRate();
         if (t.minAmount == 0 || t.minAmount > t.maxAmount) revert InvalidAmounts();
+        if (uint256(t.minAmount) * t.rateBps < BPS) revert InvalidAmounts();
         if (t.maxParticipants < 2 * MIN_PER_SIDE) revert TooFewParticipants();
         if (uint256(t.maxAmount) * t.maxParticipants > MAX_POOL) revert PoolTooLarge();
         if (t.cutoff <= block.timestamp || t.expiry <= t.cutoff) revert InvalidSchedule();
-        if (t.sources.length == 0 || t.sources.length != t.maxAges.length) revert InvalidSources();
+        if (t.lowFor == 0 || t.maxGap == 0) revert InvalidSchedule();
+        if (t.triggerPrice8 == 0) revert InvalidTrigger();
+        _checkSources(t.sources, t.maxAges);
 
         id = roundCount++;
         Round storage round = _rounds[id];
@@ -227,6 +242,35 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         _setPhase(id, round, Phase.Cancelled);
     }
 
+    /// @notice Reads the price of an active round before expiry. Anyone may call it. The reading is
+    /// low only if every source is at or below the trigger. Low readings start a timer, and the
+    /// round triggers once it has run for `lowFor`. A reading above the trigger clears the timer,
+    /// and a gap longer than `maxGap` since the last reading restarts it.
+    /// @dev Reverts, changing nothing, if any source has no valid and fresh price.
+    function observe(uint256 id) external exists(id) {
+        Round storage round = _rounds[id];
+        if (round.phase != Phase.Active) revert WrongPhase();
+        if (block.timestamp >= round.terms.expiry) revert RoundExpired();
+
+        bool low = _isLow(round.terms);
+        uint40 time = uint40(block.timestamp);
+        bool trigger;
+        if (!low) {
+            round.lowSince = 0;
+        } else if (round.lowSince == 0 || time - round.lastReading > round.terms.maxGap) {
+            round.lowSince = time;
+        } else {
+            trigger = time - round.lowSince >= round.terms.lowFor;
+        }
+        round.lastReading = time;
+        emit Reading(id, low, round.lowSince);
+
+        if (trigger) {
+            round.triggered = true;
+            _setPhase(id, round, Phase.Triggered);
+        }
+    }
+
     /// @notice Works out how much cover the caller got, and lets only the caller decrypt it. An
     /// investor gets zero. Read the result with `filledCover`.
     function revealMyCover(uint256 id) external exists(id) {
@@ -275,6 +319,31 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     ) external view exists(id) returns (euint64 paid, euint64 cover, euint64 deposit, bool joined, bool collected) {
         Position storage position = _positions[id][who];
         return (position.paid, position.cover, position.deposit, position.joined, position.collected);
+    }
+
+    /// @dev One to MAX_SOURCES different sources, each with an age limit.
+    function _checkSources(IPriceSource[] calldata sources, uint32[] calldata maxAges) private pure {
+        uint256 count = sources.length;
+        if (count == 0 || count > MAX_SOURCES || count != maxAges.length) revert InvalidSources();
+        for (uint256 i = 0; i < count; i++) {
+            if (address(sources[i]) == address(0) || maxAges[i] == 0) revert InvalidSources();
+            for (uint256 j = 0; j < i; j++) {
+                if (sources[j] == sources[i]) revert InvalidSources();
+            }
+        }
+    }
+
+    /// @dev True if every source is at or below the trigger. Every source is checked, so one that
+    /// is already above the trigger does not hide another that is broken.
+    function _isLow(Terms storage terms) private view returns (bool low) {
+        low = true;
+        for (uint256 i = 0; i < terms.sources.length; i++) {
+            IPriceSource source = terms.sources[i];
+            (uint256 price8, uint256 updatedAt) = source.read();
+            if (price8 == 0 || updatedAt == 0 || updatedAt > block.timestamp + MAX_AHEAD) revert InvalidPrice(source);
+            if (block.timestamp > updatedAt && block.timestamp - updatedAt > terms.maxAges[i]) revert StalePrice(source);
+            if (price8 > terms.triggerPrice8) low = false;
+        }
     }
 
     /// @dev Returns `amount` and true if it is within the round's limits, else zero and false.
