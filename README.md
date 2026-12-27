@@ -31,9 +31,14 @@ nobody has to trust an operator's word that the cover is backed.
 
 The box is on the first page and shows only what is possible right now. Without it, no such round is open.
 
-**tBNB** pays the network fees. [QuickNode's faucet](https://faucet.quicknode.com/bnb/testnet) states that it needs no
-account and no mainnet balance. [BNB Chain's own](https://www.bnbchain.org/en/testnet-faucet) asks for 0.002 BNB on
-mainnet. We have not claimed from either, and could not confirm how much they give. The test USDC is free, on the site.
+**Public view needs no wallet at all.** To join a round you need **tBNB**, which pays the network fees. The web faucets of
+[QuickNode](https://faucet.quicknode.com/binance-smart-chain/bnb-testnet) and
+[BNB Chain](https://www.bnbchain.org/en/testnet-faucet) both ask for a small mainnet balance in the wallet that claims
+(BNB Chain: 0.002 BNB). BNB Chain also has a Telegram bot, named in
+[its documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/), and
+[its blog](https://www.bnbchain.org/en/blog/bnb-agent-studio-v3-turnkey-joins-as-a-wallet-option) says that the bot needs
+no mainnet balance. We read these terms in search results: we could not open the pages to check today's terms, and have not
+claimed from any of the three. The test USDC is free, on the site.
 
 **The whole path:**
 

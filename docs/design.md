@@ -215,7 +215,7 @@ counts again at every reading.
   contract on chain 97.
 - Two full rounds with seven wallets, one with a payout and one without: see [measurements.md](measurements.md).
 - cUSDCMock moves nothing, and does not revert, when a wallet has too little money.
-- Chainlink's USDT/USD feed on testnet: over 200 publications up to 26 December 2026, the longest wait was 86,487 seconds.
+- Chainlink's USDT/USD feed on testnet: over the last 200 publications, 19 July to 26 December 2026, the longest wait was 86,487 seconds.
 - Pyth's contract on testnet held a price from July 2026, and fetching a fresh one needed an API key (27 December 2026).
 
 ## Testing
