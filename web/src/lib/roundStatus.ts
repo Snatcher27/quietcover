@@ -149,6 +149,9 @@ export function timerText(round: Round, now: number): string {
   if (readAt - lastReading > maxGap) {
     return 'Interrupted: checks came too far apart, so the next low one starts it again.';
   }
-  const low = Math.min(now - lowSince, lowFor);
-  return `Running: low for ${formatDuration(low)} of the ${formatDuration(lowFor)} needed.`;
+  if (lastReading === lowSince) {
+    return `Running: it started at the last check, and needs ${formatDuration(lowFor)}.`;
+  }
+  const low = formatDuration(lastReading - lowSince);
+  return `Running: low for ${low} of the ${formatDuration(lowFor)} needed, at the last check.`;
 }

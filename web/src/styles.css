@@ -148,7 +148,8 @@ main:focus {
 .button--quiet:hover {
   color: var(--paper);
 }
-.button:disabled {
+.button:disabled,
+.button[aria-disabled='true'] {
   color: var(--ink-soft);
   background: var(--desk);
   border-color: var(--line);
@@ -448,7 +449,17 @@ details .slip {
 }
 .steps [aria-current] {
   color: var(--ink);
+  padding-top: 7px;
+  border-top-width: 6px;
   border-color: var(--blue);
+}
+.steps__now {
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 0.85rem;
+  color: var(--paper);
+  background: var(--blue);
+  border-radius: 99px;
 }
 .aside {
   display: grid;

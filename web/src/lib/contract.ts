@@ -1,5 +1,5 @@
-// Reading the contract. Every value shown together comes from one block, and nothing shown is ever
-// replaced by something older.
+// Reading the contract. Each `readAtOrAfter` is answered from one block. The rounds take one such read
+// and their prices the next, which is at least as new. Nothing shown is replaced by something older.
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import {
@@ -78,10 +78,10 @@ export async function fetchRounds(client: PublicClient, minBlock: bigint): Promi
     ids.map((id) => ({ ...quietCover, functionName: 'getRound', args: [BigInt(id)] }) as const),
     counted.block,
   );
-  const raw = found.results.map((answer, id) => {
-    if (answer.status !== 'success') throw answer.error;
-    return { id, values: answer.result };
-  });
+  const raw = found.results.flatMap((answer, id) =>
+    answer.status === 'success' ? [{ id, values: answer.result }] : [],
+  );
+  const unread = ids.filter((id) => found.results[id]?.status !== 'success');
 
   const addresses = [...new Set(raw.flatMap(({ values: [terms] }) => terms.sources))];
   const prices = await readAtOrAfter(
@@ -122,7 +122,7 @@ export async function fetchRounds(client: PublicClient, minBlock: bigint): Promi
       sources: sources.map((address, i) => source(address, maxAges[i] ?? 0)),
     };
   });
-  return { block: found.block, time: prices.time, rounds };
+  return { block: found.block, time: prices.time, rounds, unread };
 }
 
 export interface Snapshot {
@@ -131,6 +131,8 @@ export interface Snapshot {
   /** Seconds to add to this device's clock to get the chain's time. */
   offset: number;
   rounds: Round[];
+  /** The ids of rounds that could not be read. */
+  unread: number[];
 }
 
 export const keepNewer = (shown: Snapshot | undefined, fetched: Snapshot) =>

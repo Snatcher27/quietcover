@@ -5,8 +5,22 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
 import { formatPrice } from '../lib/format';
 
-export function Button({ quiet, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { quiet?: boolean }) {
-  return <button type="button" {...props} className={`button${quiet ? ' button--quiet' : ''}`} />;
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  quiet?: boolean;
+  /** Waiting for something it started. It does nothing, but keeps the keyboard focus. */
+  busy?: boolean;
+}
+
+export function Button({ quiet, busy, onClick, ...props }: ButtonProps) {
+  return (
+    <button
+      type="button"
+      {...props}
+      aria-disabled={busy}
+      onClick={busy ? undefined : onClick}
+      className={`button${quiet ? ' button--quiet' : ''}`}
+    />
+  );
 }
 
 /** An envelope, lined with one of three tints. Put `Window`s and `Sealed` values in it. */

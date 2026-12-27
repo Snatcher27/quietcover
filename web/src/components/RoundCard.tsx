@@ -20,7 +20,7 @@ import { DemoBadge, Envelope, Price, Sealed, Window } from './ui';
 
 function sourceName({ address, demo }: PriceSource): string {
   if (address === ADDRESSES.chainlinkSource) return 'Chainlink';
-  return demo ? 'A demo price, set by hand' : shortAddress(address);
+  return demo ? 'a demo price, set by hand' : shortAddress(address);
 }
 
 const HEALTH = { fresh: 'Fresh.', stale: 'Out of date.', broken: 'Not usable.' };
@@ -92,7 +92,10 @@ function Steps({ round, now }: { round: Round; now: number }) {
     <ol className="steps">
       {STEPS.map(({ step, label }) => (
         <li key={step} aria-current={step === current ? 'step' : undefined}>
-          <strong>{label}</strong>
+          <strong>
+            {label}
+            {step === current && <span className="steps__now">Now</span>}
+          </strong>
           <span>{when[step]}</span>
         </li>
       ))}
@@ -226,7 +229,12 @@ export function RoundCard({ round, now, actions }: RoundCardProps) {
       <div className="aside">
         <Window className="prices">
           {round.sources.map((source) => (
-            <SourcePrice key={source.address} source={source} coin={round.coin} needed />
+            <SourcePrice
+              key={source.address}
+              source={source}
+              coin={round.coin}
+              needed={round.phase === Phase.Active && now < round.expiry}
+            />
           ))}
           <p className="fine">{sourceNote(round)}</p>
           <Timer round={round} now={now} />

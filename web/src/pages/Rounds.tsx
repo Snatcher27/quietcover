@@ -46,11 +46,11 @@ function RoundList({ snapshot, failing }: { snapshot: Snapshot; failing: boolean
   const chainNow = useChainNow(snapshot.offset);
   const now = failing ? snapshot.time : chainNow;
   const [showAll, setShowAll] = useState(false);
-  const { rounds: all } = snapshot;
-  if (all.length === 0) {
+  const { rounds: all, unread } = snapshot;
+  if (all.length + unread.length === 0) {
     return <p className="empty">There are no rounds yet. The first one will appear here as soon as it is created.</p>;
   }
-  return GROUPS.map((title, index) => {
+  const groups = GROUPS.map((title, index) => {
     const rounds = all.filter((round) => groupOf(round, now) === title).sort(byInterest);
     const shown = title === 'Finished' && !showAll ? rounds.slice(0, FINISHED_SHOWN) : rounds;
     const hidden = rounds.length - shown.length;
@@ -75,13 +75,24 @@ function RoundList({ snapshot, failing }: { snapshot: Snapshot; failing: boolean
       </section>
     );
   });
+  return (
+    <>
+      {groups}
+      {unread.length > 0 && (
+        <p className="empty">
+          {unread.length === 1 ? 'Round' : 'Rounds'} {unread.join(', ')} could not be read just now.
+        </p>
+      )}
+    </>
+  );
 }
 
 export function Rounds() {
-  const { data, error, isFetching, refetch } = useRounds();
-  const failing = error !== null;
+  const { data, error, errorUpdateCount, isFetching, refetch } = useRounds();
+  // Trying again clears the error, but the message must stay until there is an answer.
+  const failing = error !== null || (!data && errorUpdateCount > 0);
   const retry = (
-    <Button disabled={isFetching} onClick={() => void refetch()}>
+    <Button busy={isFetching} onClick={() => void refetch()}>
       {isFetching ? 'Trying again' : 'Try again'}
     </Button>
   );
@@ -169,23 +180,25 @@ function HowItWorks() {
         <li>
           <h3>Check</h3>
           <p>
-            A round needs at least 3 buyers and 3 investors, or everyone gets back what they paid. If buyers ask for
-            more cover than investors can pay, each gets the same share of what they asked for, and the unused premium
-            back.
+            A round needs at least 3 buyers and 3 investors, and enough time left for cover to run. If not, it is
+            cancelled and everyone gets back what they paid. If buyers ask for more cover than investors can pay, each
+            gets the same share of what they asked for, and the unused premium back.
           </p>
         </li>
         <li>
           <h3>Cover runs</h3>
           <p>
             The price is checked again and again. If it stays at or below the trigger for the full time, the round pays
-            out. That full time must pass before cover ends. One check back above the trigger restarts the timer.
+            out. That full time must pass before cover ends. A check above the trigger, or too long between two checks,
+            restarts the timer.
           </p>
         </li>
         <li>
           <h3>Collect</h3>
           <p>
             After a payout, buyers receive their cover and investors share what is left. Without one, investors get
-            their money back plus the premiums. Money stays locked until then.
+            their money back plus the premiums. Your money is locked until the round is finished or cancelled. If the
+            check never completes, anyone can cancel the round 7 days after cover was due to end.
           </p>
         </li>
       </ol>

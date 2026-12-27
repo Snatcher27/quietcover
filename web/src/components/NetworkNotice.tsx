@@ -16,7 +16,7 @@ export function NetworkNotice() {
         title="Your wallet is on a different network"
         action={
           <Button
-            disabled={isPending}
+            busy={isPending}
             onClick={() => {
               switchChain({
                 chainId: CHAIN.id,

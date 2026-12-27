@@ -89,6 +89,13 @@ test('fetchRounds copes with a contract that has no rounds yet', async () => {
   expect((await fetchRounds(client, 0n)).rounds).toEqual([]);
 });
 
+test('fetchRounds leaves out a round that cannot be read, and says which', async () => {
+  state.rounds[0] = undefined;
+  const { rounds, unread } = await fetchRounds(client, 0n);
+  expect(rounds.map(({ id }) => id)).toEqual([1]);
+  expect(unread).toEqual([0]);
+});
+
 test('fetchRounds keeps a round whose price source fails, without a price', async () => {
   state.prices[SOURCES.chainlink] = undefined;
   const { rounds } = await fetchRounds(client, 0n);
@@ -96,7 +103,7 @@ test('fetchRounds keeps a round whose price source fails, without a price', asyn
   expect(rounds[1]!.sources[0]!.price8).toBe(99_000_000n);
 });
 
-const snapshot = (block: bigint, offset = 0): Snapshot => ({ block, time: 0, offset, rounds: [] });
+const snapshot = (block: bigint, offset = 0): Snapshot => ({ block, time: 0, offset, rounds: [], unread: [] });
 
 test('keepNewer never replaces what is shown with an earlier block', () => {
   expect(keepNewer(snapshot(10n), snapshot(9n)).block).toBe(10n);

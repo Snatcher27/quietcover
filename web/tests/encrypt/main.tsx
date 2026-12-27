@@ -1,6 +1,7 @@
-// A page only for tests/encrypt.live.spec.ts, never part of the site. It encrypts one join, a side
+// A page only for tests/live.spec.ts, never part of the site. It encrypts one join, a side
 // and an amount, for the live contract and an address made up on the spot. It sends no transaction.
 import { useEncrypt } from '@zama-fhe/react-sdk';
+import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts';
 
@@ -24,7 +25,9 @@ function Check() {
     });
     return { ...result, seconds: (performance.now() - started) / 1000, isolated: crossOriginIsolated };
   };
-  (window as unknown as { encryptJoin: typeof run }).encryptJoin = run;
+  useEffect(() => {
+    Object.assign(window, { encryptJoin: run });
+  });
   return <p>Ready</p>;
 }
 

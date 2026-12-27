@@ -112,7 +112,9 @@ for (const width of [1280, 390]) {
     const demo = round(page, 1);
     await expect(demo).toContainText('Cover is running');
     await expect(demo.locator('.price')).toHaveText('$0.95Demo price');
-    await expect(demo).toContainText(/Running: low for 1 minute 4\d seconds of the 10 minutes needed\./);
+    await expect(demo).toContainText(
+      'Running: low for 1 minute 30 seconds of the 10 minutes needed, at the last check.',
+    );
     await expect(demo.getByText('Sealed', { exact: true })).toHaveCount(2);
 
     const [content, view] = await page.evaluate(
@@ -126,6 +128,22 @@ test('nodes that never answer lead to a retry message within 20 seconds', async 
   await page.route(/bsc-testnet/, () => undefined);
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('The rounds could not be loaded', { timeout: 20_000 });
+});
+
+test('retrying after a failed first load keeps the message and the focus until there is an answer', async ({
+  page,
+}) => {
+  const down = { now: true };
+  await mock(page, chain(), down);
+  await page.goto('/');
+  const button = page.getByRole('alert').getByRole('button');
+  await expect(button).toHaveText('Try again');
+  await page.unrouteAll();
+  await page.route(/bsc-testnet/, () => undefined);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveText('Trying again');
+  await expect(button).toBeFocused();
 });
 
 test('a failed RPC shows a retry message, and trying again loads the rounds', async ({ page }) => {
@@ -230,6 +248,8 @@ test('a stale and a broken price say so, and older finished rounds wait behind a
   await page.goto('/');
   await expect(round(page, 0)).toContainText('Out of date. Updated 1 day 6 hours ago. The limit is 1 day 2 hours');
   await expect(round(page, 1)).toContainText('No price');
+  // Only a running round is checked, so only there does a bad price block anything.
+  await expect(round(page, 0)).not.toContainText('cannot be checked');
   await expect(round(page, 1)).toContainText('cannot be checked');
   await expect(round(page, 1)).toContainText('Not usable.');
   await expect(page.getByRole('article')).toHaveCount(5);
@@ -241,6 +261,15 @@ test('a stale and a broken price say so, and older finished rounds wait behind a
   await expect(round(page, 6).getByText('Wallets joined')).toBeVisible();
   await page.getByRole('button', { name: 'Show 2 older rounds' }).click();
   await expect(page.getByRole('article')).toHaveCount(7);
+});
+
+test('a round that cannot be read is named, and the others are shown', async ({ page }) => {
+  const state = chain();
+  state.rounds = [undefined, demoRound];
+  await mock(page, state);
+  await page.goto('/');
+  await expect(round(page, 1)).toBeVisible();
+  await expect(page.getByText('Round 0 could not be read just now.')).toBeVisible();
 });
 
 test('without a wallet installed, connecting explains what to do', async ({ page }) => {

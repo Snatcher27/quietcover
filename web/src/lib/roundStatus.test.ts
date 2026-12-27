@@ -119,7 +119,10 @@ test('timerText says whether the low-price timer is running, as far as the check
   expect(timerText(round({ ...active, lastReading: 0 }), now)).toBe('Not running. No price has been checked yet.');
   expect(timerText(round(active), now)).toBe('Not running. The last check was above $0.97.');
   expect(timerText(round({ ...active, lowSince: 14_700 }), now)).toBe(
-    'Running: low for 6 minutes 50 seconds of the 10 minutes needed.',
+    'Running: low for 5 minutes of the 10 minutes needed, at the last check.',
+  );
+  expect(timerText(round({ ...active, lowSince: 15_000 }), now)).toBe(
+    'Running: it started at the last check, and needs 10 minutes.',
   );
   // A gap longer than maxGap makes the next low check start again. The clock alone cannot show one.
   const quiet = { ...active, lowSince: 14_700 };

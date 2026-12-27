@@ -18,6 +18,7 @@ export function WalletButton() {
   const wallets = useWallets();
   const connectors = useConnectors();
   const { address, isConnected, isReconnecting } = useConnection();
+  const account = isConnected ? address : undefined;
   const { mutate: connect, isPending, error, reset } = useConnect();
   const { mutate: disconnect } = useDisconnect();
   const close = () => dialog.current?.close();
@@ -25,25 +26,25 @@ export function WalletButton() {
   return (
     <>
       <Button
-        quiet={isConnected}
+        quiet={account !== undefined}
         disabled={isReconnecting}
         aria-haspopup="dialog"
-        aria-label={isConnected ? `Your wallet, ${shortAddress(address!)}` : undefined}
+        aria-label={account ? `Your wallet, ${shortAddress(account)}` : undefined}
         onClick={() => {
           reset();
           dialog.current?.showModal();
         }}
       >
-        {isConnected ? shortAddress(address!) : isReconnecting ? 'Reconnecting' : 'Connect wallet'}
+        {account ? shortAddress(account) : isReconnecting ? 'Reconnecting' : 'Connect wallet'}
       </Button>
 
       <dialog ref={dialog} className="dialog" aria-labelledby="wallet-title">
-        {isConnected ? (
+        {account ? (
           <>
             <h2 id="wallet-title">Your wallet</h2>
-            <p className="address">{address}</p>
+            <p className="address">{account}</p>
             <p>
-              <a href={explorerUrl(address!)}>See it on BscScan</a>
+              <a href={explorerUrl(account)}>See it on BscScan</a>
             </p>
             <Button
               onClick={() => {
@@ -62,7 +63,7 @@ export function WalletButton() {
               {wallets.map(({ uid, name, icon }) => (
                 <li key={uid}>
                   <Button
-                    disabled={isPending}
+                    busy={isPending}
                     onClick={() => {
                       const connector = connectors.find((one) => one.uid === uid);
                       if (connector) connect({ connector }, { onSuccess: close });

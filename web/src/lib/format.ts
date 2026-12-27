@@ -8,7 +8,8 @@ const MAX_AMOUNT = 2n ** 64n - 1n;
 export function parseAmount(text: string): bigint | null {
   const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(text.trim());
   if (!match) return null;
-  const units = BigInt(match[1]!) * UNIT + BigInt((match[2] ?? '').padEnd(DECIMALS, '0'));
+  const [, whole = '', fraction = ''] = match;
+  const units = BigInt(whole) * UNIT + BigInt(fraction.padEnd(DECIMALS, '0'));
   return units <= MAX_AMOUNT ? units : null;
 }
 
