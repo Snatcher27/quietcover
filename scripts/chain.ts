@@ -1,9 +1,12 @@
 // What the scripts share: settings from the environment, contract artifacts, and the one way a
 // transaction is sent. Sending keeps a journal, so that a run that stops can be started again
-// without paying twice, and stops before the money spent would pass the cap.
+// without paying twice, and stops before the money spent would pass the cap. A live run holds the
+// lock of its account, so that no two runs send from it or write one journal at the same time.
 import type { ArtifactMap } from 'hardhat/types/artifacts';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { createHmac, randomUUID } from 'node:crypto';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { format } from 'prettier';
 import {
   createPublicClient,
@@ -39,10 +42,21 @@ export function requireEnv(name: string, env: Env = process.env): string {
 }
 
 /** The signing key, from the environment only. Errors never contain any part of it. */
-export function loadAccount(env: Env = process.env): PrivateKeyAccount {
+function loadKey(env: Env): Hex {
   const key = requireEnv('DEPLOYER_PRIVATE_KEY', env).trim().replace(/^0x/, '');
   if (!/^[0-9a-fA-F]{64}$/.test(key)) throw new Error('DEPLOYER_PRIVATE_KEY is not 64 hex characters');
-  return privateKeyToAccount(`0x${key}`);
+  return `0x${key}`;
+}
+
+export function loadAccount(env: Env = process.env): PrivateKeyAccount {
+  return privateKeyToAccount(loadKey(env));
+}
+
+/** A secret for the one use that `label` names. Only whoever holds the signing key can work it out. */
+export function derivedSecret(label: string, env: Env = process.env): Hex {
+  return `0x${createHmac('sha256', Buffer.from(loadKey(env).slice(2), 'hex'))
+    .update(label)
+    .digest('hex')}`;
 }
 
 /** The most that may be spent, in wei, over every run that shares a journal. */
@@ -110,6 +124,85 @@ export function describe(error: unknown): string {
 }
 
 export class SpendCapError extends Error {}
+
+export class LockHeldError extends Error {
+  override name = 'LockHeldError';
+}
+
+/** The exit code of a run that did nothing because another holds the lock: "try again later". */
+const LOCK_HELD_EXIT = 75;
+
+// The same for every run on a machine, whatever its TMPDIR says.
+const LOCK_DIRECTORY = process.platform === 'win32' ? tmpdir() : '/tmp';
+
+/** Whether the process that wrote `owner` into a lock file may still be running. */
+function alive(owner: string): boolean {
+  if (!/^\d+$/.test(owner)) return false;
+  try {
+    process.kill(Number(owner), 0);
+    return true;
+  } catch (error) {
+    // Another user's process cannot be signalled, but it is there.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Takes the lock called `name`, or throws `LockHeldError`, and returns what releases it. A lock
+ * whose process has died is taken over.
+ *
+ * The lock is the file with the highest number. It is taken by creating the next number, which only
+ * one process can do, and the highest file is never removed: so of any number of runs that find the
+ * same dead holder, one gets the lock.
+ */
+export function acquireLock(name: string, directory = LOCK_DIRECTORY): () => void {
+  const prefix = `${name}.lock.`;
+  const path = (n: number) => join(directory, `${prefix}${String(n)}`);
+  const numbers = () =>
+    readdirSync(directory)
+      .filter((file) => file.startsWith(prefix) && /^\d+$/.test(file.slice(prefix.length)))
+      .map((file) => Number(file.slice(prefix.length)));
+  const held = (owner: string, n: number) =>
+    new LockHeldError(
+      `another run (process ${owner}) holds the lock for this account. Nothing was done. ` +
+        `If there is no such run, remove ${path(n)}`,
+    );
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const top = Math.max(0, ...numbers());
+    if (top > 0) {
+      let owner: string;
+      try {
+        owner = readFileSync(path(top), 'utf8');
+      } catch {
+        continue;
+      }
+      if (alive(owner)) throw held(owner, top);
+    }
+    const mine = top + 1;
+    // Linked into place, so that nobody sees the file before it says who owns it.
+    const draft = join(directory, `${name}.${randomUUID()}`);
+    writeFileSync(draft, String(process.pid), { mode: 0o644 });
+    try {
+      linkSync(draft, path(mine));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw error;
+    } finally {
+      rmSync(draft);
+    }
+    // A run that was slow to act may have taken a number that others have long passed.
+    if (Math.max(...numbers()) > mine) {
+      rmSync(path(mine), { force: true });
+      continue;
+    }
+    for (const n of numbers()) if (n < mine) rmSync(path(n), { force: true });
+    return () => {
+      writeFileSync(path(mine), 'released');
+    };
+  }
+  throw new LockHeldError('other runs keep taking the lock for this account. Nothing was done.');
+}
 
 export interface Call {
   /** Absent for a contract deployment. */
@@ -440,6 +533,8 @@ export function createSender(options: SenderOptions) {
     },
     /** Spent and held so far, in wei. */
     spent: () => BigInt(journal.spent),
+    /** What the cap still allows, in wei. */
+    remaining: () => cap - BigInt(journal.spent),
     /** A value kept across runs. */
     note(key: string, value?: string): string | undefined {
       if (value !== undefined) {
@@ -462,10 +557,15 @@ export function createSender(options: SenderOptions) {
   };
 }
 
-/** The clients of a live run on BSC testnet, from the environment. */
+/**
+ * The clients of a live run on BSC testnet, from the environment. Takes the account's lock, which is
+ * held until the process ends.
+ */
 export function liveContext(journalPath: string, env: Env = process.env) {
   const account = loadAccount(env);
   const cap = spendCap(env);
+  // Before the journal is read: another run may be writing it.
+  process.on('exit', acquireLock(`quietcover-${String(BSC_TESTNET.chainId)}-${account.address.toLowerCase()}`));
   const publicClient: PublicClient = createPublicClient({
     chain: bscTestnet,
     transport: http(env.BSC_RPC ?? BSC_TESTNET.rpc),
@@ -488,7 +588,7 @@ export function cli(main: () => Promise<void>): void {
     .catch((error: unknown) => {
       const short = (error as { shortMessage?: string }).shortMessage;
       console.error(short ?? (error instanceof Error ? error.message : String(error)));
-      process.exitCode = 1;
+      process.exitCode = error instanceof LockHeldError ? LOCK_HELD_EXIT : 1;
     })
     // Written output is flushed before the process ends.
     .finally(() => process.stdout.write('', () => process.exit()));

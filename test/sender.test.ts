@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { parseEther } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { chainNow, createSender, loadAccount, spendCap } from '../scripts/chain.ts';
+import { chainNow, createSender, derivedSecret, loadAccount, spendCap } from '../scripts/chain.ts';
 import { newAccount, viem } from './helpers.js';
 
 const CHAIN = 31337;
@@ -295,6 +295,17 @@ void describe('sender', async function () {
     const { timestamp } = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
 
     assert.equal(await chainNow({ publicClient: client, sender: made }), Number(timestamp));
+  });
+
+  void it('derives a secret of its own for each label from the key', () => {
+    const env = { DEPLOYER_PRIVATE_KEY: generatePrivateKey() };
+    const one = derivedSecret('one', env);
+    assert.match(one, /^0x[0-9a-f]{64}$/);
+    assert.equal(derivedSecret('one', env), one);
+    assert.notEqual(derivedSecret('two', env), one);
+    assert.notEqual(derivedSecret('one', { DEPLOYER_PRIVATE_KEY: generatePrivateKey() }), one);
+    assert.ok(!env.DEPLOYER_PRIVATE_KEY.includes(one.slice(2)));
+    assert.throws(() => derivedSecret('one', {}), /DEPLOYER_PRIVATE_KEY is not set/);
   });
 
   void it('needs DEPLOYER_PRIVATE_KEY and MAX_SPEND_BNB, and never repeats a bad key', () => {

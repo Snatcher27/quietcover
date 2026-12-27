@@ -133,8 +133,11 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 - Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on `PublicDemoFeed`,
   including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds
   on the owner's `DemoPriceFeed`.
-- The 6 pre-joined wallets of a visitor round are ours. Their amounts stay private on-chain, but we know them, so
-  the round shows how the product works, not that strangers are in it.
+- The 6 pre-joined wallets of a visitor round are ours, so the round shows how the product works, not that
+  strangers are in it. Their amounts are unknown to outsiders, but we can work them out, and with our own returns
+  we can then work out a lone visitor's side and, closely, their amount. An outsider who joins the same round
+  learns from their own return something about the total of the others, which hidden random amounts blur but do
+  not remove.
 - A buyer need not own the insured coin.
 
 ## Parts
@@ -170,6 +173,16 @@ must follow its documented update interval. Demo rounds use a simulated price, l
 A visitor can therefore see a payout alone: `scripts/visitor.ts` opens a demo round already joined by 3 buyers
 and 3 investors from our test wallets, the visitor joins as the seventh, and after closing drops the price and
 takes readings until the round triggers (120 seconds low, readings at most 100 seconds apart).
+
+Each pre-joined buyer asks 100 to 600 and each investor gives 4,000 to 10,000, so a lone visitor is covered in
+full. The amounts are drawn with HMAC-SHA256 over chain, contract, round and seat, keyed by a secret derived from
+the deployer key: a resumed run finds the same ones, and nobody without the key can compute them. Money is wrapped
+in fixed sums, as wrapping is public.
+
+The scripts that send from the deployer account take one lock per account and chain on the machine they run on,
+so only one runs at a time (a second exits with code 75). `maintain` always serves existing rounds, and opens a
+new one only within a daily limit (8) and if the spending cap and the wallet cover it and all unfinished rounds.
+`MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each keep their own.
 
 The timer counts readings, not new publications: while a price is within its stale limit, the same publication
 counts again at every reading.

@@ -221,8 +221,10 @@ export interface WalletOptions extends Context {
 
 const DECRYPT_SECONDS = 60;
 
-/** The note of what a wallet held just before it joined a round. */
-const beforeJoin = (id: bigint, address: Address) => `balance of ${address} before joining round ${String(id)}`;
+interface JoinSteps {
+  fund?: (waiting: readonly Participant[]) => Promise<void>;
+  beforeSend?: (who: Participant) => Promise<void>;
+}
 
 /** What the test wallets do: hold private test money and join rounds. */
 export function testWallets(options: WalletOptions) {
@@ -266,15 +268,16 @@ export function testWallets(options: WalletOptions) {
     );
 
   /**
-   * Wraps test money for whoever lacks what joining takes, enough for `rounds` such joins, and
-   * makes the contract operator.
+   * Wraps test money for whoever lacks what joining takes, and makes the contract operator. With
+   * `rounds` above 1, a wallet that runs short is given that many times what joining takes, however
+   * much it still holds: what is wrapped is public, and then says nothing about what was spent.
    */
   async function prepare(waiting: readonly Participant[], rounds = 1n) {
     const wanted: { who: Participant; amount: bigint }[] = [];
     for (const who of waiting) {
       const target = who.role === 'short' ? SHORT_HOLDS : charge(who);
       const held = await balanceOf(who);
-      if (held < target) wanted.push({ who, amount: target * rounds - held });
+      if (held < target) wanted.push({ who, amount: rounds > 1n ? target * rounds : target - held });
     }
     const total = wanted.reduce((a, b) => a + b.amount, 0n);
     if (total > 0n) {
@@ -335,26 +338,32 @@ export function testWallets(options: WalletOptions) {
     return participants.filter((_, i) => !joined[i]);
   };
 
-  /** Joins whoever of `participants` has not, if the round is still open. */
-  async function joinRound(id: bigint, participants: readonly Participant[], rounds = 1n) {
+  /**
+   * Joins whoever of `participants` has not, if the round is still open. `fund` sees to their money
+   * first, and `beforeSend` is called just before each of them joins.
+   */
+  async function joinRound(
+    id: bigint,
+    participants: readonly Participant[],
+    { fund = prepare, beforeSend }: JoinSteps = {},
+  ) {
     const waiting = await missing(id, participants);
     if (waiting.length === 0) return;
     if ((await readRound(options, id)).phase !== PHASE.joining) return;
-    await prepare(waiting, rounds);
+    await fund(waiting);
     for (const who of waiting) {
       const { address } = who.account;
       const input = await sender.timed(`encrypt join of ${address}`, () =>
         zama.encryptJoin(cover, address, who.role !== 'investor', who.amount),
       );
-      // Noted now, so that the charge can be checked against the wallet itself.
-      sender.note(beforeJoin(id, address), String(await balanceOf(who)));
+      await beforeSend?.(who);
       const args = [id, input.side, input.amount, input.proof] as const;
       const data = encodeFunctionData({ abi: coverAbi, functionName: 'join', args });
       await send(`join round ${String(id)} as ${address}`, who.account, cover, data);
     }
   }
 
-  return { send, decrypt, balanceOf, prepare, position, missing, beforeJoin, joinRound };
+  return { send, decrypt, balanceOf, prepare, position, missing, joinRound };
 }
 
 export async function rehearse(options: RehearsalOptions): Promise<Report> {
@@ -374,7 +383,10 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
   await sender.recover();
 
   const wallets = testWallets({ ...options, cover, token, underlying });
-  const { send, decrypt, balanceOf, prepare, position, missing, beforeJoin, joinRound } = wallets;
+  const { send, decrypt, balanceOf, prepare, position, missing, joinRound } = wallets;
+
+  /** The note of what a wallet held just before it joined a round. */
+  const beforeJoin = (id: bigint, address: Address) => `balance of ${address} before joining round ${String(id)}`;
 
   const unusable = (id: bigint) => `round ${String(id)} is not to be used again`;
 
@@ -509,7 +521,12 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
     let result = sender.note(key);
     if (result === undefined) {
       const id = await roundFor(index);
-      await joinRound(id, participants);
+      // Noted now, so that the charge can be checked against the wallet itself.
+      await joinRound(id, participants, {
+        beforeSend: async (who) => {
+          sender.note(beforeJoin(id, who.account.address), String(await balanceOf(who)));
+        },
+      });
       await checkCharges(id);
       await drive(id, plan.triggers);
       const { triggered } = await readRound(context, id);

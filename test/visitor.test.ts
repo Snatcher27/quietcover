@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import type { Address } from 'viem';
+import { decodeFunctionData, keccak256, parseAbi, toHex, type Address, type Hex } from 'viem';
 
 import { deploy } from '../scripts/deploy.ts';
 import { keepOnce, PHASE, readRound } from '../scripts/keeper.ts';
 import { loadParticipants } from '../scripts/rehearsal.ts';
-import { maintain, visitorRound, type VisitorOptions } from '../scripts/visitor.ts';
+import { maintain, visitorAmounts, visitorRound, type VisitorOptions } from '../scripts/visitor.ts';
 import {
   chainTime,
   collect,
@@ -24,6 +24,12 @@ void describe('visitor rounds', async function () {
   const publicClient = await viem.getPublicClient();
   const visitor = (await viem.getWalletClients())[1].account.address;
   const transactions = (address: Address) => publicClient.getTransactionCount({ address });
+  const secret = keccak256(toHex('a secret of the test'));
+  const CHAIN_ID = 31337;
+
+  /** A gas price the test chain accepts, held still so that limits can be set against it. */
+  const price = 10n ** 10n;
+  const steady = { ...publicClient, getGasPrice: () => Promise.resolve(price) };
 
   /** A deployment, and everything `visitorRound` needs. */
   async function prepared() {
@@ -35,6 +41,7 @@ void describe('visitor rounds', async function () {
       zama,
       deployment,
       keysFile,
+      secret,
       ...change,
     });
     const cover = await viem.getContractAt('QuietCover', deployment.quietCover);
@@ -85,12 +92,13 @@ void describe('visitor rounds', async function () {
     const left = round.cutoff - (await chainTime());
     assert.ok(left > 3000 && left <= 3600, `${String(left)} s left to join`);
 
-    await visit(made, id, 1_000n * UNIT);
+    // The most one entry may ask: the others' capital always covers it.
+    await visit(made, id, 10_000n * UNIT);
     await increaseTime(3600);
     await keepOnce(made.keeper());
     assert.equal((await readRound(made.keeper(), id)).phase, PHASE.active);
     await made.cover.write.revealMyCover([id], { account: visitor });
-    assert.equal(await decryptFilledCover(made.cover, id, visitor), 1_000n * UNIT);
+    assert.equal(await decryptFilledCover(made.cover, id, visitor), 10_000n * UNIT);
 
     const feed = await viem.getContractAt('PublicDemoFeed', round.sources[0]);
     await feed.write.drop({ account: visitor });
@@ -101,7 +109,7 @@ void describe('visitor rounds', async function () {
     await keepOnce(made.keeper());
 
     assert.equal((await readRound(made.keeper(), id)).phase, PHASE.settled);
-    assert.equal((await collect(made.cover, id, visitor)).payout, 1_000n * UNIT);
+    assert.equal((await collect(made.cover, id, visitor)).payout, 10_000n * UNIT);
   });
 
   void it('takes the times to join and run from the options', async () => {
@@ -120,23 +128,79 @@ void describe('visitor rounds', async function () {
     assert.equal(await transactions(made.account.address), sent);
   });
 
-  void it('varies the amounts, and tops up no wallet that has enough private money', async () => {
+  const expected = (made: Awaited<ReturnType<typeof prepared>>, id: bigint) =>
+    visitorAmounts(secret, CHAIN_ID, made.cover.address, id);
+
+  void it('draws amounts that only the holder of the secret can work out', () => {
+    const cover = '0x1111111111111111111111111111111111111111';
+    const drawn = visitorAmounts(secret, 97, cover, 5n);
+    assert.deepEqual(visitorAmounts(secret, 97, cover, 5n), drawn);
+    for (const other of [
+      visitorAmounts(keccak256(secret), 97, cover, 5n),
+      visitorAmounts(secret, 31337, cover, 5n),
+      visitorAmounts(secret, 97, '0x2222222222222222222222222222222222222222', 5n),
+      visitorAmounts(secret, 97, cover, 6n),
+    ]) {
+      assert.ok(other.every((amount, seat) => amount !== drawn[seat]));
+    }
+    // Buyers 100 to 600, investors 4,000 to 10,000, to the smallest unit, over the whole range.
+    const many = Array.from({ length: 200 }, (_, id) => visitorAmounts(secret, 97, cover, BigInt(id)));
+    for (const [seat, low, high] of [
+      [0, 100n, 600n],
+      [1, 100n, 600n],
+      [2, 100n, 600n],
+      [3, 4_000n, 10_000n],
+      [4, 4_000n, 10_000n],
+      [5, 4_000n, 10_000n],
+    ] as const) {
+      const values = many.map((amounts) => amounts[seat]);
+      assert.ok(values.every((value) => value >= low * UNIT && value <= high * UNIT));
+      const span = (high - low) * UNIT;
+      assert.ok(values.some((value) => value < low * UNIT + span / 10n));
+      assert.ok(values.some((value) => value > high * UNIT - span / 10n));
+      assert.equal(new Set(values).size, values.length);
+      assert.ok(values.some((value) => value % UNIT !== 0n));
+    }
+  });
+
+  void it('joins with those amounts, and writes none of them down', async () => {
     const made = await prepared();
     const first = BigInt(await visitorRound(made.options()));
-    const wrapped = made.names().filter((name) => name.startsWith('wrap')).length;
-    assert.equal(wrapped, 6);
     const second = BigInt(await visitorRound(made.options()));
 
-    assert.notEqual(second, first);
-    assert.equal(made.names().filter((name) => /^(mint|approve|wrap|set operator)/.test(name)).length, 14);
-    const [a, b] = [await amounts(made, first), await amounts(made, second)];
-    assert.notDeepEqual(a, b);
-    const usual = [500n, 300n, 200n, 5_000n, 3_000n, 2_000n];
-    for (const amounts of [a, b]) {
-      for (const [i, amount] of amounts.entries()) {
-        assert.ok(amount * 10n >= usual[i] * UNIT * 9n && amount * 10n <= usual[i] * UNIT * 11n, String(amount));
-      }
+    const journal = JSON.parse(readFileSync(join(made.folder, 'visitor.json'), 'utf8')) as { notes: object };
+    const written = JSON.stringify([journal.notes, made.lines]);
+    for (const id of [first, second]) {
+      assert.deepEqual(await amounts(made, id), expected(made, id));
+      for (const amount of expected(made, id)) assert.ok(!written.includes(String(amount)));
     }
+    assert.ok(!written.includes(secret.slice(2)));
+  });
+
+  void it('tops wallets up by fixed sums, and none that has enough private money', async () => {
+    const made = await prepared();
+    await visitorRound(made.options());
+    await visitorRound(made.options());
+
+    assert.equal(made.names().filter((name) => /^(mint|approve|wrap|set operator)/.test(name)).length, 14);
+    // What is wrapped is public, so it must say nothing about any amount.
+    const log = (
+      JSON.parse(readFileSync(join(made.folder, 'visitor.json'), 'utf8')) as { log: { hash?: Hex; name: string }[] }
+    ).log;
+    const abi = parseAbi(['function wrap(address to, uint256 amount)']);
+    const wrapped = await Promise.all(
+      log
+        .filter((entry) => entry.name.startsWith('wrap'))
+        .map(async (entry) => {
+          const { input } = await publicClient.getTransaction({ hash: entry.hash ?? '0x' });
+          return decodeFunctionData({ abi, data: input }).args[1];
+        }),
+    );
+    // Ten rounds of the most a seat can take: a premium of 12, or 10,000 of capital.
+    assert.deepEqual(
+      wrapped,
+      [120n, 120n, 120n, 100_000n, 100_000n, 100_000n].map((value) => value * UNIT),
+    );
   });
 
   /** Fails the encryption of the join number `failing`, once. */
@@ -159,6 +223,7 @@ void describe('visitor rounds', async function () {
     assert.equal(paid.filter((name) => name.startsWith('create')).length, 1);
     assert.equal(paid.filter((name) => name.startsWith('join')).length, 6);
     assert.equal(new Set(paid).size, paid.length);
+    assert.deepEqual(await amounts(made, BigInt(id)), expected(made, BigInt(id)));
   });
 
   void it('leaves a round whose joining closed before it was filled, and opens another', async () => {
@@ -211,5 +276,56 @@ void describe('visitor rounds', async function () {
 
     await assert.rejects(maintain({ ...made.options({ zama: broken }), wanted: 1 }), /round 1/);
     assert.equal(await made.cover.read.roundCount(), 3n);
+  });
+
+  void it('opens no round it could not see through, but goes on serving those there are', async () => {
+    const made = await prepared();
+    const id = BigInt(await visitorRound(made.options()));
+    await increaseTime(3600);
+    const sent = await transactions(made.account.address);
+    const spent = made.context('visitor.json').sender.spent();
+    // Enough to close and finish what there is, far from enough for a new round and its upkeep.
+    const short = made.context('visitor.json', spent + 20_000_000n * price, steady);
+
+    await assert.rejects(maintain({ ...made.options(short), wanted: 1 }), /MAX_SPEND_BNB.*no new visitor round/);
+    assert.equal((await readRound(made.keeper(), id)).phase, PHASE.active);
+    assert.equal(await made.cover.read.roundCount(), 3n);
+    // Only the keeper's: close 1 and 2, finish 1 and 2, one reading.
+    assert.equal((await transactions(made.account.address)) - sent, 5);
+    await assert.rejects(visitorRound(made.options(short)), /no new visitor round/);
+    assert.equal(await made.cover.read.roundCount(), 3n);
+  });
+
+  void it('opens no round that the wallet could not pay to see through', async () => {
+    const made = await prepared();
+    const testClient = await viem.getTestClient();
+    await testClient.setBalance({ address: made.account.address, value: 20_000_000n * price });
+    const sent = await transactions(made.account.address);
+
+    const options = made.options(made.context('visitor.json', undefined, steady));
+    await assert.rejects(visitorRound(options), /wallet.*no new visitor round/);
+    assert.equal(await transactions(made.account.address), sent);
+  });
+
+  void it('opens no more rounds in a day than its limit', async () => {
+    const made = await prepared();
+    const run = () => maintain({ ...made.options({ daily: 2 }), wanted: 1 });
+    await run();
+    await increaseTime(3600);
+    await run();
+    await increaseTime(3600);
+
+    await assert.rejects(run(), /2 visitor rounds in the last 24 hours/);
+    assert.equal(await made.cover.read.roundCount(), 4n);
+    assert.equal((await readRound(made.keeper(), 3n)).phase, PHASE.active);
+    await increaseTime(24 * 3600);
+    await run();
+    assert.equal(await made.cover.read.roundCount(), 5n);
+  });
+
+  void it('has a daily limit without being told one', async () => {
+    const made = await prepared();
+    for (let opened = 0; opened < 8; opened++) await visitorRound(made.options());
+    await assert.rejects(visitorRound(made.options()), /8 visitor rounds in the last 24 hours/);
   });
 });

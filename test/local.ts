@@ -20,16 +20,16 @@ export async function localChain() {
   const folder = mkdtempSync(join(tmpdir(), 'quietcover-'));
   const account = await newAccount();
   const lines: string[] = [];
-  const context = (journal: string) => {
+  const context = (journal: string, cap = parseEther('5'), client = publicClient) => {
     const log = (line: string) => void lines.push(line);
     const sender = createSender({
-      publicClient,
+      publicClient: client,
       chainId: CHAIN,
-      cap: parseEther('5'),
+      cap,
       journalPath: join(folder, journal),
       log,
     });
-    return { account, publicClient, sender, log };
+    return { account, publicClient: client, sender, log };
   };
   const options = {
     path: join(folder, 'deployment.json'),
