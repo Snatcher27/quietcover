@@ -18,6 +18,7 @@ import { usePositions, type Position } from '../lib/positions';
 import { NOT_CHARGED, resultOf, type Stake } from '../lib/result';
 import { currentStep, isDemo, Phase, statusOf, type Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
+import { useFocusWhen } from '../lib/useFocusWhen';
 import { useOpen, type Opener } from '../lib/useOpen';
 import { useWalletState } from '../lib/walletState';
 
@@ -77,6 +78,7 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
   const [asked, setAsked] = useState<'all' | number>('all');
 
   const closed = (positions ?? []).flatMap(handlesOf).filter((handle) => opened[handle] === undefined);
+  const heading = useFocusWhen<HTMLHeadingElement>(positions !== undefined && closed.length === 0);
   const hasOpened = Object.keys(opened).length > 0;
 
   // Once the owner has opened their amounts, what comes later, such as a payout, opens by itself. It
@@ -135,10 +137,12 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
     <>
       <div className="window opener">
         <div className="opener__text">
-          <h2>{closed.length === 0 ? 'Your amounts are open' : 'Your amounts are sealed'}</h2>
+          <h2 ref={heading} tabIndex={-1}>
+            {closed.length === 0 ? 'Your amounts are open' : 'Your amounts are sealed'}
+          </h2>
           <p>
             {closed.length === 0
-              ? 'Only this page shows them. They are gone when you reload it, leave it, or switch account.'
+              ? 'They are in test USDC, and only this page shows them. They are gone when you reload it, leave it, or switch account.'
               : 'Sign once in your wallet to open them all, on this page only. It is not a transaction and costs nothing.'}
           </p>
         </div>
@@ -234,7 +238,7 @@ function whatNext(round: Round, now: number): string {
     case 'join':
       return `You are in the round. Joining closes in ${timeLeft(round.cutoff - now)}. Then the contract checks whether enough people joined.`;
     case 'check':
-      return `Joining is over. ${due ? 'The round waits for the step below.' : 'The contract checks whether enough people joined.'} If they did, cover starts. If not, you can take back what you paid.`;
+      return `Joining is over. ${due ? 'The step below helps to find out' : 'The contract is checking'} whether enough people joined. If they did, cover starts. If not, you can take back what you paid.`;
     case 'cover':
       return `Cover runs until ${formatTime(round.expiry)}, or until a payout. You have nothing to do now. Come back after that to collect.`;
     case 'settling':

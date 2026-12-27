@@ -51,6 +51,6 @@ test('the public view shows the seven wallets of round 2 as BNB testnet stores t
   expect(shown).toHaveLength(4);
   for (const reference of shown) expect(reference).toMatch(/^(?!0{64})[0-9a-f]{64}$/);
   expect(new Set(shown).size).toBe(4);
-  await expect(page.getByRole('table').first().getByText('Sealed', { exact: true })).toHaveCount(4);
+  await expect(page.getByRole('table').first().getByText('Sealed', { exact: true })).toHaveCount(5);
   expect(errors).toEqual([]);
 });

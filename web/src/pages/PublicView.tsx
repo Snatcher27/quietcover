@@ -14,6 +14,7 @@ import { formatAmount, formatTime } from '../lib/format';
 import { useRoundPositions, type Position } from '../lib/positions';
 import { NOT_CHARGED } from '../lib/result';
 import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
+import { useFocusWhen } from '../lib/useFocusWhen';
 import { useJoins } from '../lib/useJoins';
 import { useOpen } from '../lib/useOpen';
 import { shortAddress } from '../lib/wallet';
@@ -250,13 +251,20 @@ function Letter({ round, position, join, account, hasMine, pickMine }: LetterPro
   const isMine = who === account;
   const handles = [paid, cover, deposit, filled, payout].filter((handle) => handle !== null);
   const isOpen = isMine && handles.every((handle) => opened[handle] !== undefined);
+  const heading = useFocusWhen<HTMLSpanElement>(isOpen);
   const values = [opened[paid], opened[cover], opened[deposit]];
   const [paidValue, coverValue, depositValue] = isMine ? values : [];
 
   const inside = (value: ReactNode) => (value === undefined ? <Sealed /> : <span className="unsealed">{value}</span>);
   const amount = (handle: Hex) => {
     const value = isMine ? opened[handle] : undefined;
-    return inside(value === undefined ? undefined : formatAmount(value));
+    return inside(
+      value === undefined ? undefined : (
+        <>
+          {formatAmount(value)} <small>test USDC</small>
+        </>
+      ),
+    );
   };
   const side =
     paidValue === undefined || coverValue === undefined || depositValue === undefined
@@ -289,7 +297,7 @@ function Letter({ round, position, join, account, hasMine, pickMine }: LetterPro
     {
       label: 'Side',
       world: {
-        text: 'Cannot be told. Every wallet has both of the next two values. One of them is zero, and it does not show which.',
+        text: 'Cannot be told from the next two values',
       },
       you: inside(side),
     },
@@ -313,8 +321,10 @@ function Letter({ round, position, join, account, hasMine, pickMine }: LetterPro
               <span className="letter__head">The world sees</span>
               <span className="fine">Read from BNB testnet just now</span>
             </th>
-            <th role="columnheader" scope="col">
-              <span className="letter__head">{isMine ? 'You see' : 'Only its owner can open'}</span>
+            <th role="columnheader" scope="col" aria-label={isMine ? 'You see' : undefined}>
+              <span className="letter__head" ref={heading} tabIndex={-1}>
+                {isMine ? 'You see' : 'Only its owner can open'}
+              </span>
               <span className="fine">
                 {isMine
                   ? isOpen
@@ -322,6 +332,15 @@ function Letter({ round, position, join, account, hasMine, pickMine }: LetterPro
                     : 'Sealed until you open it'
                   : `Sealed for everyone but ${shortAddress(who)}`}
               </span>
+              {isMine && !isOpen && (
+                <Button
+                  busy={opening !== null}
+                  onClick={() => void open(handles.map((handle) => ({ handle, contract: ADDRESSES.quietCover })))}
+                >
+                  {opening ? 'Opening' : 'Open my side'}
+                </Button>
+              )}
+              {isMine && <OpeningStatus opener={opener} />}
             </th>
           </tr>
         </thead>
@@ -344,23 +363,31 @@ function Letter({ round, position, join, account, hasMine, pickMine }: LetterPro
         </tbody>
       </table>
       <div className="letter__foot">
-        <p className="fine">
-          <strong>What the letters and numbers are.</strong> For each amount, the contract stores only this reference to
-          an encrypted number. The encrypted number itself is kept by Zama’s network. The reference says nothing about
-          the amount, not even whether it is zero. The ending is the same everywhere: it only names the network and the
-          kind of number.
-        </p>
+        <div className="letter__notes">
+          <p className="fine">
+            <strong>Why the side stays hidden.</strong> Every wallet has both cover and an investment. At least one of
+            them is zero, and it does not show which.
+          </p>
+          <p className="fine">
+            <strong>What the letters and numbers are.</strong> For each amount, the contract stores only this reference
+            to an encrypted number. The encrypted number itself is kept by Zama’s network. The reference says nothing
+            about the amount, not even whether it is zero. The ending is the same everywhere: it only names the network
+            and the kind of number.
+          </p>
+        </div>
         <div className="letter__action">
           {isMine ? (
             isOpen ? (
-              <p>{paidValue === 0n ? NOT_CHARGED : `You opened ${String(handles.length)} values. Nobody else can.`}</p>
+              <p>
+                {paidValue === 0n
+                  ? NOT_CHARGED
+                  : `You opened ${String(handles.length)} values. The contract allows nobody else to.`}
+              </p>
             ) : (
-              <Button
-                busy={opening !== null}
-                onClick={() => void open(handles.map((handle) => ({ handle, contract: ADDRESSES.quietCover })))}
-              >
-                {opening ? 'Opening' : 'Open my side'}
-              </Button>
+              <p>
+                Sign once in your wallet to open your side, on this page only. It is not a transaction and costs
+                nothing.
+              </p>
             )
           ) : hasMine ? (
             <>
@@ -379,7 +406,6 @@ function Letter({ round, position, join, account, hasMine, pickMine }: LetterPro
               <GetAccount />
             </>
           )}
-          {isMine && <OpeningStatus opener={opener} />}
         </div>
       </div>
     </section>

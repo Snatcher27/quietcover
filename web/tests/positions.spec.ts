@@ -474,13 +474,16 @@ for (const width of [1280, 390]) {
     await page.goto('/#/positions');
     await button(page, 'Open my amounts').focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: 'Your amounts are open' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your amounts are open' })).toBeFocused();
     expect(await fits()).toBe(true);
     await page.getByRole('link', { name: 'See what the world sees' }).focus();
     await page.keyboard.press('Enter');
+    await expect(button(page, 'Open my side')).toBeInViewport();
     await button(page, 'Open my side').focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('table').first()).toContainText('Buyer');
+    // The button is gone. The focus stays beside it, so the next Tab does not start from the top.
+    await expect(page.getByText('You see', { exact: true })).toBeFocused();
     expect(await fits()).toBe(true);
   });
 }
