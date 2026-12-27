@@ -8,11 +8,13 @@ import {
   collect,
   contractBalance,
   decrypt64,
+  decryptEnough,
   decryptPosition,
   deployCover,
   finishClosing,
   fund,
   increaseTime,
+  inOneBlock,
   join,
   ownExecution,
   plaintextStorageGap,
@@ -29,7 +31,10 @@ import {
   type Token,
 } from './helpers.js';
 
-const [CANCELLED, SETTLED] = [4, 5];
+const [TRIGGERED, CANCELLED, SETTLED] = [3, 4, 5];
+/** The timers of `roundTerms`. */
+const LOW_FOR = 600;
+const MAX_GAP = 300;
 const WEEK = 7 * 24 * 3600;
 const FUNDS = 100_000n * UNIT;
 
@@ -208,10 +213,11 @@ void describe('QuietCover settling and collecting', async function () {
       });
     }
 
-    void it('returns exactly what each participant paid to a round closed too late', async () => {
+    void it('returns exactly what each participant paid to a round closed too late to trigger', async () => {
       await fill(0n, [10_000n, 6_000n, 4_000n]);
-      await increaseTime(3 * 3600);
+      await increaseTime(3600);
       await cover.write.closeJoining([0n]);
+      await setNextBlockTime(expiry - LOW_FOR);
       await finishClosing(cover, 0n);
       assert.equal(await phase(), CANCELLED);
       await viem.assertions.revertWithCustomError(cover.write.settle([0n]), cover, 'WrongPhase');
@@ -221,6 +227,37 @@ void describe('QuietCover settling and collecting', async function () {
       assert.equal(await contractBalance(harness, token, owner), 10_400n * UNIT);
       for (const [i, user] of everyone.entries()) assert.equal(await collectChecked(0n, user), expected[i]);
       assert.equal(await contractBalance(harness, token, owner), 0n);
+    });
+
+    void it('can still trigger a round activated at the last second that allows it', async () => {
+      await fill();
+      await increaseTime(3600);
+      await cover.write.closeJoining([0n]);
+      const { cleartexts, proof } = await decryptEnough(cover, 0n);
+      const activation = expiry - LOW_FOR - 1;
+
+      /** Publishes a low price one second before `time`, then moves the next block to `time`. */
+      async function publishBefore(time: number) {
+        await setNextBlockTime(time - 1);
+        await feed.write.setPrice([90_000_000n]);
+        await setNextBlockTime(time);
+      }
+      // The first reading has to share the block that activates the round.
+      await publishBefore(activation);
+      await inOneBlock(async () => [
+        await cover.write.finishClosing([0n, cleartexts, proof], { gas: 5_000_000n }),
+        await cover.write.observe([0n], { gas: 1_000_000n }),
+      ]);
+      const [, , , lowSince] = await cover.read.getRound([0n]);
+      assert.equal(lowSince, activation);
+      for (const time of [activation + MAX_GAP, expiry - 1]) {
+        await publishBefore(time);
+        await cover.write.observe([0n]);
+      }
+      assert.equal(await phase(), TRIGGERED);
+
+      await cover.write.settle([0n]);
+      assert.equal(await collectChecked(0n, buyers[0]), 500n * UNIT);
     });
 
     for (const triggered of [true, false]) {

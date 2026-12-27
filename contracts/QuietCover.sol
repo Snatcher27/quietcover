@@ -226,8 +226,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     }
 
     /// @notice Makes a closing round active, or cancels it, from the public decryption of
-    /// `enoughHandle`. Anyone holding that decryption and its proof may call it. From expiry the
-    /// round is cancelled whatever the answer: its cover could never have applied.
+    /// `enoughHandle`. Anyone holding that decryption and its proof may call it. With `lowFor` or
+    /// less left before expiry the round is cancelled whatever the answer: it could no longer
+    /// trigger.
     function finishClosing(uint256 id, bytes calldata cleartexts, bytes calldata proof) external exists(id) {
         Round storage round = _rounds[id];
         if (round.phase != Phase.Closing) revert WrongPhase();
@@ -236,7 +237,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         handles[0] = FHE.toBytes32(round.enough);
         FHE.checkSignatures(handles, cleartexts, proof);
 
-        if (abi.decode(cleartexts, (bool)) && block.timestamp < round.terms.expiry) {
+        // The same bound as createRound puts on the cutoff: the timer must fit before expiry.
+        bool inTime = block.timestamp + round.terms.lowFor < round.terms.expiry;
+        if (abi.decode(cleartexts, (bool)) && inTime) {
             round.coverFilled = FHE.allowThis(_scale(round.coverAsked, round.fill));
             round.premiumsKept = FHE.allowThis(_scale(round.premiums, round.fill));
             _setPhase(id, round, Phase.Active);

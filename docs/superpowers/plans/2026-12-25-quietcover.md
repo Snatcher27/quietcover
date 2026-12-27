@@ -25,7 +25,7 @@
 ## Review Focus
 
 1. Wallet has less money than the amount entered: the join succeeds on-chain with nothing paid, and the site says "Nothing was charged and you are not in this round." (Tasks 3, 9)
-2. Nobody finishes closing until expiry: the round is cancelled and everyone gets back exactly what they paid. (Task 6)
+2. Nobody finishes closing until `lowFor` or less is left before expiry: the round is cancelled and everyone gets back exactly what they paid. (Task 6)
 3. Decryption service never answers after cutoff: 7 days after expiry anyone can cancel and all get refunds. (Task 4)
 4. User switches wallet or account: the previous account's decrypted amounts disappear at once. (Task 10)
 5. Page reloaded, or a signature refused, between approval and join: the site resumes at the correct step and nobody pays twice. (Task 9)
@@ -160,7 +160,7 @@ event Joined(uint256 indexed id, address indexed who);
   - two sources with one above the trigger: not low.
   - a stale source, zero or negative price: revert with no state change.
   - reading before Active or at expiry: revert.
-  - a round that finishes closing at or after expiry is cancelled, so everyone is refunded (changed in Task 6).
+  - a round that finishes closing with `lowFor` or less left before expiry is cancelled, so everyone is refunded (changed in Task 6).
   - `ChainlinkSource` scales the feed's price to `price8`.
 - [ ] **Step 2:** Run, expect FAIL. **Step 3:** Implement. **Step 4:** Run, expect PASS. Commit `add price trigger`.
 

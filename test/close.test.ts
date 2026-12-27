@@ -26,6 +26,8 @@ import {
 const [JOINING, CLOSING, ACTIVE, TRIGGERED, CANCELLED, SETTLED] = [0, 1, 2, 3, 4, 5];
 const FULL_FILL = 1n << 14n;
 const WEEK = 7 * 24 * 3600;
+/** The timer of `roundTerms`. */
+const LOW_FOR = 600;
 const FUNDS = 100_000n * UNIT;
 // The KMS verifier's KMSInvalidSigner(address) and EmptyDecryptionProof().
 const WRONG_SIGNATURE = /0x6475522d/;
@@ -301,21 +303,21 @@ void describe('QuietCover closing', async function () {
       );
     });
 
-    void it('activates a round with enough of both sides up to one second before expiry', async () => {
+    void it('activates a round with enough of both sides while there is still time to trigger', async () => {
       await fill(0n, enoughAsked, enoughCapital);
       await close();
-      await setNextBlockTime(expiry - 1);
+      await setNextBlockTime(expiry - LOW_FOR - 1);
       await finishClosing(cover, 0n);
 
       assert.equal(await phase(), ACTIVE);
     });
 
-    void it('cancels it from expiry, computing no filled totals', async () => {
+    void it('cancels it once the timer can no longer run, computing no filled totals', async () => {
       await fill(0n, enoughAsked, enoughCapital);
       await close();
       const { value, cleartexts, proof } = await decryptEnough(cover, 0n);
       assert.equal(value, true);
-      await setNextBlockTime(expiry);
+      await setNextBlockTime(expiry - LOW_FOR);
       const hash = await cover.write.finishClosing([0n, cleartexts, proof]);
 
       assert.equal(await phase(), CANCELLED);

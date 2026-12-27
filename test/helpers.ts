@@ -201,6 +201,25 @@ export async function setNextBlockTime(timestamp: number): Promise<void> {
   await networkHelpers.time.setNextBlockTimestamp(timestamp);
 }
 
+/**
+ * Mines every transaction that `send` sends into one block, so they share its time, and asserts
+ * that each succeeded. `send` must give each its own gas limit.
+ */
+export async function inOneBlock(send: () => Promise<Hex[]>): Promise<void> {
+  const testClient = await viem.getTestClient();
+  const publicClient = await viem.getPublicClient();
+  await testClient.setAutomine(false);
+  try {
+    const hashes = await send();
+    await testClient.mine({ blocks: 1 });
+    for (const hash of hashes) {
+      assert.equal((await publicClient.getTransactionReceipt({ hash })).status, 'success');
+    }
+  } finally {
+    await testClient.setAutomine(true);
+  }
+}
+
 /** The latest block's time. */
 export async function chainTime(): Promise<number> {
   const publicClient = await viem.getPublicClient();

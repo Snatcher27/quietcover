@@ -54,8 +54,8 @@ price sources. The insured coin is never the settlement token.
    - If cover asked exceeds capital, every buyer is filled in the same proportion and the unused premium is
      returned at the end. Nobody is rejected and joining order does not matter.
    Buyers can then privately see how much cover they got.
-   If this step is not finished before expiry, the round is cancelled and everyone takes back what they paid,
-   so nobody pays for cover that could never have applied.
+   If this step is not finished while more than the required low time is left before expiry, the round is
+   cancelled and everyone takes back what they paid, so nobody pays for cover that could no longer trigger.
    If the yes/no result never arrives, anyone can cancel the round 7 days after expiry and all get refunds.
 3. **Active.** Anyone can call `observe()`. A reading counts as low only if every price source is fresh and at or
    below the trigger. The first low reading starts a timer. A fresh reading above the trigger, or a gap between
