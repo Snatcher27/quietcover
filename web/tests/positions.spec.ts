@@ -1,0 +1,486 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Hex } from 'viem';
+
+import { quietCoverAbi } from '../src/lib/abi.ts';
+import {
+  chain,
+  endCover,
+  fillRound,
+  joinAs,
+  newAccount,
+  openRound,
+  passTime,
+  send,
+  setPrice,
+  startCover,
+  timeLeft,
+} from './local/chain.ts';
+import { DEPLOYER, DEPLOYMENT, RPC_URLS } from './local/network.ts';
+import { addWallet } from './local/wallet.ts';
+
+const card = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`Round ${String(id)}\\b`) });
+const main = (page: Page) => page.getByRole('main');
+const button = (page: Page, name: string | RegExp) => main(page).getByRole('button', { name });
+const openMine = async (page: Page) => {
+  await button(page, 'Open my amounts').click();
+  await expect(page.getByRole('heading', { name: 'Your amounts are open' })).toBeVisible();
+};
+
+/** Holds back one kind of answer from Zama's network until `release` is called. */
+async function hold(page: Page, what: 'opening' | 'publicAnswer') {
+  await page.evaluate((name) => {
+    Object.assign(window, { [name]: new Promise((resolve) => Object.assign(window, { release: resolve })) });
+  }, what);
+  return () =>
+    page.evaluate((name) => {
+      (window as unknown as { release: () => void }).release();
+      Object.assign(window, { [name]: undefined });
+    }, what);
+}
+
+const { quietCover } = DEPLOYMENT;
+const contract = { address: quietCover, abi: quietCoverAbi } as const;
+
+// Every test starts from the same chain, with all its accounts unused.
+let fresh: Hex;
+test.beforeEach(async () => {
+  fresh = await chain.snapshot();
+});
+test.afterEach(async () => {
+  await chain.revert({ id: fresh });
+});
+
+test('amounts stay sealed until their owner opens them, in every round, with one signature', async ({ page }) => {
+  const written: string[] = [];
+  page.on('console', (message) => written.push(message.text()));
+  const account = await newAccount();
+  const first = await openRound();
+  await openRound();
+  const third = await openRound();
+  await joinAs(account, first, 'buy', 1234n);
+  await joinAs(account, third, 'invest', 777n);
+  const wallet = await addWallet(page, account);
+  await page.goto('/#/positions');
+
+  await expect(card(page, first)).toBeVisible();
+  await expect(card(page, third)).toBeVisible();
+  await expect(page.getByRole('article')).toHaveCount(2);
+  await expect(card(page, first).getByText('Sealed', { exact: true })).toHaveCount(3);
+  await expect(main(page)).not.toContainText(/1,234|777|Buyer|Investor/);
+  expect(await wallet.asked()).toEqual([]);
+
+  await openMine(page);
+  await expect(card(page, first)).toContainText('Your sideBuyer');
+  await expect(card(page, first)).toContainText('Cover you asked for1,234');
+  await expect(card(page, first)).toContainText('You paid24.68');
+  await expect(card(page, first)).toContainText('Joining closes in');
+  await expect(card(page, third)).toContainText('Your sideInvestor');
+  await expect(card(page, third)).toContainText('You invested777');
+  expect(await wallet.asked()).toHaveLength(1);
+
+  // Nothing of it leaves the page.
+  const kept = await page.evaluate(() =>
+    JSON.stringify([location.href, document.title, Object.entries(localStorage), Object.entries(sessionStorage)]),
+  );
+  for (const text of [kept, ...written]) expect(text).not.toMatch(/1,?234|24\.?68|777/);
+});
+
+test('switching account or disconnecting clears what was opened, also while it is being opened', async ({ page }) => {
+  const id = await openRound();
+  const one = await newAccount();
+  await joinAs(one, id, 'buy', 1234n);
+  const other = await newAccount();
+  await joinAs(other, id, 'invest', 4321n);
+  const wallet = await addWallet(page, one);
+  await page.goto('/#/positions');
+  await openMine(page);
+  await expect(card(page, id)).toContainText('1,234');
+
+  // Notes whatever is on the page from the switch on, however briefly.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver(() => seen.push(document.body.innerText)).observe(document.body, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+  await wallet.switchTo(other);
+  await expect(button(page, 'Open my amounts')).toBeVisible();
+  await expect(card(page, id).getByText('Sealed', { exact: true })).toHaveCount(3);
+  const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+  expect(seen.length).toBeGreaterThan(0);
+  // From the moment the new account is on show, nothing of the old one is.
+  for (const text of seen) {
+    if (text.includes(`${other.slice(0, 6)}…`)) expect(text).not.toMatch(/1,234|24\.68/);
+  }
+
+  // The second account's values are still on their way when the first comes back.
+  const release = await hold(page, 'opening');
+  await button(page, 'Open my amounts').click();
+  await expect(page.getByText('Zama’s network is opening it, for you alone.')).toBeVisible();
+  await wallet.switchTo(one);
+  await expect(button(page, 'Open my amounts')).toBeVisible();
+  await release();
+  await page.waitForTimeout(1_000);
+  await expect(main(page)).not.toContainText(/4,321|1,234/);
+
+  await openMine(page);
+  await page.getByRole('button', { name: /^Your wallet/ }).click();
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(page.getByRole('heading', { name: 'Connect the wallet you joined with' })).toBeVisible();
+  await expect(main(page)).not.toContainText('1,234');
+});
+
+test('a slow or failing opening shows progress and a way to try again', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await joinAs(account, id, 'invest', 50n);
+  await addWallet(page, account);
+  await page.clock.install();
+  await page.goto('/#/positions');
+  await expect(button(page, 'Open my amounts')).toBeVisible();
+  await hold(page, 'opening');
+  await button(page, 'Open my amounts').click();
+  await expect(page.getByText('This usually takes less than 10 seconds.')).toBeVisible();
+  await expect(page.getByText('This is taking longer than usual')).toHaveCount(0);
+  await page.clock.runFor(16_000);
+  const notice = main(page).getByRole('alert');
+  await expect(notice).toContainText('This is taking longer than usual');
+  // The first request never answers. The second one does.
+  await page.evaluate(() => Object.assign(window, { opening: undefined }));
+  await notice.getByRole('button', { name: 'Try again' }).click();
+  await expect(card(page, id)).toContainText('You invested50');
+  await expect(main(page).getByRole('alert')).toHaveCount(0);
+
+  await page.reload();
+  await expect(button(page, 'Open my amounts')).toBeVisible();
+  await page.evaluate(() => {
+    const refused = Promise.reject(new Error('busy'));
+    refused.catch(() => undefined);
+    Object.assign(window, { opening: refused });
+  });
+  await button(page, 'Open my amounts').click();
+  await expect(notice).toContainText('It is still sealed');
+  await expect(notice).toContainText('Your money is not affected.');
+  await page.evaluate(() => Object.assign(window, { opening: undefined }));
+  await notice.getByRole('button', { name: 'Try again' }).click();
+  await expect(card(page, id)).toContainText('You invested50');
+});
+
+test('after a payout a buyer and an investor collect, once, and see what they received', async ({ page }) => {
+  const id = await openRound();
+  const [buyer, , , investor] = await fillRound(id);
+  await startCover(id);
+  await endCover(id, { payout: true });
+  const wallet = await addWallet(page, buyer);
+  await page.goto('/#/positions');
+  await openMine(page);
+  await expect(card(page, id)).toContainText('This round ended with a payout.');
+  await button(page, 'Collect my money').click();
+  await expect(card(page, id).locator('.result')).toContainText('You received500');
+  await expect(card(page, id).locator('.result')).toContainText('You had paid10');
+  await expect(card(page, id)).toContainText('you received all the cover you asked for');
+  await expect(button(page, 'Collect my money')).toHaveCount(0);
+  // The amounts were already open, so the payout needed no second signature.
+  expect(await wallet.asked()).toHaveLength(2);
+
+  await wallet.switchTo(investor);
+  // Collecting works without opening anything first.
+  await button(page, 'Collect my money').click();
+  await expect(card(page, id)).toContainText('The money has arrived in your private balance');
+  await button(page, 'Open what I received').click();
+  await expect(card(page, id).locator('.result')).toContainText('You received4,509.887695');
+  await expect(card(page, id)).toContainText('You got back 490.112305 less than you put in.');
+});
+
+test('money that was collected has arrived, also when its amount cannot be opened', async ({ page }) => {
+  const id = await openRound();
+  const [, , , investor] = await fillRound(id);
+  await startCover(id);
+  await endCover(id, { payout: false });
+  await addWallet(page, investor);
+  await page.goto('/#/positions');
+  await openMine(page);
+  await page.evaluate(() => {
+    const refused = Promise.reject(new Error('busy'));
+    refused.catch(() => undefined);
+    Object.assign(window, { opening: refused });
+  });
+  await button(page, 'Collect my money').click();
+  await expect(card(page, id)).toContainText('The money has arrived in your private balance');
+  await expect(card(page, id).getByRole('alert')).toContainText('It is still sealed');
+  await page.evaluate(() => Object.assign(window, { opening: undefined }));
+  await card(page, id).getByRole('alert').getByRole('button', { name: 'Try again' }).click();
+  await expect(card(page, id).locator('.result')).toContainText('You received5,009.994506');
+  await expect(card(page, id)).toContainText('earned 9.994506 from premiums');
+});
+
+test('without a payout a buyer is told that nothing came back, and why', async ({ page }) => {
+  const id = await openRound();
+  const [buyer] = await fillRound(id);
+  await startCover(id);
+  await endCover(id, { payout: false });
+  await addWallet(page, buyer);
+  await page.goto('/#/positions');
+  await openMine(page);
+  await button(page, 'Collect my money').click();
+  await expect(card(page, id).locator('.result')).toContainText('You received0');
+  await expect(card(page, id)).toContainText('Your premium of 10 paid for being covered while the round ran.');
+});
+
+test('a cancelled round gives back what was paid, and a wallet that paid nothing is told so', async ({ page }) => {
+  const id = await openRound();
+  const payer = await newAccount();
+  await joinAs(payer, id, 'buy', 500n);
+  const short = await newAccount();
+  await joinAs(short, id, 'invest', 500n, 100n);
+  await startCover(id);
+  const wallet = await addWallet(page, payer);
+  await page.goto('/#/positions');
+  await openMine(page);
+  await expect(card(page, id)).toContainText('This round was cancelled.');
+  await button(page, 'Take back what I paid').click();
+  await expect(card(page, id).locator('.result')).toContainText('You received10');
+  await expect(card(page, id)).toContainText('you got back exactly what you paid');
+
+  await wallet.switchTo(short);
+  await openMine(page);
+  await expect(card(page, id)).toContainText('Nothing was charged and you are not in this round.');
+  await expect(card(page, id)).toContainText('There is nothing to collect.');
+  await button(page, 'Collect zero').click();
+  await expect(card(page, id)).toContainText('You received0');
+  await expect(card(page, id)).toContainText('Nothing was charged and you are not in this round.');
+});
+
+test('a buyer can have the filled cover worked out, and then open it', async ({ page }) => {
+  const id = await openRound();
+  const [buyer] = await fillRound(id);
+  await startCover(id);
+  await addWallet(page, buyer);
+  await page.goto('/#/positions');
+  await openMine(page);
+  await expect(card(page, id)).toContainText('Cover you gotNot worked out');
+  await page.getByText('How much of the cover was filled?').click();
+  await button(page, 'Work out my cover').click();
+  await expect(card(page, id)).toContainText('Cover you got500');
+  await expect(page.getByText('How much of the cover was filled?')).toHaveCount(0);
+});
+
+test('a visitor who joined nothing can move a round from its cutoff to its end', async ({ page }) => {
+  const id = await openRound();
+  await fillRound(id);
+  await addWallet(page, await newAccount());
+  await passTime((await timeLeft(id)) - 60);
+  await page.goto('/');
+  await expect(card(page, id)).toBeVisible();
+  // Nothing is offered that the contract would refuse.
+  await expect(card(page, id).getByRole('group', { name: /^Next step/ })).toHaveCount(0);
+
+  await passTime(60);
+  await page.reload();
+  await expect(card(page, id)).toContainText('Anyone can do this, also without having joined.');
+  await button(page, 'Close joining').click();
+  await button(page, 'Get the answer').click();
+  await expect(card(page, id)).toContainText('Cover is running');
+
+  await setPrice(95_000_000n);
+  await page.reload();
+  await button(page, 'Check the price').click();
+  await expect(card(page, id)).toContainText('Done. The price has been checked.');
+  await expect(button(page, 'Check the price')).toHaveCount(0);
+  await expect(card(page, id)).toContainText('Running: it started at the last check');
+
+  await passTime(2 * 3_600);
+  await page.reload();
+  await button(page, 'Work out the amounts').click();
+  await expect(card(page, id)).toContainText('Finished without a payout');
+  await expect(card(page, id).getByRole('group', { name: /^Next step/ })).toHaveCount(0);
+});
+
+test('a round that never finished closing can be cancelled by anyone after 7 days', async ({ page }) => {
+  const id = await openRound();
+  const [buyer] = await fillRound(id);
+  await passTime(2 * 3_600);
+  await send('closeJoining', id);
+  await passTime(2 * 3_600 + 7 * 86_400);
+  await addWallet(page, buyer);
+  await page.goto('/#/positions');
+  await button(page, 'Cancel the round').click();
+  await expect(button(page, 'Take back what I paid')).toBeVisible();
+});
+
+test('two people pressing at the same time ends calmly, before sending and after', async ({ page }) => {
+  const id = await openRound();
+  await fillRound(id);
+  const wallet = await addWallet(page, await newAccount());
+  await passTime(2 * 3_600);
+  await page.goto('/');
+  await expect(button(page, 'Close joining')).toBeVisible();
+
+  // Someone else is faster by a moment: seen before the wallet is asked.
+  await send('closeJoining', id);
+  await button(page, 'Close joining').click();
+  await expect(page.getByText('Someone has just done this step, so nothing was sent')).toBeVisible();
+  expect(await wallet.asked()).toEqual([]);
+
+  await button(page, 'Get the answer').click();
+  await expect(card(page, id)).toContainText('Cover is running');
+  await passTime(3 * 3_600);
+  await page.reload();
+  await expect(button(page, 'Work out the amounts')).toBeVisible();
+
+  // Both transactions are under way, and the other one is mined first.
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Work out the amounts').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    await chain.writeContract({
+      ...contract,
+      functionName: 'settle',
+      args: [BigInt(id)],
+      account: DEPLOYER,
+      gas: 15_000_000n,
+      maxPriorityFeePerGas: 10n ** 10n,
+      maxFeePerGas: 10n ** 11n,
+    });
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await expect(page.getByText('Someone was a moment faster')).toBeVisible();
+  await expect(main(page).getByRole('alert')).toHaveCount(0);
+  await expect(card(page, id)).toContainText('Finished without a payout');
+});
+
+test('when the public answer does not come, it can be asked for again', async ({ page }) => {
+  const id = await openRound();
+  await fillRound(id);
+  await passTime(2 * 3_600);
+  await send('closeJoining', id);
+  await addWallet(page, await newAccount());
+  await page.goto('/');
+  await expect(button(page, 'Get the answer')).toBeVisible();
+  await page.evaluate(() => {
+    const refused = Promise.reject(new Error('busy'));
+    refused.catch(() => undefined);
+    Object.assign(window, { publicAnswer: refused });
+  });
+  await button(page, 'Get the answer').click();
+  await expect(main(page).getByRole('alert')).toContainText('Zama’s network did not give the answer yet.');
+  const release = await hold(page, 'publicAnswer');
+  await button(page, 'Get the answer').click();
+  await expect(page.getByText('Fetching the yes or no from Zama’s network')).toBeVisible();
+  await release();
+  await expect(card(page, id)).toContainText('Cover is running');
+});
+
+test('without a wallet, positions and public steps offer to connect', async ({ page }) => {
+  const id = await openRound();
+  const account = await newAccount();
+  await joinAs(account, id, 'buy', 500n);
+  await addWallet(page, account, { connected: false });
+  await page.goto('/#/positions');
+  await button(page, 'Connect wallet').click();
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await expect(card(page, id)).toBeVisible();
+});
+
+test('the public view shows the real record of a round without a wallet', async ({ page }) => {
+  const id = await openRound(7);
+  const [buyer, , , investor] = await fillRound(id);
+  const short = await newAccount();
+  const receipt = await joinAs(short, id, 'buy', 5_000n, 1n);
+  await page.goto(`/#/public/${String(id)}`);
+  const letter = page.getByRole('table').first();
+  await expect(letter).toContainText(buyer);
+  const stored = await chain.readContract({ ...contract, functionName: 'getPosition', args: [BigInt(id), buyer] });
+  const text = (await letter.textContent())!.replaceAll(/\s/g, '');
+  for (const handle of stored.slice(0, 3)) expect(text).toContain((handle as Hex).slice(2));
+  await expect(letter.getByText('Sealed', { exact: true })).toHaveCount(4);
+  await expect(button(page, 'Connect wallet')).toBeVisible();
+  await expect(button(page, 'Open my side')).toHaveCount(0);
+
+  // Everyone looks the same, also the wallet that paid nothing.
+  const rows = page.locator('.everyone__table tbody tr');
+  await expect(rows).toHaveCount(7);
+  const looks = (await rows.allTextContents()).map((row) =>
+    row.replace(/0x.{9}/, '').replace(/\d+ \w+, [\d:]+ UTC/, ''),
+  );
+  expect(new Set(looks).size).toBe(1);
+  await expect(rows.last().getByRole('link')).toHaveAttribute('href', new RegExp(receipt.transactionHash));
+
+  await page.getByLabel('Wallet', { exact: true }).selectOption(investor);
+  await expect(letter).toContainText(investor);
+});
+
+test('the public view opens the owner’s side of the same record, and forgets it with the account', async ({ page }) => {
+  const id = await openRound();
+  const [buyer, , , investor] = await fillRound(id);
+  await startCover(id);
+  await endCover(id, { payout: true });
+  await send('collect', id, investor);
+  const wallet = await addWallet(page, investor);
+  await page.goto(`/#/public/${String(id)}`);
+  const letter = page.getByRole('table').first();
+  await expect(letter).toContainText(investor);
+  await expect(letter).not.toContainText('Investor');
+  await button(page, 'Open my side').click();
+  await expect(letter).toContainText('Investor');
+  await expect(letter).toContainText('5,000');
+  await expect(letter).toContainText('4,509.887695');
+  // The world's side is as it was.
+  await expect(letter.locator('.reference')).toHaveCount(4);
+
+  // Someone else's record stays sealed.
+  await page.getByLabel('Wallet', { exact: true }).selectOption(buyer);
+  await expect(letter.getByText('Sealed', { exact: true })).toHaveCount(4);
+  await expect(letter).not.toContainText(/5,000|4,509|Investor/);
+
+  await button(page, 'Show mine').click();
+  await wallet.switchTo(buyer);
+  await expect(letter).toContainText(buyer);
+  await expect(letter).not.toContainText(/5,000|4,509|Investor/);
+});
+
+test('the public view explains a round that nobody joined, and a list that cannot be loaded', async ({ page }) => {
+  const full = await openRound();
+  await fillRound(full);
+  const empty = await openRound();
+  await page.goto(`/#/public/${String(empty)}`);
+  await expect(page.getByRole('heading', { name: `Nobody has joined round ${String(empty)}` })).toBeVisible();
+
+  let refusing = true;
+  await page.route(RPC_URLS[0], (route) =>
+    refusing && route.request().postData()?.includes('eth_getLogs') ? route.abort() : route.continue(),
+  );
+  await page.getByRole('link', { name: `See round ${String(full)}` }).click();
+  const notice = main(page).getByRole('alert');
+  await expect(notice).toContainText('The list of wallets could not be loaded', { timeout: 15_000 });
+  refusing = false;
+  await notice.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('.everyone__table tbody tr')).toHaveCount(6);
+});
+
+for (const width of [1280, 390]) {
+  test(`both pages fit ${String(width)} px and work with the keyboard`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const id = await openRound();
+    const [buyer] = await fillRound(id);
+    await addWallet(page, buyer);
+    const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    await page.goto('/#/positions');
+    await button(page, 'Open my amounts').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Your amounts are open' })).toBeVisible();
+    expect(await fits()).toBe(true);
+    await page.getByRole('link', { name: 'See what the world sees' }).focus();
+    await page.keyboard.press('Enter');
+    await button(page, 'Open my side').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('table').first()).toContainText('Buyer');
+    expect(await fits()).toBe(true);
+  });
+}

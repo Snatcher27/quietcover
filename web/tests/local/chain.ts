@@ -1,9 +1,13 @@
-// The local chain behind the join tests, from the side of the test: contracts, rounds, time, money.
+// The local chain behind the join and positions tests, from the side of the test: contracts, rounds, time, money.
 import { readFileSync } from 'node:fs';
+import { MemoryStorage, ZamaSDK } from '@zama-fhe/sdk';
+import { createConfig } from '@zama-fhe/sdk/viem';
 import {
   createTestClient,
+  createWalletClient,
   encodeFunctionData,
   http,
+  parseAbi,
   publicActions,
   walletActions,
   type Abi,
@@ -14,6 +18,7 @@ import {
 import { quietCoverAbi } from '../../src/lib/abi.ts';
 import { tokenAbi } from '../../src/lib/tokenAbi.ts';
 import { CHAIN, DEPLOYER, DEPLOYMENT, RPC_URLS } from './network.ts';
+import { FHE_CHAIN, relayer } from './zamaNetwork.ts';
 
 export const chain = createTestClient({ chain: CHAIN, mode: 'hardhat', transport: http(RPC_URLS[0]) })
   .extend(publicActions)
@@ -52,7 +57,7 @@ const quietCover = { address: DEPLOYMENT.quietCover, abi: quietCoverAbi } as con
 const HOUR = 3_600;
 
 /** Opens a round like the live demo round, and returns its id. It takes joins for two hours. */
-export async function openRound(): Promise<number> {
+export async function openRound(maxParticipants = 6): Promise<number> {
   const now = Number((await chain.getBlock()).timestamp);
   const id = await chain.readContract({ ...quietCover, functionName: 'roundCount' });
   const terms = {
@@ -61,7 +66,7 @@ export async function openRound(): Promise<number> {
     rateBps: 200,
     minAmount: UNIT,
     maxAmount: 10_000n * UNIT,
-    maxParticipants: 6,
+    maxParticipants,
     cutoff: now + 2 * HOUR,
     expiry: now + 4 * HOUR,
     lowFor: 600,
@@ -109,3 +114,93 @@ export async function newAccount(): Promise<Address> {
 
 export const hasJoined = async (id: number, account: Address) =>
   (await chain.readContract({ ...quietCover, functionName: 'getPosition', args: [BigInt(id), account] }))[3];
+
+/** Zama's mock, from the side of the test. */
+const zama = new ZamaSDK(
+  createConfig({
+    chains: [FHE_CHAIN],
+    relayers: { [FHE_CHAIN.id]: relayer },
+    publicClient: chain,
+    walletClient: createWalletClient({ chain: CHAIN, transport: http(RPC_URLS[0]), account: DEPLOYER }),
+    storage: new MemoryStorage(),
+  }),
+);
+
+type Step = 'closeJoining' | 'observe' | 'settle' | 'collect' | 'revealMyCover' | 'cancelStuck';
+/** Sends one of the contract's simple calls, from `account` or from someone who is in no round. */
+export const send = async (step: Step, id: number, account: Address = DEPLOYER) =>
+  mined(await chain.writeContract({ ...quietCover, functionName: step, args: [BigInt(id)], account }));
+
+/** Joins without the site. `money` is what the wallet has: by default more than enough. */
+export async function joinAs(account: Address, id: number, side: 'buy' | 'invest', amount: bigint, money = 10_000n) {
+  await prepare(account, money);
+  const { encryptedValues, inputProof } = await zama.encrypt({
+    values: [
+      { type: 'ebool', value: side === 'buy' },
+      { type: 'euint64', value: amount * UNIT },
+    ],
+    contractAddress: DEPLOYMENT.quietCover,
+    userAddress: account,
+  });
+  const [sealedSide, sealedAmount] = encryptedValues;
+  const args = [BigInt(id), sealedSide!, sealedAmount!, inputProof] as const;
+  return mined(await chain.writeContract({ ...quietCover, functionName: 'join', args, account }));
+}
+
+/** Three buyers and three investors, as in rounds 2 and 3 on BNB testnet. Returns the wallets in this order. */
+export async function fillRound(id: number) {
+  const all: Address[] = [];
+  for (const [side, amount] of [
+    ['buy', 500n],
+    ['buy', 300n],
+    ['buy', 200n],
+    ['invest', 5_000n],
+    ['invest', 3_000n],
+    ['invest', 2_000n],
+  ] as const) {
+    const account = await newAccount();
+    await joinAs(account, id, side, amount);
+    all.push(account);
+  }
+  return all as [Address, Address, Address, Address, Address, Address];
+}
+
+export const setPrice = async (price8: bigint) => {
+  const abi = parseAbi(['function setPrice(uint256 price8)']);
+  const call = {
+    address: DEPLOYMENT.demoFeed,
+    abi,
+    functionName: 'setPrice',
+    args: [price8],
+    account: DEPLOYER,
+  } as const;
+  return mined(await chain.writeContract(call));
+};
+
+export async function finishClosing(id: number) {
+  const handle = await chain.readContract({ ...quietCover, functionName: 'enoughHandle', args: [BigInt(id)] });
+  const { abiEncodedClearValues, decryptionProof } = await zama.decryption.decryptPublicValues([handle]);
+  const args = [BigInt(id), abiEncodedClearValues, decryptionProof] as const;
+  return mined(await chain.writeContract({ ...quietCover, functionName: 'finishClosing', args, account: DEPLOYER }));
+}
+
+/** From the end of joining until cover runs. */
+export async function startCover(id: number) {
+  await passTime(await timeLeft(id));
+  await send('closeJoining', id);
+  await finishClosing(id);
+}
+
+/** Takes a running round to its end, with or without a payout. */
+export async function endCover(id: number, { payout }: { payout: boolean }) {
+  if (payout) {
+    for (let passed = 0; passed <= 600; passed += 200) {
+      await setPrice(95_000_000n);
+      await send('observe', id);
+      await passTime(200);
+    }
+  } else {
+    await passTime(2 * HOUR);
+  }
+  await send('settle', id);
+}

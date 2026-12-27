@@ -14,9 +14,8 @@ export const FHE_CHAIN = {
   verifyingContractAddressInputVerification: '0x6189F6c0c3E40B4a3c72ec86262295D78d845297',
 } as const;
 
-interface Relayer {
-  encryptValues: (...values: unknown[]) => Promise<unknown>;
-}
+type Call = (...values: unknown[]) => Promise<unknown>;
+type Relayer = Record<'encryptValues' | 'decryptValues' | 'decryptPublicValuesWithSignatures', Call>;
 /** The SDK hides this part of the type. */
 interface Mock {
   createRelayer: (...settings: unknown[]) => Relayer;
@@ -24,15 +23,25 @@ interface Mock {
 
 const mock = cleartext();
 const { createRelayer } = mock as unknown as Mock;
-/** The mock encrypts at once. A test can set `window.sealing` to a promise to wait for first. */
+/**
+ * The mock answers at once. A test can make it wait: set `window.sealing` to a promise to hold back
+ * encryption, `window.opening` for private values, or `window.publicAnswer` for the public yes/no.
+ */
+const HOLD = {
+  encryptValues: 'sealing',
+  decryptValues: 'opening',
+  decryptPublicValuesWithSignatures: 'publicAnswer',
+} as const;
 export const relayer: typeof mock = Object.assign({}, mock, {
   createRelayer: (...settings: unknown[]) => {
     const made = createRelayer(...settings);
-    const encrypt = made.encryptValues.bind(made);
-    made.encryptValues = async (...values) => {
-      await (window as { sealing?: Promise<void> }).sealing;
-      return encrypt(...values);
-    };
+    for (const [name, hold] of Object.entries(HOLD) as [keyof typeof HOLD, string][]) {
+      const call = made[name].bind(made);
+      made[name] = async (...values) => {
+        await (globalThis as unknown as Record<string, Promise<void> | undefined>)[hold];
+        return call(...values);
+      };
+    }
     return made;
   },
 });

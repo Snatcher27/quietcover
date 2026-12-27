@@ -5,6 +5,8 @@ import { useConnection } from 'wagmi';
 
 import { GetTestMoney, MONEY_STEPS } from '../components/GetTestMoney';
 import { useSwitchNetwork } from '../components/NetworkNotice';
+import { NotAnswering } from '../components/NotAnswering';
+import { OpeningStatus } from '../components/OpeningStatus';
 import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
 import { Button, Compare, DemoBadge, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
 import { WalletButton } from '../components/WalletButton';
@@ -24,9 +26,9 @@ import {
 import { joinStep, type JoinStep } from '../lib/joinSteps';
 import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
 import { tokenAbi } from '../lib/tokenAbi';
-import { useTransactions, type Transactions } from '../lib/transactions';
+import { useTransactions, type Kind, type Transactions } from '../lib/transactions';
 import { STAGES, useJoin, type Stage } from '../lib/useJoin';
-import { useOpen, type Opening } from '../lib/useOpen';
+import { useOpen, type Opener } from '../lib/useOpen';
 import { shortAddress } from '../lib/wallet';
 import { useWalletState, type WalletState } from '../lib/walletState';
 
@@ -51,20 +53,7 @@ function JoinPage() {
       <p className="back">
         <Link to="/">All rounds</Link>
       </p>
-      {error && (
-        <Notice
-          title="BNB testnet is not answering"
-          action={
-            <Button busy={isFetching} onClick={() => void refetch()}>
-              {isFetching ? 'Trying again' : 'Try again'}
-            </Button>
-          }
-        >
-          {data
-            ? `What you see is from ${formatTime(data.time)} and may have changed.`
-            : 'Check your internet connection, then try again.'}
-        </Notice>
-      )}
+      <NotAnswering query={{ data, error, isFetching, refetch }} />
       {round && data ? (
         <JoinRound round={round} offset={data.offset} />
       ) : data ? (
@@ -402,11 +391,19 @@ const Locked = ({ expiry }: { expiry: number }) => (
   </p>
 );
 
+const JOIN_KINDS: readonly Kind[] = [...MONEY_STEPS, 'operator', 'join'];
+
+/** Leaves out how a transaction of another page ended. */
+function useJoinTransactions(account: Address): Transactions {
+  const tx = useTransactions(account);
+  return tx.subject && !JOIN_KINDS.includes(tx.subject.kind) ? { ...tx, ended: null, failed: null } : tx;
+}
+
 type WithWalletProps = ChoiceProps & { account: Address; now: number };
 
 function WithWallet({ account, ...props }: WithWalletProps) {
   const { round, now, choice } = props;
-  const tx = useTransactions(account);
+  const tx = useJoinTransactions(account);
   const { state: wallet, error, isFetching, refetch } = useWalletState(account, round.id);
   const { stage, problem, join } = useJoin(account, round.id, tx);
   const opener = useOpen();
@@ -528,7 +525,7 @@ interface PanelProps {
 }
 
 /** The two kinds of money, told apart where they matter. */
-function Balances({ wallet, opener }: { wallet: WalletState; opener?: ReturnType<typeof useOpen> }) {
+function Balances({ wallet, opener }: { wallet: WalletState; opener?: Opener }) {
   const { balance, ordinary } = wallet;
   const opened = balance && opener?.opened[balance];
   return (
@@ -562,25 +559,6 @@ function Balances({ wallet, opener }: { wallet: WalletState; opener?: ReturnType
         </dd>
       </div>
     </dl>
-  );
-}
-
-const OPENING: Record<NonNullable<Opening>, string> = {
-  signing:
-    'Sign the request in your wallet. It proves that you are the owner. It is not a transaction and costs nothing.',
-  opening: 'Zama’s network is opening it, for you alone. This can take a few seconds.',
-};
-
-function OpeningStatus({ opener }: { opener: ReturnType<typeof useOpen> }) {
-  const { opening, problem } = opener;
-  return (
-    <>
-      <div role="status" className="progress-note">
-        {opening && <p>{OPENING[opening]}</p>}
-        {problem?.refused && <p>{problem.text}</p>}
-      </div>
-      {problem && !problem.refused && <Notice title="It is still sealed">{problem.text}</Notice>}
-    </>
   );
 }
 
@@ -635,7 +613,7 @@ function ApprovePanel({ now, wallet, tx, heading }: PanelProps & { now: number }
 interface SealPanelProps extends PanelProps {
   round: Round;
   choice: Choice;
-  opener: ReturnType<typeof useOpen>;
+  opener: Opener;
   join: (side: Side, amount: bigint) => Promise<void>;
 }
 
@@ -770,7 +748,7 @@ function Joined({
 }: {
   round: Round;
   wallet: WalletState;
-  opener: ReturnType<typeof useOpen>;
+  opener: Opener;
   heading: PanelProps['heading'];
   now: number;
 }) {
@@ -829,6 +807,10 @@ function Joined({
           </div>
         )}
         <OpeningStatus opener={opener} />
+        <p>
+          <Link to="/positions">Your positions</Link> shows what happens next, and lets you collect.{' '}
+          <Link to={`/public/${String(round.id)}`}>See what the world sees</Link> of this join.
+        </p>
         {!(known && paidValue === 0n) && currentStep(round, now) !== 'collect' && <Locked expiry={round.expiry} />}
       </Window>
       <Compare

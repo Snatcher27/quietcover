@@ -1,11 +1,11 @@
-// Joining a round, on a chain that runs on this computer. Run `npx hardhat build` in the folder above first.
+// Joining, following and collecting, on a chain that runs on this computer. Run `npx hardhat build` in the folder above first.
 import { defineConfig } from '@playwright/test';
 
 import base from './playwright.config.ts';
 
 export default defineConfig({
   ...base,
-  testMatch: 'join.spec.ts',
+  testMatch: ['join.spec.ts', 'positions.spec.ts'],
   globalSetup: './tests/local/chain.ts',
   // They share the chain and its clock.
   workers: 1,

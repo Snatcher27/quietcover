@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 
+import { MoveForward } from '../components/MoveForward';
 import { RoundCard } from '../components/RoundCard';
 import { Button, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
@@ -48,11 +49,17 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
             round={round}
             now={now}
             actions={
-              statusOf(round, now).tone === 'open' && (
-                <Link className="button" to={`/join/${String(round.id)}`}>
-                  Join round {round.id}
-                </Link>
-              )
+              <>
+                {statusOf(round, now).tone === 'open' && (
+                  <Link className="button" to={`/join/${String(round.id)}`}>
+                    Join round {round.id}
+                  </Link>
+                )}
+                <MoveForward round={round} now={now} />
+                {round.participants > 0 && (
+                  <Link to={`/public/${String(round.id)}`}>See what the world sees of round {round.id}</Link>
+                )}
+              </>
             }
           />
         ))}
@@ -153,6 +160,9 @@ function Hero() {
               </dd>
             </div>
           </dl>
+          <p className="slip-more">
+            <Link to="/public">See it with real data</Link>
+          </p>
         </div>
       </div>
     </div>

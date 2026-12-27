@@ -8,7 +8,11 @@ import { ADDRESSES, explorerUrl, sourceUrl } from './lib/config';
 import { Rounds } from './pages/Rounds';
 
 /** Add a page here and to the routes below. */
-const NAV = [{ to: '/', label: 'Rounds' }];
+const NAV = [
+  { to: '/', label: 'Rounds' },
+  { to: '/positions', label: 'Your positions' },
+  { to: '/public', label: 'Public view' },
+];
 
 const CONTRACTS = [
   { name: 'QuietCover', address: ADDRESSES.quietCover },
@@ -16,8 +20,10 @@ const CONTRACTS = [
   { name: 'Demo price', address: ADDRESSES.demoFeed },
 ];
 
-/** Its own download, as it brings Zama's SDK. */
+// Downloads of their own, as they bring Zama's SDK.
 const Join = lazy(() => import('./pages/Join').catch(() => ({ default: NotLoaded })));
+const Positions = lazy(() => import('./pages/Positions').catch(() => ({ default: NotLoaded })));
+const PublicView = lazy(() => import('./pages/PublicView').catch(() => ({ default: NotLoaded })));
 
 function NotLoaded() {
   return (
@@ -57,7 +63,7 @@ export function App() {
             <ul className="nav">
               {NAV.map(({ to, label }) => (
                 <li key={to}>
-                  <NavLink to={to} end>
+                  <NavLink to={to} end={to === '/'}>
                     {label}
                   </NavLink>
                 </li>
@@ -69,24 +75,21 @@ export function App() {
       </header>
       <main ref={main} tabIndex={-1}>
         <NetworkNotice />
-        <Routes>
-          <Route path="/" element={<Rounds />} />
-          <Route
-            path="/join/:id"
-            element={
-              <Suspense
-                fallback={
-                  <div className="page">
-                    <Loading what="the round" />
-                  </div>
-                }
-              >
-                <Join />
-              </Suspense>
-            }
-          />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <div className="page">
+              <Loading what="the round" />
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/" element={<Rounds />} />
+            <Route path="/join/:id" element={<Join />} />
+            <Route path="/positions" element={<Positions />} />
+            <Route path="/public/:id?" element={<PublicView />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
       </main>
       <footer className="footer">
         <div className="page footer__row">

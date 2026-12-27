@@ -3,6 +3,7 @@
 import { defineChain, getContractAddress } from 'viem';
 
 export const RPC_URLS = ['http://127.0.0.1:8546'] as const;
+export const LOGS_RPC_URL = RPC_URLS[0];
 export const CHAIN = defineChain({
   id: 31337,
   name: 'Local test chain',
@@ -31,5 +32,12 @@ export const GAS = {
   wrap: 1_500_000n,
   operator: 100_000n,
   join: 6_000_000n,
+  close: 15_000_000n,
+  finish: 3_000_000n,
+  observe: 300_000n,
+  settle: 15_000_000n,
+  cancel: 200_000n,
+  reveal: 2_000_000n,
+  collect: 5_000_000n,
 } as const;
 export const GAS_PRICE = 100_000_000n;

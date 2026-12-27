@@ -1,7 +1,7 @@
+import { createPublicClient, type Address, type PublicClient } from 'viem';
 import { createConfig, fallback, http, injected } from 'wagmi';
-import type { Address } from 'viem';
 
-import { CHAIN, DEPLOYMENT, RPC_URLS } from './network';
+import { CHAIN, DEPLOYMENT, LOGS_RPC_URL, RPC_URLS } from './network';
 
 export { CHAIN, GAS, GAS_PRICE, RPC_URLS } from './network';
 
@@ -30,4 +30,10 @@ export const wagmiConfig = createConfig({
       { retryCount: 0 },
     ),
   },
+});
+
+/** For past events only. */
+export const logsClient: PublicClient = createPublicClient({
+  chain: CHAIN,
+  transport: http(LOGS_RPC_URL, { timeout: 10_000, retryCount: 1 }),
 });

@@ -16,6 +16,8 @@ export type Kind = keyof typeof GAS;
 
 export interface Pending {
   kind: Kind;
+  /** The round it is about, if any. */
+  round?: number;
   hash: Hex;
   /** By this device's clock, in milliseconds. */
   sentAt: number;
@@ -84,6 +86,8 @@ export async function followUp(
 interface Activity {
   /** The wallet is asking its owner to confirm this. */
   asking: Kind | null;
+  /** What `asking`, `pending`, `ended` or `failed` is about, whichever is set. */
+  subject: { kind: Kind; round?: number } | null;
   pending: Pending | null;
   /** How the last transaction ended. */
   ended: { kind: Kind; hash: Hex; how: 'success' | 'reverted' | 'replaced' } | null;
@@ -114,7 +118,8 @@ function activityOf(account: Address): Activity {
   const key = storageKey(account);
   let activity = activities.get(key);
   if (!activity) {
-    activity = { asking: null, pending: read(key), ended: null, failed: null };
+    const pending = read(key);
+    activity = { asking: null, subject: pending, pending, ended: null, failed: null };
     activities.set(key, activity);
   }
   return activity;
@@ -141,7 +146,7 @@ function change(account: Address, part: Partial<Activity>) {
 function adopt(account: Address) {
   const { asking, pending } = activityOf(account);
   const others = asking || pending ? null : read(storageKey(account));
-  if (others) change(account, { pending: others, ended: null, failed: null });
+  if (others) change(account, { subject: others, pending: others, ended: null, failed: null });
 }
 
 const subscribeTo = (account: Address) => (listener: () => void) => {
@@ -159,6 +164,10 @@ const subscribeTo = (account: Address) => (listener: () => void) => {
 export type Call = Pick<WriteContractParameters, 'address' | 'abi' | 'functionName' | 'args'>;
 
 export type Transactions = ReturnType<typeof useTransactions>;
+
+/** Whether the last transaction is one of `kinds`, about `round`. */
+export const isAbout = ({ subject }: Transactions, kinds: readonly Kind[], round?: number) =>
+  subject !== null && kinds.includes(subject.kind) && subject.round === round;
 
 /** Sends for `account`, one transaction at a time, and tells how it is going. `send` never throws. */
 export function useTransactions(account: Address) {
@@ -214,16 +223,16 @@ export function useTransactions(account: Address) {
   });
 
   const send = useCallback(
-    async (kind: Kind, call: Call) => {
+    async (kind: Kind, call: Call, round?: number) => {
       adopt(account);
       const { asking, pending } = activityOf(account);
       // The wallet may have switched to another account while something was being prepared for this one.
       if (asking || pending || getConnection(config).address !== account) return;
-      change(account, { asking: kind, ended: null, failed: null });
+      change(account, { asking: kind, subject: { kind, round }, ended: null, failed: null });
       const mined = getTransactionCount(client, { address: account }).catch(() => undefined);
       try {
         const hash = await writeContract(config, { ...call, account, chainId: CHAIN.id, gas: GAS[kind] });
-        change(account, { asking: null, pending: { kind, hash, sentAt: Date.now() } });
+        change(account, { asking: null, pending: { kind, round, hash, sentAt: Date.now() } });
       } catch (error) {
         const failed = {
           refused: isRefusal(error),

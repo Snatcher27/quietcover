@@ -1,0 +1,413 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import type { Address, Hex } from 'viem';
+
+import { MoveForward } from '../components/MoveForward';
+import { GetAccount, useAccount } from '../components/NetworkNotice';
+import { NotAnswering } from '../components/NotAnswering';
+import { OpeningStatus } from '../components/OpeningStatus';
+import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
+import { Button, DemoBadge, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
+import { ZamaRoot } from '../components/ZamaRoot';
+import { quietCoverAbi } from '../lib/abi';
+import { ADDRESSES } from '../lib/config';
+import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
+import { formatAmount, formatTime, timeLeft } from '../lib/format';
+import { nextStep } from '../lib/nextStep';
+import { usePositions, type Position } from '../lib/positions';
+import { NOT_CHARGED, resultOf, type Stake } from '../lib/result';
+import { currentStep, isDemo, Phase, statusOf, type Round } from '../lib/roundStatus';
+import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
+import { useOpen, type Opener } from '../lib/useOpen';
+import { useWalletState } from '../lib/walletState';
+
+export default function Positions() {
+  return (
+    <ZamaRoot>
+      <PositionsPage />
+    </ZamaRoot>
+  );
+}
+
+function PositionsPage() {
+  const rounds = useRounds();
+  const account = useAccount();
+  return (
+    <div className="page join">
+      <header className="join__head">
+        <h1>Your positions</h1>
+        <p>Every round this wallet has joined. Only you can open what is inside.</p>
+      </header>
+      <NotAnswering query={rounds} />
+      {!account ? (
+        <Envelope className="envelope--single">
+          <Window className="panel">
+            <h2>Connect the wallet you joined with</h2>
+            <p>Your rounds are found on the chain by your address. Nothing about them is kept in this browser.</p>
+            <GetAccount />
+          </Window>
+        </Envelope>
+      ) : rounds.data ? (
+        // Everything opened goes at once with the account, before another one is shown.
+        <OfAccount key={account} account={account} snapshot={rounds.data} />
+      ) : (
+        !rounds.error && <Loading what="your positions" />
+      )}
+    </div>
+  );
+}
+
+/** The sealed values of a position that exist by now. */
+const handlesOf = ({ paid, cover, deposit, filled, payout }: Position) =>
+  [paid, cover, deposit, filled, payout].filter((handle) => handle !== null);
+
+function stakeOf({ paid, cover, deposit }: Position, opened: Opener['opened']): Stake | null {
+  const [a, b, c] = [opened[paid], opened[cover], opened[deposit]];
+  return a === undefined || b === undefined || c === undefined ? null : { paid: a, cover: b, deposit: c };
+}
+
+const sealed = (handles: readonly Hex[]) => handles.map((handle) => ({ handle, contract: ADDRESSES.quietCover }));
+
+function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot }) {
+  const { positions, error, isFetching, refetch } = usePositions(account);
+  const now = useChainNow(snapshot.offset);
+  const opener = useOpen();
+  const { opened, opening, open } = opener;
+  /** Where something was last asked to be opened: at the top, or in one round. */
+  const [asked, setAsked] = useState<'all' | number>('all');
+
+  const closed = (positions ?? []).flatMap(handlesOf).filter((handle) => opened[handle] === undefined);
+  const hasOpened = Object.keys(opened).length > 0;
+
+  // Once the owner has opened their amounts, what comes later, such as a payout, opens by itself. It
+  // needs no other signature. Each value is tried once, so that a failure does not repeat itself.
+  const tried = useRef(new Set<Hex>());
+  useEffect(() => {
+    if (!hasOpened || opening !== null) return;
+    const fresh = closed.filter((handle) => !tried.current.has(handle));
+    if (fresh.length === 0) return;
+    for (const handle of fresh) tried.current.add(handle);
+    void open(sealed(fresh));
+  });
+
+  if (!positions) {
+    return error ? (
+      <Notice
+        title="Your positions could not be read"
+        action={
+          <Button busy={isFetching} onClick={() => void refetch()}>
+            {isFetching ? 'Trying again' : 'Try again'}
+          </Button>
+        }
+      >
+        BNB testnet did not answer. Your money is not affected.
+      </Notice>
+    ) : (
+      <Loading what="your positions" />
+    );
+  }
+  if (positions.length === 0) {
+    return (
+      <Envelope className="envelope--single">
+        <Window className="panel">
+          <h2>This wallet has not joined a round yet</h2>
+          <p>If you joined with another wallet or account, switch to it. Otherwise, find a round that is open.</p>
+          <Link className="button" to="/">
+            See the rounds
+          </Link>
+        </Window>
+      </Envelope>
+    );
+  }
+
+  const openAll = () => {
+    setAsked('all');
+    for (const handle of closed) tried.current.add(handle);
+    void open(sealed(closed));
+  };
+  const cards = positions.map((position) => {
+    const round = snapshot.rounds.find(({ id }) => id === position.round);
+    return { position, round, waits: round && currentStep(round, now) === 'collect' && !position.collected };
+  });
+  // Money that can be collected comes first, then the newest round.
+  cards.sort((a, b) => Number(b.waits ?? false) - Number(a.waits ?? false));
+  return (
+    <>
+      <div className="window opener">
+        <div className="opener__text">
+          <h2>{closed.length === 0 ? 'Your amounts are open' : 'Your amounts are sealed'}</h2>
+          <p>
+            {closed.length === 0
+              ? 'Only this page shows them. They are gone when you reload it, leave it, or switch account.'
+              : 'Sign once in your wallet to open them all, on this page only. It is not a transaction and costs nothing.'}
+          </p>
+        </div>
+        {closed.length > 0 && (
+          <Button busy={opening !== null} onClick={openAll}>
+            {opening ? 'Opening' : 'Open my amounts'}
+          </Button>
+        )}
+        {asked === 'all' && <OpeningStatus opener={opener} />}
+      </div>
+      {cards.map(({ position, round }) =>
+        round ? (
+          <PositionCard
+            key={position.round}
+            {...{ account, position, round, now, opener }}
+            status={asked === position.round && <OpeningStatus opener={opener} />}
+            onAsk={() => {
+              setAsked(position.round);
+            }}
+          />
+        ) : (
+          <p key={position.round} className="empty">
+            You joined round {position.round}, but it could not be read just now. This page tries again every few
+            seconds.
+          </p>
+        ),
+      )}
+    </>
+  );
+}
+
+interface CardProps {
+  account: Address;
+  position: Position;
+  round: Round;
+  now: number;
+  opener: Opener;
+  /** How opening something in this card is going. */
+  status: ReactNode;
+  onAsk: () => void;
+}
+
+function PositionCard({ account, position, round, now, opener, status, onAsk }: CardProps) {
+  const tx = useTransactions(account);
+  const stake = stakeOf(position, opener.opened);
+  const received = position.payout ? opener.opened[position.payout] : undefined;
+  const state = statusOf(round, now);
+  const canCollect = currentStep(round, now) === 'collect' && !position.collected;
+  const title = `position-${String(round.id)}`;
+  const openThis = () => {
+    onAsk();
+    void opener.open(sealed(handlesOf(position)));
+  };
+  return (
+    <Envelope tint={round.id} role="article" aria-labelledby={title} className="position">
+      <Window className="panel">
+        <div className="position__head">
+          <h2 id={title}>Round {round.id}</h2>
+          <span className={`status status--${state.tone}`}>{state.label}</span>
+          {isDemo(round) && <DemoBadge />}
+        </div>
+        {stake?.paid === 0n ? (
+          <NotCharged canCollect={canCollect} />
+        ) : position.collected ? (
+          <Collected {...{ round, stake, received, opener }} openThis={openThis} />
+        ) : (
+          <p>{whatNext(round, now)}</p>
+        )}
+        {canCollect && <Collect {...{ account, round, tx }} quiet={stake?.paid === 0n} onAsk={onAsk} />}
+        {status}
+        {isAbout(tx, ['collect', 'reveal'], round.id) && (
+          <TransactionStatus
+            tx={tx}
+            overtaken={tx.subject?.kind === 'collect' ? position.collected : position.filled !== null}
+          />
+        )}
+        <MoveForward round={round} now={now} />
+        {!position.collected && position.filled === null && stake?.paid !== 0n && (
+          <Reveal {...{ account, round, tx, onAsk }} />
+        )}
+        <p>
+          <Link to={`/public/${String(round.id)}`}>See what the world sees of round {round.id}</Link>
+        </p>
+      </Window>
+      <Values position={position} stake={stake} opened={opener.opened} />
+    </Envelope>
+  );
+}
+
+function whatNext(round: Round, now: number): string {
+  const due = nextStep(round, now) !== null;
+  switch (currentStep(round, now)) {
+    case 'join':
+      return `You are in the round. Joining closes in ${timeLeft(round.cutoff - now)}. Then the contract checks whether enough people joined.`;
+    case 'check':
+      return `Joining is over. ${due ? 'The round waits for the step below.' : 'The contract checks whether enough people joined.'} If they did, cover starts. If not, you can take back what you paid.`;
+    case 'cover':
+      return `Cover runs until ${formatTime(round.expiry)}, or until a payout. You have nothing to do now. Come back after that to collect.`;
+    case 'settling':
+      return `Cover is over. ${due ? 'Once the step below is done, you can collect.' : 'You can collect as soon as the final amounts are worked out.'}`;
+    case 'collect':
+      return round.phase === Phase.Cancelled
+        ? 'This round was cancelled. Take back exactly what you paid.'
+        : `This round ended ${round.triggered ? 'with' : 'without'} a payout. Collect what it owes you, whichever side you took. It can be done once, and there is no hurry.`;
+  }
+}
+
+function NotCharged({ canCollect }: { canCollect: boolean }) {
+  return (
+    <>
+      <p>
+        <strong>{NOT_CHARGED}</strong> When you joined, the private balance was smaller than the payment, or the amount
+        was outside the limits.
+      </p>
+      {canCollect && (
+        <p>
+          There is nothing to collect. Everyone else can see who never collects, though, and may guess why. Collecting
+          zero makes this wallet look like the others, and costs only the network fee.
+        </p>
+      )}
+    </>
+  );
+}
+
+function Collected({
+  round,
+  stake,
+  received,
+  opener,
+  openThis,
+}: {
+  round: Round;
+  stake: Stake | null;
+  received: bigint | undefined;
+  opener: Opener;
+  openThis: () => void;
+}) {
+  if (stake && received !== undefined) {
+    return (
+      <div className="result">
+        <dl className="result__sums">
+          <div>
+            <dt>You received</dt>
+            <dd>{formatAmount(received)}</dd>
+          </div>
+          <div>
+            <dt>You had paid</dt>
+            <dd>{formatAmount(stake.paid)}</dd>
+          </div>
+        </dl>
+        <p>{resultOf(round, stake, received)}</p>
+      </div>
+    );
+  }
+  return (
+    <>
+      <p>
+        <strong>You have collected from this round.</strong> The money has arrived in your private balance, whether or
+        not the amount is opened here.
+      </p>
+      {opener.opening === null && (
+        <Button onClick={openThis}>{opener.problem ? 'Try to open the amount again' : 'Open what I received'}</Button>
+      )}
+    </>
+  );
+}
+
+interface ActionProps {
+  account: Address;
+  round: Round;
+  tx: Transactions;
+  onAsk: () => void;
+}
+
+const quietCover = { address: ADDRESSES.quietCover, abi: quietCoverAbi } as const;
+
+/** Whether a transaction of this wallet is under way, wherever it was started. */
+function useBusy(account: Address, round: Round, tx: Transactions) {
+  const { state: wallet } = useWalletState(account, round.id);
+  return { wallet, busy: tx.asking !== null || tx.pending !== null || wallet?.busy === true };
+}
+
+function Collect({ account, round, tx, quiet, onAsk }: ActionProps & { quiet: boolean }) {
+  const { wallet, busy } = useBusy(account, round, tx);
+  return (
+    <>
+      {wallet && !busy && <FeeNotice wallet={wallet} coming={['collect']} />}
+      <Button
+        quiet={quiet}
+        busy={busy}
+        onClick={() => {
+          onAsk();
+          void tx.send('collect', { ...quietCover, functionName: 'collect', args: [BigInt(round.id)] }, round.id);
+        }}
+      >
+        {quiet ? 'Collect zero' : round.phase === Phase.Cancelled ? 'Take back what I paid' : 'Collect my money'}
+      </Button>
+    </>
+  );
+}
+
+const CAN_REVEAL: readonly Phase[] = [Phase.Active, Phase.Triggered, Phase.Settled];
+
+/** Optional, and open to both sides, so that asking for it says nothing. */
+function Reveal({ account, round, tx, onAsk }: ActionProps) {
+  const { busy } = useBusy(account, round, tx);
+  if (!CAN_REVEAL.includes(round.phase)) return null;
+  return (
+    <details>
+      <summary>How much of the cover was filled?</summary>
+      <div className="panel reveal">
+        <p>
+          If buyers asked for more cover than the pool holds, each got the same share of it. The contract can work out
+          your part, for you alone. This is optional: you are paid the right amount without it.
+        </p>
+        <p>
+          It takes one transaction, which others can see. Buyers and investors can both send it, and for an investor the
+          answer is always zero. Still, buyers have more reason to ask, so others may take it as a hint.
+        </p>
+        <Button
+          quiet
+          busy={busy}
+          onClick={() => {
+            onAsk();
+            void tx.send(
+              'reveal',
+              { ...quietCover, functionName: 'revealMyCover', args: [BigInt(round.id)] },
+              round.id,
+            );
+          }}
+        >
+          Work out my cover
+        </Button>
+      </div>
+    </details>
+  );
+}
+
+function Values({ position, stake, opened }: { position: Position; stake: Stake | null; opened: Opener['opened'] }) {
+  const { filled, payout, collected } = position;
+  const show = (value: bigint | undefined) =>
+    value === undefined ? <Sealed /> : <span className="unsealed">{formatAmount(value)}</span>;
+  const isBuyer = stake !== null && stake.cover > 0n;
+  const isInvestor = stake !== null && stake.deposit > 0n;
+  const rows: { label: string; value: ReactNode }[] = [
+    {
+      label: 'Your side',
+      value: stake ? (
+        <span className="unsealed">{isBuyer ? 'Buyer' : isInvestor ? 'Investor' : 'None'}</span>
+      ) : (
+        <Sealed />
+      ),
+    },
+    {
+      label: isBuyer ? 'Cover you asked for' : isInvestor ? 'You invested' : 'Your amount',
+      value: show(stake ? stake.cover + stake.deposit : undefined),
+    },
+    { label: 'You paid', value: show(stake?.paid) },
+    ...(isInvestor ? [] : [{ label: 'Cover you got', value: filled ? show(opened[filled]) : 'Not worked out' }]),
+    { label: 'You received', value: collected && payout ? show(opened[payout]) : 'Not collected' },
+  ];
+  return (
+    <dl className="slip position__values">
+      {rows.map(({ label, value }) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

@@ -1,0 +1,511 @@
+import { useId, useState, type ReactNode } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import type { Address, Hex } from 'viem';
+
+import { GetAccount, useAccount } from '../components/NetworkNotice';
+import { NotAnswering } from '../components/NotAnswering';
+import { OpeningStatus } from '../components/OpeningStatus';
+import { Button, DemoBadge, Loading, Notice, Sealed } from '../components/ui';
+import { ZamaRoot } from '../components/ZamaRoot';
+import { ADDRESSES, explorerUrl, transactionUrl } from '../lib/config';
+import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
+import type { Join } from '../lib/findJoins';
+import { formatAmount, formatTime } from '../lib/format';
+import { useRoundPositions, type Position } from '../lib/positions';
+import { NOT_CHARGED } from '../lib/result';
+import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
+import { useJoins } from '../lib/useJoins';
+import { useOpen } from '../lib/useOpen';
+import { shortAddress } from '../lib/wallet';
+
+export default function PublicView() {
+  return (
+    <ZamaRoot>
+      <PublicViewPage />
+    </ZamaRoot>
+  );
+}
+
+/** The newest finished round that people joined tells the most. */
+function example(rounds: readonly Round[], now: number): Round | undefined {
+  const newest = [...rounds].sort((a, b) => b.id - a.id);
+  const joined = newest.filter(({ participants }) => participants > 0);
+  return joined.find((round) => currentStep(round, now) === 'collect') ?? joined[0] ?? newest[0];
+}
+
+function PublicViewPage() {
+  const query = useRounds();
+  return (
+    <div className="page join public">
+      <header className="join__head">
+        <h1>What the world sees, and what you see</h1>
+        <p>
+          One round, one wallet, one record. The left side is read from BNB testnet as you look. The right side opens
+          only for its owner.
+        </p>
+      </header>
+      <NotAnswering query={query} />
+      {query.data ? <Rounds snapshot={query.data} /> : !query.error && <Loading what="the round" />}
+      <Limits />
+    </div>
+  );
+}
+
+function Rounds({ snapshot }: { snapshot: Snapshot }) {
+  const { id } = useParams();
+  const now = useChainNow(snapshot.offset);
+  // Chosen once, so that the page does not change by itself when another round finishes.
+  const [first] = useState(() => example(snapshot.rounds, now)?.id);
+  const wanted = id === undefined ? first : /^\d{1,9}$/.test(id) ? Number(id) : -1;
+  const round = snapshot.rounds.find((one) => one.id === wanted);
+  const better = example(snapshot.rounds, now);
+  if (!round) {
+    return (
+      <div className="empty panel">
+        <h2>{snapshot.rounds.length === 0 ? 'There are no rounds yet' : `Round ${id ?? ''} could not be found`}</h2>
+        {better && <Link to={`/public/${String(better.id)}`}>See round {better.id} instead</Link>}
+      </div>
+    );
+  }
+  return (
+    <OneRound
+      key={round.id}
+      {...{ round, now }}
+      rounds={snapshot.rounds}
+      better={better && better.id !== round.id && better.participants > 0 ? better : undefined}
+    />
+  );
+}
+
+const wallets = (count: number) => `${String(count)} ${count === 1 ? 'wallet' : 'wallets'}`;
+
+function OneRound({
+  round,
+  rounds,
+  now,
+  better,
+}: {
+  round: Round;
+  rounds: readonly Round[];
+  now: number;
+  better: Round | undefined;
+}) {
+  const account = useAccount();
+  const joins = useJoins(round);
+  const found = joins.data?.joins ?? [];
+  // The connected wallet is asked about too, so that it is found even if the node has no history.
+  const others = found.map(({ who }) => who).filter((who) => who !== account);
+  const positions = useRoundPositions(round.id, account ? [account, ...others] : others);
+  const all = positions.data?.positions ?? [];
+  const mine = all.find(({ who }) => who === account);
+
+  const [picked, setPicked] = useState<Address | null>(null);
+  const shown = all.find(({ who }) => who === picked) ?? mine ?? all[0];
+  const join = found.find(({ who }) => who === shown?.who);
+  const isLoading = joins.isPending || (positions.isPending && positions.fetchStatus !== 'idle');
+  const failed = joins.error ?? positions.error;
+
+  return (
+    <>
+      <Picker {...{ round, rounds, now, shown, account }} joined={all} pick={setPicked} />
+      {round.participants === 0 ? (
+        <Nobody round={round} better={better} />
+      ) : shown ? (
+        <Letter
+          key={account ?? ''}
+          position={shown}
+          join={join}
+          account={account}
+          hasMine={mine !== undefined}
+          round={round}
+          pickMine={() => {
+            setPicked(null);
+          }}
+        />
+      ) : failed ? null : (
+        isLoading && <Loading what="who joined" />
+      )}
+      {failed && (
+        <Notice
+          title={joins.error ? 'The list of wallets could not be loaded' : 'The sealed values could not be loaded'}
+          action={
+            <Button
+              busy={joins.isFetching || positions.isFetching}
+              onClick={() => {
+                if (joins.error) void joins.refetch();
+                if (positions.error) void positions.refetch();
+              }}
+            >
+              {joins.isFetching || positions.isFetching ? 'Trying again' : 'Try again'}
+            </Button>
+          }
+        >
+          The public node did not answer. The same list is on{' '}
+          <a href={`${explorerUrl(ADDRESSES.quietCover)}#events`}>BscScan</a>.
+        </Notice>
+      )}
+      {all.length > 0 && <Everyone round={round} joins={found} positions={all} shown={shown} pick={setPicked} />}
+    </>
+  );
+}
+
+function Picker({
+  round,
+  rounds,
+  now,
+  joined,
+  shown,
+  account,
+  pick,
+}: {
+  round: Round;
+  rounds: readonly Round[];
+  now: number;
+  joined: readonly Position[];
+  shown: Position | undefined;
+  account: Address | undefined;
+  pick: (who: Address) => void;
+}) {
+  const navigate = useNavigate();
+  const [roundField, walletField] = [useId(), useId()];
+  const sorted = [...rounds].sort((a, b) => b.id - a.id);
+  return (
+    <div className="picker">
+      <div>
+        <label htmlFor={roundField}>Round</label>
+        <select
+          id={roundField}
+          value={round.id}
+          onChange={(event) => void navigate(`/public/${event.target.value}`, { replace: true })}
+        >
+          {sorted.map((one) => (
+            <option key={one.id} value={one.id}>
+              {`Round ${String(one.id)}: ${statusOf(one, now).label.toLowerCase()}, ${wallets(one.participants)}`}
+            </option>
+          ))}
+        </select>
+      </div>
+      {shown && (
+        <div>
+          <label htmlFor={walletField}>Wallet</label>
+          <select
+            id={walletField}
+            value={shown.who}
+            onChange={(event) => {
+              pick(event.target.value as Address);
+            }}
+          >
+            {joined.map(({ who }) => (
+              <option key={who} value={who}>
+                {shortAddress(who)}
+                {who === account && ' (yours)'}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {isDemo(round) && <DemoBadge />}
+    </div>
+  );
+}
+
+/** A reference as the contract stores it: all 32 bytes. Read aloud, only its ends. */
+function Reference({ handle }: { handle: Hex }) {
+  return (
+    <span className="reference">
+      <span className="hidden">{`A reference, ${handle.slice(0, 6)} to ${handle.slice(-4)}`}</span>
+      <code aria-hidden="true">
+        {handle
+          .slice(2)
+          .match(/.{8}/g)
+          ?.map((part, i) => (
+            <span key={i}>{part}</span>
+          ))}
+      </code>
+    </span>
+  );
+}
+
+interface Line {
+  label: string;
+  /** What the chain holds. A string is a reference to a sealed number, anything else is public. */
+  world: Hex | { text: ReactNode };
+  you: ReactNode;
+}
+
+interface LetterProps {
+  round: Round;
+  position: Position;
+  join: Join | undefined;
+  account: Address | undefined;
+  hasMine: boolean;
+  pickMine: () => void;
+}
+
+/** The scene of this page: the closed envelope as it lies on the chain, beside the letter inside it. */
+function Letter({ round, position, join, account, hasMine, pickMine }: LetterProps) {
+  const { who, paid, cover, deposit, filled, payout, collected } = position;
+  const opener = useOpen();
+  const { opened, opening, open } = opener;
+  const isMine = who === account;
+  const handles = [paid, cover, deposit, filled, payout].filter((handle) => handle !== null);
+  const isOpen = isMine && handles.every((handle) => opened[handle] !== undefined);
+  const values = [opened[paid], opened[cover], opened[deposit]];
+  const [paidValue, coverValue, depositValue] = isMine ? values : [];
+
+  const inside = (value: ReactNode) => (value === undefined ? <Sealed /> : <span className="unsealed">{value}</span>);
+  const amount = (handle: Hex) => {
+    const value = isMine ? opened[handle] : undefined;
+    return inside(value === undefined ? undefined : formatAmount(value));
+  };
+  const side =
+    paidValue === undefined || coverValue === undefined || depositValue === undefined
+      ? undefined
+      : coverValue > 0n
+        ? 'Buyer'
+        : depositValue > 0n
+          ? 'Investor'
+          : 'Neither';
+
+  const lines: Line[] = [
+    {
+      label: 'Wallet',
+      world: { text: <a href={explorerUrl(who)}>{who}</a> },
+      you: isMine ? 'You' : shortAddress(who),
+    },
+    {
+      label: 'Joined',
+      world: {
+        text: join ? (
+          <>
+            {formatTime(join.time)}, in <a href={transactionUrl(join.hash)}>this transaction</a>
+          </>
+        ) : (
+          'Yes. The node did not give the time.'
+        ),
+      },
+      you: join ? formatTime(join.time) : 'Yes',
+    },
+    {
+      label: 'Side',
+      world: {
+        text: 'Cannot be told. Every wallet has both of the next two values. One of them is zero, and it does not show which.',
+      },
+      you: inside(side),
+    },
+    { label: 'Cover asked for', world: cover, you: amount(cover) },
+    { label: 'Money invested', world: deposit, you: amount(deposit) },
+    { label: 'Paid', world: paid, you: amount(paid) },
+    ...(filled ? [{ label: 'Cover filled', world: filled, you: amount(filled) }] : []),
+    payout
+      ? { label: 'Received', world: payout, you: amount(payout) }
+      : { label: 'Received', world: { text: collected ? 'Collected' : 'Not collected yet' }, you: 'Not collected yet' },
+  ];
+
+  return (
+    <section aria-label="Both sides of one record" className={`letter${isMine ? ' letter--mine' : ''}`}>
+      {/* The roles are written out because a grid takes them away from a table. */}
+      <table role="table" className="letter__table">
+        <thead role="rowgroup">
+          <tr role="row">
+            <td role="cell" />
+            <th role="columnheader" scope="col">
+              <span className="letter__head">The world sees</span>
+              <span className="fine">Read from BNB testnet just now</span>
+            </th>
+            <th role="columnheader" scope="col">
+              <span className="letter__head">{isMine ? 'You see' : 'Only its owner can open'}</span>
+              <span className="fine">
+                {isMine
+                  ? isOpen
+                    ? 'Opened for you alone, on this page'
+                    : 'Sealed until you open it'
+                  : `Sealed for everyone but ${shortAddress(who)}`}
+              </span>
+            </th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {lines.map(({ label, world, you }) => (
+            <tr role="row" key={label}>
+              <th role="rowheader" scope="row">
+                {label}
+              </th>
+              <td role="cell">
+                {typeof world === 'string' ? (
+                  <Reference handle={world} />
+                ) : (
+                  <span className="letter__window">{world.text}</span>
+                )}
+              </td>
+              <td role="cell">{you}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="letter__foot">
+        <p className="fine">
+          <strong>What the letters and numbers are.</strong> For each amount, the contract stores only this reference to
+          an encrypted number. The encrypted number itself is kept by Zama’s network. The reference says nothing about
+          the amount, not even whether it is zero. The ending is the same everywhere: it only names the network and the
+          kind of number.
+        </p>
+        <div className="letter__action">
+          {isMine ? (
+            isOpen ? (
+              <p>{paidValue === 0n ? NOT_CHARGED : `You opened ${String(handles.length)} values. Nobody else can.`}</p>
+            ) : (
+              <Button
+                busy={opening !== null}
+                onClick={() => void open(handles.map((handle) => ({ handle, contract: ADDRESSES.quietCover })))}
+              >
+                {opening ? 'Opening' : 'Open my side'}
+              </Button>
+            )
+          ) : hasMine ? (
+            <>
+              <p>This is someone else’s record, so it stays sealed for you.</p>
+              <Button quiet onClick={pickMine}>
+                Show mine
+              </Button>
+            </>
+          ) : account ? (
+            <p>
+              Your wallet is not in round {round.id}, so everything here stays sealed for you, as for everyone else.
+            </p>
+          ) : (
+            <>
+              <p>In this round yourself? Connect your wallet to open your own side.</p>
+              <GetAccount />
+            </>
+          )}
+          {isMine && <OpeningStatus opener={opener} />}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Nobody({ round, better }: { round: Round; better: Round | undefined }) {
+  return (
+    <div className="empty panel">
+      <h2>Nobody has joined round {round.id}</h2>
+      <p>
+        So there is nothing to see yet but its public terms. When a wallet joins, its address and the time appear here
+        for everyone. Its side and its amounts appear only as references that nobody else can open.
+      </p>
+      {better && (
+        <Link className="button" to={`/public/${String(better.id)}`}>
+          See round {better.id}, with {wallets(better.participants)}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function Everyone({
+  round,
+  joins,
+  positions,
+  shown,
+  pick,
+}: {
+  round: Round;
+  joins: readonly Join[];
+  positions: readonly Position[];
+  shown: Position | undefined;
+  pick: (who: Address) => void;
+}) {
+  const missing = round.participants - joins.length;
+  const joinOf = (who: Address) => joins.find((join) => join.who === who);
+  // In the order of joining, and never with one wallet singled out by its place.
+  const sorted = [...positions].sort((a, b) => (joinOf(a.who)?.block ?? 0) - (joinOf(b.who)?.block ?? 0));
+  return (
+    <section className="everyone" aria-labelledby="everyone">
+      <h2 id="everyone">
+        {round.participants === 1 ? 'The only wallet in the round' : 'From outside, every wallet looks the same'}
+      </h2>
+      <p>
+        Buyers, investors, and any wallet whose payment did not go through: they send the same transaction and leave the
+        same kind of record.
+      </p>
+      {missing > 0 && (
+        <p role="status">
+          The contract counts {wallets(round.participants)}, but the public node listed {joins.length}. This page keeps
+          asking for the rest.
+        </p>
+      )}
+      <table className="everyone__table">
+        <thead>
+          <tr>
+            <th scope="col">Wallet</th>
+            <th scope="col">Joined</th>
+            <th scope="col">Side and amounts</th>
+            <th scope="col">Collected</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map(({ who, collected }) => {
+            const join = joinOf(who);
+            return (
+              <tr key={who}>
+                <td>
+                  <button
+                    type="button"
+                    className="link"
+                    aria-pressed={who === shown?.who}
+                    aria-label={`Show the record of ${shortAddress(who)}`}
+                    onClick={() => {
+                      pick(who);
+                      window.scrollTo({ top: 0 });
+                    }}
+                  >
+                    {shortAddress(who)}
+                  </button>
+                </td>
+                <td>{join ? <a href={transactionUrl(join.hash)}>{formatTime(join.time)}</a> : 'Not known'}</td>
+                <td>
+                  <Sealed />
+                </td>
+                <td>{collected ? 'Yes' : 'No'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function Limits() {
+  return (
+    <section className="section" aria-labelledby="limits">
+      <h2 id="limits">What the outside can still learn</h2>
+      <div className="notes">
+        <div>
+          <h3>From the transactions</h3>
+          <p>
+            Which wallets joined and collected, and when. If a wallet makes money private just before it joins, that
+            amount is public and may be a hint. So is asking for one’s filled cover, which buyers have more reason to
+            do.
+          </p>
+        </div>
+        <div>
+          <h3>From the network fee</h3>
+          <p>
+            Very little. In our test rounds, joining as a buyer or an investor differed by at most 60 units of gas out
+            of 1.4 million. The first wallet to join pays a little more, whichever side it takes.
+          </p>
+        </div>
+        <div>
+          <h3>From your own result</h3>
+          <p>
+            An investor’s own return shows quite exactly how the premiums or payouts compare with all the money
+            invested. With round amounts, that alone can be enough to estimate the totals. Someone who controlled every
+            other wallet in a round could estimate yours.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -1,6 +1,6 @@
 // Opening sealed values. Part of Zama's SDK, so only pages inside `ZamaRoot` can use this.
 import { useZamaSDK } from '@zama-fhe/react-sdk';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Address, Hex } from 'viem';
 
 import { ADDRESSES } from './config';
@@ -32,44 +32,60 @@ export function useOpen() {
   const [opened, setOpened] = useState<Partial<Record<Hex, bigint>>>({});
   const [opening, setOpening] = useState<Opening>(null);
   const [problem, setProblem] = useState<{ refused: boolean; text: string } | null>(null);
+  /** Counts the times something was asked for, so that a wait can be timed from its own start. */
+  const [attempt, setAttempt] = useState(0);
+  const running = useRef<{ stop: AbortController; values: readonly Sealed[] } | null>(null);
 
   const here = useHere();
+  useEffect(() => () => running.current?.stop.abort(), []);
 
-  const decrypt = async (values: readonly Sealed[]) => {
+  const decrypt = async (values: readonly Sealed[], signal: AbortSignal, isOver: () => boolean) => {
     const inputs = values.map(({ handle, contract }) => ({ encryptedValue: handle, contractAddress: contract }));
     for (let attempt = 1; ; attempt++) {
       try {
-        return await sdk.decryption.decryptValues(inputs, { timeout: 60_000 });
+        return await sdk.decryption.decryptValues(inputs, { timeout: 60_000, signal });
       } catch (error) {
-        if (attempt >= 5 || !mayBeEarly(error)) throw error;
+        if (attempt >= 5 || isOver() || !mayBeEarly(error)) throw error;
         await new Promise((resolve) => setTimeout(resolve, 3_000));
-        if (!here.current) throw error;
+        if (isOver()) throw error;
       }
     }
   };
 
   const open = async (values: readonly Sealed[]) => {
+    running.current?.stop.abort();
+    const stop = new AbortController();
+    running.current = { stop, values };
+    const isOver = () => stop.signal.aborted || !here.current;
     setProblem(null);
+    setAttempt((count) => count + 1);
     try {
       if (!(await sdk.permits.hasPermit(CONTRACTS))) {
         setOpening('signing');
         await sdk.permits.grantPermit(CONTRACTS);
       }
       // The SDK would ask the next account for a signature that nobody requested.
-      if (!here.current) return;
+      if (isOver()) return;
       setOpening('opening');
-      const clear = await decrypt(values);
+      const clear = await decrypt(values, stop.signal, isOver);
+      if (isOver()) return;
       setOpened((before) => ({ ...before, ...(clear as Record<Hex, bigint>) }));
     } catch (error) {
+      if (isOver()) return;
       const refused = isRefusal(error);
       const text = refused
         ? 'You said no in your wallet, so it stays sealed. You can open it whenever you like.'
         : walletProblem(error, 'Zama’s network did not open it. Wait a minute, then try again.');
       setProblem({ refused, text });
     } finally {
-      setOpening(null);
+      if (!isOver()) setOpening(null);
     }
   };
 
-  return { opened, opening, problem, open };
+  /** Asks again for the same values, and forgets the attempt under way. */
+  const retry = () => open(running.current?.values ?? []);
+
+  return { opened, opening, problem, attempt, open, retry };
 }
+
+export type Opener = ReturnType<typeof useOpen>;

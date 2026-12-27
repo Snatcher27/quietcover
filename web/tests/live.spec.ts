@@ -36,3 +36,21 @@ test('a permit is signed in the browser, and nobody can open a balance that is n
   expect(opened).toEqual([]);
   expect(refusal.join(' ')).toMatch(/not (authorized|allowed|entitled)/i);
 });
+
+test('the public view shows the seven wallets of round 2 as BNB testnet stores them', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('http://127.0.0.1:4173/#/public/2');
+  const rows = page.locator('.everyone__table tbody tr');
+  await expect(rows).toHaveCount(7, { timeout: 40_000 });
+  for (const row of await rows.all()) {
+    await expect(row.getByRole('link')).toHaveAttribute('href', /testnet\.bscscan\.com\/tx\/0x[0-9a-f]{64}$/);
+  }
+  // Real references: 32 bytes each, all different.
+  const shown = (await page.locator('.reference code').allTextContents()).map((text) => text.replaceAll(/\s/g, ''));
+  expect(shown).toHaveLength(4);
+  for (const reference of shown) expect(reference).toMatch(/^(?!0{64})[0-9a-f]{64}$/);
+  expect(new Set(shown).size).toBe(4);
+  await expect(page.getByRole('table').first().getByText('Sealed', { exact: true })).toHaveCount(4);
+  expect(errors).toEqual([]);
+});

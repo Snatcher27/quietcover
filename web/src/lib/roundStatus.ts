@@ -44,7 +44,7 @@ export interface Round {
 /** The contract needs this many paid buyers, and as many paid investors. */
 export const MIN_PER_SIDE = 3;
 /** How far ahead of the chain a price's time may be. */
-const MAX_AHEAD = 60;
+export const MAX_AHEAD = 60;
 
 export interface Status {
   /** `open`: can be joined. `running`: cover is on. `waiting`: a step is due. */

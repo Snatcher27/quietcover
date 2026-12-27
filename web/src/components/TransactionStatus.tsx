@@ -10,10 +10,20 @@ const DONE: Record<Kind, string> = {
   wrap: 'Done. That test USDC is now private.',
   operator: 'Permission given. It lasts one hour.',
   join: 'Your join is on the chain.',
+  close: 'Done. Joining is closed.',
+  finish: 'Done. The contract has the answer.',
+  observe: 'Done. The price has been checked.',
+  settle: 'Done. The final amounts are worked out.',
+  cancel: 'Done. The round is cancelled.',
+  reveal: 'Done. Your cover has been worked out, and only you can open it.',
+  collect: 'Collected. The money is in your private balance.',
 };
 
-/** How the wallet's current or last transaction is going, in words, with a way out of every trouble. */
-export function TransactionStatus({ tx }: { tx: Transactions }) {
+/**
+ * How the wallet's current or last transaction is going, in words, with a way out of every trouble.
+ * `overtaken`: what it was for has been done, so a refusal by the network is no trouble at all.
+ */
+export function TransactionStatus({ tx, overtaken }: { tx: Transactions; overtaken?: boolean }) {
   const { asking, pending, ended, failed, stopWaiting } = tx;
   const reverted = ended?.how === 'reverted';
   return (
@@ -31,6 +41,12 @@ export function TransactionStatus({ tx }: { tx: Transactions }) {
         {ended?.how === 'replaced' && (
           <p>Your wallet replaced that transaction with another. This page shows what the chain says now.</p>
         )}
+        {reverted && overtaken && (
+          <p>
+            Someone was a moment faster, so your transaction was not needed. Only the network fee was used. What you see
+            now is up to date.
+          </p>
+        )}
         {failed?.refused && <p>You said no in your wallet, so nothing was sent. Carry on whenever you like.</p>}
       </div>
       {stopWaiting && (
@@ -45,7 +61,7 @@ export function TransactionStatus({ tx }: { tx: Transactions }) {
           Look for it in your wallet. If it failed or was cancelled there, stop waiting and try again.
         </Notice>
       )}
-      {reverted && (
+      {reverted && !overtaken && (
         <Notice title="The network refused that step">
           {ended.kind === 'join'
             ? 'You are not in this round, and only the network fee was used. Joining may have closed, the last place may have gone, or your permission may have ended while you were confirming.'
