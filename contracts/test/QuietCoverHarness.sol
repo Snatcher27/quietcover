@@ -37,6 +37,11 @@ contract QuietCoverHarness is QuietCover {
         FHE.allow(token.confidentialBalanceOf(address(this)), msg.sender);
     }
 
+    /// @dev Lets the owner check what settle worked out.
+    function revealPayRate(uint256 id) external onlyOwner {
+        FHE.allow(_rounds[id].payRate, msg.sender);
+    }
+
     function revealTotals(uint256 id) external onlyOwner {
         euint64[5] memory totals = getTotals(id);
         for (uint256 i = 0; i < totals.length; i++) FHE.allow(totals[i], msg.sender);

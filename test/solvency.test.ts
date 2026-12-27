@@ -15,9 +15,9 @@ import {
   UNIT,
   viem,
 } from './helpers.js';
+import { expectedPayouts, member, ONE, type Member } from './model.js';
 
 const [ACTIVE, TRIGGERED] = [2, 3];
-const ONE = 1n << 14n;
 const MAX_AMOUNT = 10_000n * UNIT;
 const FUNDS = 200_000n * UNIT;
 
@@ -33,13 +33,6 @@ function seededRandom(seed: bigint): (below: bigint) => bigint {
   };
 }
 
-/** `amount` is what was asked for. `paid` is zero for an amount out of range. */
-interface Member {
-  isBuyer: boolean;
-  amount: bigint;
-  paid: bigint;
-}
-
 /**
  * 6 to 10 participants. The first 3 buy and the next 3 invest, so the round goes ahead; the rest
  * do either, some with an amount out of range. One side is shrunk so that both full and partial
@@ -53,28 +46,8 @@ function randomMembers(random: (below: bigint) => bigint, rate: bigint): Member[
     const invalid = i >= 6 && random(4n) === 0n;
     const largest = isBuyer === smallBuyers ? MAX_AMOUNT / 8n : MAX_AMOUNT;
     const amount = invalid ? MAX_AMOUNT + 1n + random(UNIT) : UNIT + random(largest - UNIT + 1n);
-    const paid = invalid ? 0n : isBuyer ? (amount * rate + 9_999n) / 10_000n : amount;
-    return { isBuyer, amount, paid };
+    return invalid ? { isBuyer, amount, paid: 0n } : member(isBuyer, amount, rate);
   });
-}
-
-/** What each member of a round must be paid, computed in the clear. */
-function expectedPayouts(members: Member[], triggered: boolean) {
-  const sum = (values: bigint[]) => values.reduce((a, b) => a + b, 0n);
-  const buyers = members.filter((m) => m.isBuyer && m.paid > 0n);
-  const capital = sum(members.filter((m) => !m.isBuyer).map((m) => m.paid));
-  const asked = sum(buyers.map((m) => m.amount));
-  const premiums = sum(buyers.map((m) => m.paid));
-  const fill = asked > capital ? (capital * ONE) / asked : ONE;
-  const owed = triggered ? (asked * fill) / ONE : 0n;
-  const rate = ((capital + (premiums * fill) / ONE - owed) * ONE) / capital;
-
-  const payouts = members.map((m) => {
-    if (m.paid === 0n) return 0n;
-    if (!m.isBuyer) return (m.paid * rate) / ONE;
-    return (m.paid * (ONE - fill)) / ONE + (triggered ? (m.amount * fill) / ONE : 0n);
-  });
-  return { fill, payouts, total: sum(payouts), paid: sum(members.map((m) => m.paid)) };
 }
 
 void describe('QuietCover solvency', async function () {
@@ -97,7 +70,7 @@ void describe('QuietCover solvency', async function () {
       const members = randomMembers(random, BigInt(rateBps));
       for (const [j, m] of members.entries()) await join(cover, id, users[j], m.isBuyer, m.amount);
       const triggered = i % 2 === 0;
-      rounds.push({ id, triggered, members, ...expectedPayouts(members, triggered) });
+      rounds.push({ id, triggered, members, ...expectedPayouts(members, BigInt(rateBps), triggered) });
     }
     assert.ok(rounds.some((r) => r.fill === ONE) && rounds.some((r) => r.fill < ONE));
 

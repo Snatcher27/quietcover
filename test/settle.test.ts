@@ -322,10 +322,12 @@ void describe('QuietCover settling and collecting', async function () {
           const asked = BigInt(buyerCount) * max;
           const premiums = BigInt(buyerCount) * premium;
           const fill = asked > capital ? (capital * one) / asked : one;
-          const left = capital + (premiums * fill) / one - (triggered ? (asked * fill) / one : 0n);
-          const payRate = (left * one) / capital;
+          const kept = (premiums * fill) / one;
           const buyerGets = (premium * (one - fill)) / one + (triggered ? (max * fill) / one : 0n);
-          const investorGets = (max * payRate) / one;
+          // Untriggered, the gain at 1,000 bps is kept with 3 more bits.
+          const investorGets = triggered
+            ? (max * (((capital + kept - (asked * fill) / one) * one) / capital)) / one
+            : max + (max * (((kept << 3n) * one) / capital)) / (one << 3n);
 
           const held = await contractBalance(harness, token, owner);
           assert.equal(held, capital + premiums);

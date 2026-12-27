@@ -171,8 +171,8 @@ event Joined(uint256 indexed id, address indexed who);
 **Interfaces:**
 - Produces: `settle(uint256 id)` (Triggered, or Active at or after expiry); `collect(uint256 id)`; `lastPayout(uint256 id, address who) returns (euint64)`; event `Collected(uint256 indexed id, address indexed who)`.
 
-- [ ] **Step 1: Write failing tests**, allowing only downward rounding of at most `paid-or-cover / 2^14 + 1` units per component:
-  - capital 10,000, cover 1,000, premium 20. Triggered: buyers get 1,000, investors 9,020. Not triggered: buyers 0, investors 10,020.
+- [ ] **Step 1: Write failing tests**, allowing only downward rounding of at most `paid-or-cover / 2^14 + 1` units per component (an untriggered investor: `deposit / 2^(14+s) + 1`):
+  - capital 10,000, cover 1,000, premium 20. Triggered: buyers get 1,000, investors 9,020. Not triggered: buyers 0, investors 10,020 (deposits 5,000, 3,000 and 2,000 receive 5,009.994506, 3,005.996704 and 2,003.997802).
   - buyers asking 20,000: half the premium returns in both outcomes, half the cover when triggered.
   - cancelled: every participant gets exactly `paid`.
   - double collect, collect before settlement, settle early or twice: revert.
@@ -181,7 +181,7 @@ event Joined(uint256 indexed id, address indexed who);
   - two rounds at once: collecting everything from one leaves the other fully payable.
   - solvency: 10 seeded random rounds of 6 to 10 participants, both outcomes; total payouts never exceed total paid.
 - [ ] **Step 2:** Run both files in parallel, expect FAIL.
-- [ ] **Step 3: Implement.** `payRate = ratio(capital + premiumsKept - (triggered ? coverFilled : 0), capital)`. Payout is `(deposit * payRate >> 14) + (premium * (2^14 - fill) >> 14) + (triggered ? cover * fill >> 14 : 0)`. Mark collected before transferring.
+- [ ] **Step 3: Implement.** Triggered: `payRate = ratio(capital + premiumsKept - coverFilled, capital)` and a deposit becomes `deposit * payRate >> 14`. Not triggered: `gain = ratio(premiumsKept << s, capital)`, with `s` the largest such that `rateBps * 2^s <= 10000`, and a deposit becomes `deposit + (deposit * gain >> (14 + s))`. Payout adds `premium * (2^14 - fill) >> 14` and, if triggered, `cover * fill >> 14`. Mark collected before transferring.
 - [ ] **Step 4:** Run all contract tests, expect PASS. Commit `add settlement and collection`.
 - [ ] **Step 5:** Review the full contract for reentrancy, access grants and missing checks; add a failing test before fixing anything found.
 

@@ -395,14 +395,17 @@ void describe('scripts', async function () {
         [true, false],
       );
       const capital = [5_000n, 3_000n, 2_000n];
-      for (const [r, invested] of [
-        [4_510n, 2_706n, 1_804n],
-        [5_010n, 3_006n, 2_004n],
-      ].entries()) {
+      // Exact for the triggered round. The other keeps 2^-19 of precision: exactly, 5,010 and so on.
+      const triggeredShares = [4_510n, 2_706n, 1_804n].map((value) => value * UNIT);
+      const untriggeredShares = [5_009_994_506n, 3_005_996_704n, 2_003_997_802n];
+      for (const [r, invested] of [triggeredShares, untriggeredShares].entries()) {
         const [a, b, c, d, e, f, short] = report.rounds[r].participants;
         const covered = r === 0 ? [500n, 300n, 200n] : [0n, 0n, 0n];
         for (const [i, buyer] of [a, b, c].entries()) about(buyer.payout, covered[i], [500n, 300n, 200n][i]);
-        for (const [i, investor] of [d, e, f].entries()) about(investor.payout, invested[i], capital[i]);
+        for (const [i, investor] of [d, e, f].entries()) {
+          if (r === 1) assert.equal(investor.payout, String(invested[i]));
+          else about(investor.payout, invested[i] / UNIT, capital[i]);
+        }
         assert.deepEqual([short.paid, short.payout], ['0', '0']);
         assert.equal(short.balanceAfter, short.balanceBefore);
         for (const participant of report.rounds[r].participants) {
@@ -614,6 +617,14 @@ void describe('scripts', async function () {
       const shifted = right.map((value, i) => value + (i === 3 ? -UNIT : i === 4 ? UNIT : 0n));
       assert.throws(() => {
         checkPayouts(participants, true, paid, shifted);
+      }, /expected about/);
+
+      // Untriggered, an investor may be short by one part in 2^19 of the deposit, not one in 2^14.
+      const earned = [0n, 0n, 0n, 5_009_994_506n, 3_005_996_704n, 2_003_997_802n, 0n];
+      checkPayouts(participants, false, paid, earned);
+      const coarse = [0n, 0n, 0n, 5_009_765_625n, 3_005_859_375n, 2_003_906_250n, 0n];
+      assert.throws(() => {
+        checkPayouts(participants, false, paid, coarse);
       }, /expected about/);
     });
 

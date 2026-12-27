@@ -56,6 +56,8 @@ const CAST: readonly (readonly [Role, bigint])[] = [
 const SHORT_HOLDS = UNIT;
 const RATE_BPS = 200n;
 const ONE = 1n << 14n;
+/** An untriggered round's gain keeps this many more bits: the most with RATE_BPS x 2^bits <= 10,000. */
+const GAIN_BITS = 5n;
 const LOW_PRICE = 90_000_000n;
 const POLL = 10;
 
@@ -148,10 +150,14 @@ function model(participants: Participant[], triggered: boolean) {
   const premiums = sum(of('buyer').map(charge));
   const fill = asked > capital ? (capital * ONE) / asked : ONE;
   const owed = triggered ? (asked * fill) / ONE : 0n;
-  const payRate = ((capital + (premiums * fill) / ONE - owed) * ONE) / capital;
+  const kept = (premiums * fill) / ONE;
+  const payRate = ((capital + kept - owed) * ONE) / capital;
+  const gain = ((kept << GAIN_BITS) * ONE) / capital;
   const payouts = participants.map((p, i) => {
     if (p.role === 'short') return 0n;
-    if (p.role === 'investor') return (p.amount * payRate) / ONE;
+    if (p.role === 'investor') {
+      return triggered ? (p.amount * payRate) / ONE : p.amount + (p.amount * gain) / (ONE << GAIN_BITS);
+    }
     return (paid[i] * (ONE - fill)) / ONE + (triggered ? (p.amount * fill) / ONE : 0n);
   });
   return { paid, payouts };
@@ -165,7 +171,8 @@ const FIGURES = {
 
 /**
  * Checks what was really paid out without using the contract's formula: no more than was paid in,
- * and each figure short of Task 6's by no more than one step of the fill and pay rates.
+ * and each figure short of Task 6's by no more than one step of the fill and pay rates, or for an
+ * investor in an untriggered round one step of the much finer gain.
  */
 export function checkPayouts(
   participants: Participant[],
@@ -178,9 +185,10 @@ export function checkPayouts(
     throw new Error(`${String(sum(payouts))} was paid out, more than was paid in (${String(sum(paid))})`);
   }
   const figures = FIGURES[triggered ? 'triggered' : 'untriggered'];
-  for (const [i, { account, amount }] of participants.entries()) {
+  for (const [i, { account, amount, role }] of participants.entries()) {
     const below = figures[i] * UNIT - payouts[i];
-    if (below < 0n || below > amount / ONE + 1n) {
+    const step = !triggered && role === 'investor' ? ONE << GAIN_BITS : ONE;
+    if (below < 0n || below > amount / step + 1n) {
       throw new Error(`${account.address} received ${String(payouts[i])}, expected about ${String(figures[i] * UNIT)}`);
     }
   }

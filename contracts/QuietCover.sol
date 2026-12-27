@@ -59,7 +59,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         // Set by finishClosing for a round that goes ahead. Settling needs both.
         euint64 coverFilled;
         euint64 premiumsKept;
-        // Set by settle: what each unit of capital becomes, scaled by 2^14.
+        // Set by settle. Triggered: what each unit of capital becomes, scaled by 2^14. Otherwise what
+        // each unit gains, scaled by 2^(14 + _gainShift).
         euint64 payRate;
     }
 
@@ -312,14 +313,21 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
             revert WrongPhase();
         }
 
-        // Investors share the capital and the premiums kept, less the cover filled if triggered.
-        // This never goes below zero, as coverFilled is at most the capital.
-        euint64 left = FHE.add(round.capital, round.premiumsKept);
-        if (round.triggered) left = FHE.sub(left, round.coverFilled);
-        // ratio() needs left < 2 * capital. The rate is at most 10% and every premium is at least
-        // one unit before rounding up, so each premium is below 20% of its cover. The cover filled
-        // is at most the capital, so premiumsKept is below the capital, which is not zero.
-        round.payRate = FHE.allowThis(EncryptedRatio.ratio(left, round.capital));
+        // ratio(n, capital) needs n < 2 * capital, and the capital of a round that went ahead is not
+        // zero. A premium is its cover x rateBps / 10,000, at least 1 before rounding up, so rounding
+        // at most doubles it, never quite. The cover filled is at most the capital. So premiumsKept
+        // is below capital x rateBps / 5,000, which is at most a fifth of the capital.
+        euint64 n;
+        if (round.triggered) {
+            // Investors share the capital and the premiums kept, less the cover filled. This never
+            // goes below zero, and is below 2 * capital as premiumsKept is below the capital.
+            n = FHE.sub(FHE.add(round.capital, round.premiumsKept), round.coverFilled);
+        } else {
+            // Investors keep their capital, so only the gain is divided, shifted up to keep more of
+            // it. n < 2 * capital, at most 2^50, because rateBps x 2^shift <= 10,000.
+            n = FHE.shl(round.premiumsKept, _gainShift(round.terms.rateBps));
+        }
+        round.payRate = FHE.allowThis(EncryptedRatio.ratio(n, round.capital));
 
         _setPhase(id, round, Phase.Settled);
     }
@@ -453,18 +461,29 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         emit PhaseChanged(id, phase);
     }
 
-    /// @dev What a settled round owes a position: the deposit at the pay rate, the premium on the
-    /// part of the cover not filled, and if triggered the part that was. Every part is computed for
-    /// every position, and each is rounded down, so that all payouts together never exceed what was
-    /// paid in.
+    /// @dev The largest shift with rateBps x 2^shift <= 10,000: how far settle shifts the premiums
+    /// of an untriggered round up before dividing. From 3 to 13.
+    function _gainShift(uint16 rateBps) private pure returns (uint8 shift) {
+        while (uint256(rateBps) << (shift + 1) <= BPS) ++shift;
+    }
+
+    /// @dev What a settled round owes a position: for a deposit, its part at the pay rate if
+    /// triggered, else the deposit and its part of the gain; the premium on the part of the cover
+    /// not filled; and if triggered the part that was. Every part is computed for every position,
+    /// and each is rounded down, so that all payouts together never exceed what was paid in.
     function _settledPayout(Round storage round, Position storage position) private returns (euint64 owed) {
         // An investor's deposit is all they paid and a buyer has none, so the rest is the premium.
         euint64 premium = FHE.sub(position.paid, position.deposit);
-        owed = FHE.add(
-            _scale(position.deposit, round.payRate),
-            _scale(premium, FHE.sub(FULL_FILL, round.fill))
-        );
-        if (round.triggered) owed = FHE.add(owed, _scale(position.cover, round.fill));
+        euint64 unfilled = _scale(premium, FHE.sub(FULL_FILL, round.fill));
+        if (round.triggered) {
+            owed = FHE.add(_scale(position.deposit, round.payRate), unfilled);
+            owed = FHE.add(owed, _scale(position.cover, round.fill));
+        } else {
+            // Cannot overflow: a deposit is below 2^47 and the gain below 2^15.
+            uint8 bits = EncryptedRatio.BITS + _gainShift(round.terms.rateBps);
+            euint64 earned = FHE.shr(FHE.mul(position.deposit, round.payRate), bits);
+            owed = FHE.add(FHE.add(position.deposit, earned), unfilled);
+        }
     }
 
     /// @dev `value * factor / 2^14`, rounded down, so that the round never owes more than it holds.

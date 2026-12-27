@@ -66,14 +66,25 @@ price sources. The insured coin is never the settlement token.
    investment proceeds, or zero.
 
 Example: capital 10,000, rate 2%, cover 1,000, premium 20. Triggered: buyer gets 1,000, investors share 9,020.
-Not triggered: investors share 10,020. If buyers ask for 20,000 in total, each gets half the cover and half the premium back.
+Not triggered: investors share 10,020, less rounding: deposits of 5,000, 3,000 and 2,000 receive 5,009.994506,
+3,005.996704 and 2,003.997802. If buyers ask for 20,000 in total, each gets half the cover and half the premium back.
 
 **Dividing by a hidden number.** FHEVM only divides by public numbers. QuietCover does long division under
-encryption: about 15 rounds of shift, compare, subtract and select, giving a rate precise to 1/16,384. Amounts and
-participant count are bounded so everything fits in 64 bits. Results round down, so the contract stays solvent.
-The loss is up to 1/16,384 of the deposit, premium or cover a payment is worked out from, not of the payment
-itself, so a payout much smaller than the deposit can lose a larger share of itself (for example about 0.2% in a
-fully used, triggered pool at a 2% rate). The leftover stays in the contract.
+encryption: about 15 rounds of shift, compare, subtract and select, giving a ratio precise to 1/16,384. Amounts and
+participant count are bounded so everything fits in 64 bits. There is one division per round, and it depends on
+the public outcome:
+
+- **Triggered:** the ratio is what each unit of capital becomes.
+- **Not triggered:** investors keep their deposits, so only the gain (premiums kept over capital) is divided. The
+  premiums are first shifted up by `s` bits, the largest with rate x 2^s at most 10,000 (3 bits at a 10% rate, 5
+  at 2%, 13 at 0.01%), which keeps `s` more bits of precision. `s` comes from the public rate alone.
+
+Results round down, so the contract stays solvent, and the leftover stays in the contract. In a triggered round,
+and for a returned premium, the loss is up to 1/16,384 of the deposit, premium or cover a payment is worked out
+from, not of the payment itself, so a payout much smaller than the deposit can lose a larger share of itself (for
+example about 0.2% in a fully used, triggered pool at a 2% rate). An investor in a round that is not triggered
+loses at most 1/2^(14+s) of the deposit (1/524,288 at 2%). A pool used so little that the premiums kept are
+below that share of the capital still earns nothing.
 
 Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed per transaction and 3.3M of the
 5M allowed in sequence. Both limits were read from the live contract on chain 97. This is an estimate until measured.
@@ -112,7 +123,7 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 ### Limits that remain
 
 - Wallet addresses are visible: the public sees that an address joined, not why or with how much.
-- An investor's own return hints at premiums relative to capital, and a partly filled buyer learns the fill
+- An investor's own return hints at premiums relative to capital (more precisely when not triggered), and a partly filled buyer learns the fill
   proportion. Someone controlling every other address could estimate the last person's amount.
 - Address minimums do not prove different people.
 - Money is locked until settlement. Rounds are short (7 days suggested; minutes for the demo).
