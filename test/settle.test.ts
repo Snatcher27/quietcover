@@ -263,7 +263,7 @@ void describe('QuietCover settling and collecting', async function () {
 
     for (const triggered of [true, false]) {
       void it(`pays a full round closed before the cutoff, triggered = ${String(triggered)}`, async () => {
-        const terms = { ...(await roundTerms(feed.address)), maxParticipants: 6 };
+        const terms = { ...(await roundTerms(feed.address)), maxParticipants: 6, closeWhenFull: true };
         await cover.write.createRound([terms]);
         await fill(1n);
         await cover.write.closeJoining([1n]);

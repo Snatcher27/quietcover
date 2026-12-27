@@ -52,6 +52,8 @@ export interface RoundPlan {
   maxGap: number;
   maxAge: number;
   maxParticipants: number;
+  /** Whether joining may be closed, and cover start, before the cutoff once every place is taken. */
+  closeWhenFull: boolean;
 }
 
 /**
@@ -68,6 +70,7 @@ export const LIVE: RoundPlan = {
   maxGap: 2 * 3600,
   maxAge: LIVE_MAX_AGE,
   maxParticipants: 20,
+  closeWhenFull: false,
 };
 /** The demo price is set by hand, so it stays usable for a day. */
 export const DEMO: RoundPlan = {
@@ -77,6 +80,7 @@ export const DEMO: RoundPlan = {
   maxGap: 100,
   maxAge: 86_400,
   maxParticipants: 12,
+  closeWhenFull: true,
 };
 
 /** What the public demo feed calls itself, to tell it from any other contract. */
@@ -202,6 +206,7 @@ export async function createRound(
     expiry: cutoff + plan.term,
     lowFor: plan.lowFor,
     maxGap: plan.maxGap,
+    closeWhenFull: plan.closeWhenFull,
     sources: [source],
     maxAges: [plan.maxAge],
   };

@@ -110,6 +110,7 @@ export async function roundTerms(source: Address) {
     expiry: now + 7200,
     lowFor: 600,
     maxGap: 300,
+    closeWhenFull: false,
     sources: [source],
     maxAges: [300],
   };

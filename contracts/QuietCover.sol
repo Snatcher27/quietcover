@@ -24,7 +24,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     /// @dev `maxAges[i]` is how old, in seconds, the price of `sources[i]` may be. A round triggers
     /// when readings stay at or below `triggerPrice8` for `lowFor` seconds, with no more than
     /// `maxGap` seconds between one reading and the next. Nobody can join while any source is at or
-    /// below `joinPrice8`.
+    /// below `joinPrice8`. With `closeWhenFull`, joining may be closed before the cutoff once every
+    /// place is taken, and cover then starts earlier and lasts longer for the same premium.
     struct Terms {
         string coin;
         uint64 triggerPrice8;
@@ -37,6 +38,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         uint40 expiry;
         uint32 lowFor;
         uint32 maxGap;
+        bool closeWhenFull;
         IPriceSource[] sources;
         uint32[] maxAges;
     }
@@ -221,15 +223,14 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         _record(round, position, buyer, ok, value, moved);
     }
 
-    /// @notice Ends joining, from the cutoff onward or as soon as the round is full. Anyone may call
-    /// it. It asks for the yes/no "are there enough of both sides" to be made public, and works out
-    /// how much of the cover asked can be filled. Closing early does not move the expiry: cover
-    /// starts earlier, and so lasts longer.
+    /// @notice Ends joining, from the cutoff onward, or as soon as a round with `closeWhenFull` is
+    /// full. Anyone may call it. It asks for the yes/no "are there enough of both sides" to be made
+    /// public, and works out how much of the cover asked can be filled. The expiry does not move.
     function closeJoining(uint256 id) external exists(id) {
         Round storage round = _rounds[id];
         if (round.phase != Phase.Joining) revert WrongPhase();
-        bool full = round.participants == round.terms.maxParticipants;
-        if (block.timestamp < round.terms.cutoff && !full) revert TooEarly();
+        bool early = round.terms.closeWhenFull && round.participants == round.terms.maxParticipants;
+        if (block.timestamp < round.terms.cutoff && !early) revert TooEarly();
 
         ebool enough = FHE.and(FHE.ge(round.buyers, MIN_PER_SIDE), FHE.ge(round.investors, MIN_PER_SIDE));
         round.enough = FHE.makePubliclyDecryptable(FHE.allowThis(enough));

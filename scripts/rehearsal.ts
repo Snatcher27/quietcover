@@ -63,8 +63,26 @@ const POLL = 10;
 
 /** Round 0 triggers. Round 1 runs to expiry, with a long timer so that few readings are needed. */
 const ROUNDS: readonly (RoundPlan & { triggers: boolean })[] = [
-  { triggers: true, join: 480, term: 600, lowFor: 90, maxGap: 75, maxAge: 86_400, maxParticipants: 8 },
-  { triggers: false, join: 480, term: 600, lowFor: 290, maxGap: 280, maxAge: 86_400, maxParticipants: 8 },
+  {
+    triggers: true,
+    join: 480,
+    term: 600,
+    lowFor: 90,
+    maxGap: 75,
+    maxAge: 86_400,
+    maxParticipants: 8,
+    closeWhenFull: true,
+  },
+  {
+    triggers: false,
+    join: 480,
+    term: 600,
+    lowFor: 290,
+    maxGap: 280,
+    maxAge: 86_400,
+    maxParticipants: 8,
+    closeWhenFull: true,
+  },
 ];
 
 const tokenAbi = parseAbi([

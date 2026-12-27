@@ -87,6 +87,9 @@ void describe('scripts', async function () {
       const left = cutoff - (await chainTime());
       assert.ok(left > 3 * 86_400 - 60 && left <= 3 * 86_400, String(left));
       assert.equal(expiry - cutoff, 30 * 86_400);
+      // Only the demo round may start its cover before the cutoff.
+      const [demo] = await cover.read.getRound([1n]);
+      assert.deepEqual([live.closeWhenFull, terms.closeWhenFull, demo.closeWhenFull], [false, false, true]);
       assert.deepEqual(readDeployment(options.path), { ...first, chainlinkRounds: [2] });
 
       assert.equal(await createChainlinkRound(context('deploy.json'), options.path, 1, 7), 3);

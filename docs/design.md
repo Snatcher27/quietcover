@@ -37,7 +37,7 @@ changing prices, early withdrawal, hiding wallet addresses.
 
 A **round** has public, fixed terms: insured coin, settlement token (cUSDCMock), trigger price, join
 price, premium rate, minimum and maximum amounts, participant limit, cutoff, expiry, how long the price must stay low,
-price sources. The insured coin is never the settlement token.
+price sources, and whether joining may close once the round is full. The insured coin is never the settlement token.
 
 1. **Join.** Until cutoff, each address joins once with an encrypted side (buy cover or provide capital) and an
    encrypted amount. Both sides use the same transaction, so an observer cannot tell a buyer from an investor.
@@ -47,8 +47,11 @@ price sources. The insured coin is never the settlement token.
    join again. One low source is enough to refuse, although a trigger needs all of them: a refused join costs nobody
    money, and a buyer who joins once a depeg has begun takes it from investors who cannot leave. The check uses only
    public prices, comes before anything encrypted, and is the same for both sides.
-2. **Closing.** From the cutoff, or as soon as every place is taken, anyone can close joining. The expiry does not
-   move, so a round closed early starts its cover earlier, for the same premium. Computed once, under encryption:
+2. **Closing.** From the cutoff, anyone can close joining. In a round whose terms say so (`closeWhenFull`), anyone can
+   also close it as soon as every place is taken. The expiry does not move, so cover then starts earlier and lasts
+   longer. Whoever joins such a round accepts that cover may start at any time from then on, for the same premium. Our
+   demo rounds are of this kind, so that a visitor need not wait; Chainlink rounds are not. Computed once, under
+   encryption:
    - Are there at least 3 funded investors and 3 paid buyers? Only this yes/no is made public. If no, the round
      is cancelled and everyone takes back what they paid.
    - If cover asked exceeds capital, every buyer is filled in the same proportion and the unused premium is
@@ -176,9 +179,10 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   Chainlink's testnet feed publishes about once a day, so for up to 26 hours people can join on a price from before a
   depeg. Short joining times and sources that publish often would limit it.
 - A stale or broken source stops joining as well as readings.
-- Cover in a full round can last longer than the time from cutoff to expiry, by up to the whole joining time, and
-  investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of them can fill a
-  round for the network fees and start its cover early.
+- In a round that may close when full, cover can last longer than the time from cutoff to expiry, by up to the whole
+  joining time, and investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of
+  them can fill such a round for the network fees and start its cover early. Rounds without that term always start
+  their cover after the cutoff.
 
 ## Parts
 
@@ -257,7 +261,7 @@ counts again at every reading.
 
 - Contract tests: both outcomes, cancellation, partial fill, encrypted against ordinary division, equal public traces for
   buyers and investors, zero, smallest, largest and oversized amounts, too little money, collecting twice, calls that come
-  early or late, joining at a low or stale price, full rounds closed early, and forged decryption proofs.
+  early or late, joining at a low or stale price, full rounds that may close early and that may not, and forged decryption proofs.
 - Ten random rounds that share the contract: every payout equals a calculation in the clear, and none pays out more than
   it took in.
 - Browser tests of joining, following and collecting, against a mock of the chain and a local one, at desktop and phone width.

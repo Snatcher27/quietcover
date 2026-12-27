@@ -55,8 +55,8 @@ void describe('QuietCover closing', async function () {
 
   const deployHarness = () => viem.deployContract('QuietCoverHarness', [token.address]);
 
-  async function createRound() {
-    const terms = { ...(await roundTerms(source)), maxParticipants: 8 };
+  async function createRound(closeWhenFull = false) {
+    const terms = { ...(await roundTerms(source)), maxParticipants: 8, closeWhenFull };
     ({ cutoff, expiry } = terms);
     await cover.write.createRound([terms]);
   }
@@ -250,27 +250,49 @@ void describe('QuietCover closing', async function () {
       assert.equal(await phase(), CLOSING);
     });
 
-    void it('works before the cutoff once the round is full, for anyone, and not one short of it', async () => {
-      await fill(0n, [500n, 300n, 200n, 100n], [5_000n, 3_000n, 2_000n]);
+    void it('waits for the cutoff in a full round that does not close when full', async () => {
+      await fill(0n, [500n, 300n, 200n, 100n], [5_000n, 3_000n, 2_000n, 1_000n]);
+      const [terms, , participants] = await cover.read.getRound([0n]);
+      assert.deepEqual([terms.closeWhenFull, participants], [false, terms.maxParticipants]);
+      await setNextBlockTime(cutoff - 1);
       await viem.assertions.revertWithCustomError(cover.write.closeJoining([0n]), cover, 'TooEarly');
 
-      await enter(0n, investors[3], false, 1_000n);
-      await cover.write.closeJoining([0n], { account: outsider });
+      await setNextBlockTime(cutoff);
+      await cover.write.closeJoining([0n]);
       assert.equal(await phase(), CLOSING);
-      await finishClosing(cover, 0n);
-      assert.equal(await phase(), ACTIVE);
+    });
+
+    void it('works before the cutoff in a full round that closes when full, for anyone, not one short', async () => {
+      await createRound(true);
+      await fill(1n, [500n, 300n, 200n, 100n], [5_000n, 3_000n, 2_000n]);
+      await viem.assertions.revertWithCustomError(cover.write.closeJoining([1n]), cover, 'TooEarly');
+
+      await enter(1n, investors[3], false, 1_000n);
+      await cover.write.closeJoining([1n], { account: outsider });
+      assert.equal(await phase(1n), CLOSING);
+      await finishClosing(cover, 1n);
+      assert.equal(await phase(1n), ACTIVE);
       assert.ok((await chainTime()) < cutoff);
-      await viem.assertions.revertWithCustomError(cover.write.closeJoining([0n]), cover, 'WrongPhase');
+      await viem.assertions.revertWithCustomError(cover.write.closeJoining([1n]), cover, 'WrongPhase');
+    });
+
+    void it('works from the cutoff in a round that closes when full but never filled', async () => {
+      await createRound(true);
+      await setNextBlockTime(cutoff);
+      await cover.write.closeJoining([1n]);
+
+      assert.equal(await phase(1n), CLOSING);
     });
 
     void it('cancels a full round without enough of both sides, before the cutoff', async () => {
+      await createRound(true);
       // Six ask for cover, and only two invest.
-      for (const user of users.slice(0, 6)) await enter(0n, user, true, 100n);
-      for (const user of users.slice(6, 8)) await enter(0n, user, false, 1_000n);
-      await cover.write.closeJoining([0n]);
-      await finishClosing(cover, 0n);
+      for (const user of users.slice(0, 6)) await enter(1n, user, true, 100n);
+      for (const user of users.slice(6, 8)) await enter(1n, user, false, 1_000n);
+      await cover.write.closeJoining([1n]);
+      await finishClosing(cover, 1n);
 
-      assert.equal(await phase(), CANCELLED);
+      assert.equal(await phase(1n), CANCELLED);
       assert.ok((await chainTime()) < cutoff);
     });
 
