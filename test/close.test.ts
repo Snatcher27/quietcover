@@ -146,6 +146,54 @@ void describe('QuietCover closing', async function () {
     }
   });
 
+  void describe('partial fill at the edges', () => {
+    /** Joins with an amount in the token's smallest unit, holding just enough to pay it. */
+    async function enterExact(id: bigint, user: Address, isBuyer: boolean, amount: bigint) {
+      await fund(token, cover, user, amount);
+      await join(cover, id, user, isBuyer, amount);
+    }
+
+    void it('closes the largest pool without overflowing', async () => {
+      const max = 2n ** 46n;
+      await cover.write.createRound([{ ...(await roundTerms(source)), maxAmount: max, maxParticipants: 8 }]);
+      for (const user of [...buyers, users[8]]) await enterExact(1n, user, true, max);
+      for (const user of investors.slice(0, 3)) await enterExact(1n, user, false, max);
+      await closeAndFinish(1n);
+
+      assert.equal(await phase(1n), ACTIVE);
+      // Cover asked is 5 x 2^46 and capital 3 x 2^46, together 2^49. The premium of each buyer is
+      // 2% of 2^46, rounded up.
+      const fillShare = (3n * FULL_FILL) / 5n;
+      const premiums = 5n * ((max * 200n + 9_999n) / 10_000n);
+      assert.deepEqual(await closingValues(1n), {
+        fill: fillShare,
+        coverFilled: (5n * max * fillShare) >> 14n,
+        premiumsKept: (premiums * fillShare) >> 14n,
+      });
+      assert.equal(await reveal(buyers[0], 1n), (max * fillShare) >> 14n);
+    });
+
+    void it('fills just under everything when cover asked is just above capital', async () => {
+      await fill(0n, [5_000n, 3_000n], enoughCapital);
+      await enterExact(0n, buyers[2], true, 2_000n * UNIT + 1n);
+      await closeAndFinish();
+
+      assert.equal(await phase(), ACTIVE);
+      assert.equal((await closingValues()).fill, FULL_FILL - 1n);
+    });
+
+    void it('fills nothing when cover asked is more than 16384 times capital', async () => {
+      await cover.write.createRound([{ ...(await roundTerms(source)), minAmount: 100n }]);
+      // Capital is 300 and cover asked 30,000,000,000, which is 10^8 times as much.
+      for (const user of buyers.slice(0, 3)) await enterExact(1n, user, true, 10_000n * UNIT);
+      for (const user of investors.slice(0, 3)) await enterExact(1n, user, false, 100n);
+      await closeAndFinish(1n);
+
+      assert.equal(await phase(1n), ACTIVE);
+      assert.deepEqual(await closingValues(1n), { fill: 0n, coverFilled: 0n, premiumsKept: 0n });
+    });
+  });
+
   void describe('minimum participants', () => {
     void it('cancels with 2 paid buyers and 1 unfunded buyer, computing no filled totals', async () => {
       await fill(0n, [500n, 300n], enoughCapital);
