@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { decrypt64, encryptJoin, increaseTime, publicDecryptBool, viem } from './helpers.js';
+import {
+  decrypt64,
+  deployCover,
+  encryptJoin,
+  fund,
+  increaseTime,
+  join,
+  plaintextStore,
+  publicDecryptBool,
+  roundTerms,
+  storageWrites,
+  UNIT,
+  viem,
+} from './helpers.js';
 
 void describe('test helpers', async function () {
   const [alice] = await viem.getWalletClients();
@@ -23,6 +36,23 @@ void describe('test helpers', async function () {
       await harness.simulate.verify([[side], decrypted.cleartexts, decrypted.proof]);
     });
   }
+
+  void it('storageWrites names the contract whose storage each write changed', async function () {
+    const { token, cover, feed } = await deployCover();
+    await cover.write.createRound([await roundTerms(feed.address)]);
+    await fund(token, cover, user, 100n * UNIT);
+    const writes = await storageWrites(await join(cover, 0n, user, true, UNIT));
+
+    // The chain itself confirms it: each address holds the last value written to each slot.
+    const last = new Map(writes.map((w) => [`${w.address} ${w.slot}`, w]));
+    for (const { address, slot, value } of last.values()) {
+      assert.equal(BigInt((await publicClient.getStorageAt({ address, slot })) ?? '0x0'), BigInt(value));
+    }
+    const written = new Set(writes.map((w) => w.address.toLowerCase()));
+    for (const address of [cover.address, token.address, await plaintextStore(cover.address)]) {
+      assert.ok(written.has(address.toLowerCase()), address);
+    }
+  });
 
   void it('increaseTime moves the chain clock forward', async function () {
     const start = (await publicClient.getBlock()).timestamp;

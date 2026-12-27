@@ -327,10 +327,11 @@ void describe('QuietCover rounds and joining', async function () {
       await cover.write.createRound([{ ...terms, maxGap: terms.lowFor - 1 }]);
     });
 
-    void it('accepts a timer one second shorter than the time from cutoff to expiry', async () => {
+    void it('accepts a timer that leaves exactly the closing time before expiry', async () => {
       const terms = await roundTerms(source);
+      assert.equal(await cover.read.CLOSING_TIME(), 300n);
 
-      await cover.write.createRound([{ ...terms, lowFor: terms.expiry - terms.cutoff - 1 }]);
+      await cover.write.createRound([{ ...terms, lowFor: terms.expiry - terms.cutoff - 300 }]);
     });
 
     void it('accepts the largest allowed values', async () => {
@@ -371,8 +372,8 @@ void describe('QuietCover rounds and joining', async function () {
       ['the trigger is zero', () => ({ triggerPrice8: 0n }), 'InvalidTrigger'],
       ['the price need not stay low for any time', () => ({ lowFor: 0 }), 'InvalidSchedule'],
       [
-        'the price must stay low as long as the round can be active',
-        (t) => ({ lowFor: t.expiry - t.cutoff }),
+        'the timer leaves less than the closing time before expiry',
+        (t) => ({ lowFor: t.expiry - t.cutoff - 299 }),
         'TimerTooLong',
       ],
       ['no gap between readings is allowed', () => ({ maxGap: 0 }), 'InvalidSchedule'],

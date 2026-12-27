@@ -3,7 +3,7 @@
 import type { ContractReturnType } from '@nomicfoundation/hardhat-viem/types';
 import { network } from 'hardhat';
 import assert from 'node:assert/strict';
-import { zeroHash, type Address, type Hex } from 'viem';
+import { getAddress, zeroHash, type Address, type Hex } from 'viem';
 
 const connection = await network.create();
 const { fhevm, networkHelpers } = connection;
@@ -142,9 +142,69 @@ async function steps(hash: Hex) {
   const trace = await publicClient.request<{
     Method: 'debug_traceTransaction';
     Parameters: [Hex];
-    ReturnType: { structLogs: { pc: number; op: string; depth: number; gasCost: number }[] };
+    ReturnType: { structLogs: { pc: number; op: string; depth: number; gasCost: number; stack: string[] }[] };
   }>({ method: 'debug_traceTransaction', params: [hash] });
   return trace.structLogs;
+}
+
+/** A word of a trace's stack, with or without its 0x prefix. */
+const word = (value: string): Hex => `0x${value.replace(/^0x/, '').padStart(64, '0')}`;
+
+/**
+ * For each instruction, the address whose storage it works on: the contract called, except under
+ * DELEGATECALL and CALLCODE, which keep the caller's. Contract creation is not followed.
+ */
+function storageAddresses(to: Address, trace: Awaited<ReturnType<typeof steps>>): Address[] {
+  const frames: Address[] = [to];
+  return trace.map((step, i) => {
+    frames.length = step.depth;
+    const current = frames[step.depth - 1];
+    const next = trace.at(i + 1);
+    if (next && next.depth > step.depth) {
+      assert.ok(!step.op.startsWith('CREATE'), 'contract creation is not followed');
+      const keeps = step.op === 'DELEGATECALL' || step.op === 'CALLCODE';
+      frames.push(keeps ? current : getAddress(`0x${word(step.stack[step.stack.length - 2]).slice(-40)}`));
+    }
+    return current;
+  });
+}
+
+async function target(hash: Hex): Promise<Address> {
+  const publicClient = await viem.getPublicClient();
+  const { to } = await publicClient.getTransaction({ hash });
+  assert.ok(to);
+  return getAddress(to);
+}
+
+/** Every storage write of a transaction, with the contract whose storage it changed. */
+export async function storageWrites(hash: Hex): Promise<{ address: Address; slot: Hex; value: Hex }[]> {
+  const trace = await steps(hash);
+  const addresses = storageAddresses(await target(hash), trace);
+  return trace.flatMap((step, i) =>
+    step.op === 'SSTORE'
+      ? [
+          {
+            address: addresses[i],
+            slot: word(step.stack[step.stack.length - 1]),
+            value: word(step.stack[step.stack.length - 2]),
+          },
+        ]
+      : [],
+  );
+}
+
+/** The mock's contract that keeps every plaintext on-chain, as `contract` is configured to use it. */
+export async function plaintextStore(contract: Address): Promise<Address> {
+  const publicClient = await viem.getPublicClient();
+  const read = async (address: Address, name: string): Promise<Address> => {
+    const abi = [
+      { type: 'function', name, inputs: [], outputs: [{ type: 'address' }], stateMutability: 'view' },
+    ] as const;
+    return getAddress(await publicClient.readContract({ address, abi, functionName: name }));
+  };
+  const { CoprocessorAddress } = await fhevm.getCoprocessorConfig(contract);
+  const arithmetic = await read(getAddress(CoprocessorAddress), 'getCleartextArithmeticAddress');
+  return read(arithmetic, 'getCleartextDBAddress');
 }
 
 /**
@@ -161,18 +221,29 @@ export async function ownExecution(hash: Hex): Promise<string[]> {
 
 /**
  * The local mock stores every plaintext on-chain, and writing a zero there is cheaper than writing
- * anything else. A real chain stores no plaintext. This asserts that two transactions ran the same
- * instructions in every contract, and returns how much more gas the second spent in storage writes
- * of the contracts they called.
+ * anything else. A real chain stores no plaintext. This asserts that two calls of the same contract
+ * ran the same instructions in every contract and that `token`'s storage writes cost the same in
+ * both, and returns how much more gas the second spent writing the mock's plaintext store.
  */
-export async function plaintextStorageGap(first: Hex, second: Hex): Promise<number> {
+export async function plaintextStorageGap(first: Hex, second: Hex, token: Address): Promise<number> {
   const [a, b] = [await steps(first), await steps(second)];
   const path = (trace: typeof a) => trace.map(({ pc, op, depth }) => `${String(depth)} ${String(pc)} ${op}`);
   assert.deepEqual(path(b), path(a));
-  return a.reduce(
-    (gap, step, i) => (step.op === 'SSTORE' && step.depth > 1 ? gap + b[i].gasCost - step.gasCost : gap),
-    0,
-  );
+
+  const to = await target(first);
+  const addresses = storageAddresses(to, a);
+  assert.deepEqual(storageAddresses(await target(second), b), addresses);
+  const writes = (trace: typeof a, contract: Address) =>
+    trace.flatMap((step, i) => (step.op === 'SSTORE' && addresses[i] === getAddress(contract) ? [step.gasCost] : []));
+
+  const tokenWrites = writes(a, token);
+  assert.ok(tokenWrites.length > 0);
+  assert.deepEqual(writes(b, token), tokenWrites);
+
+  const store = await plaintextStore(to);
+  const [plainA, plainB] = [writes(a, store), writes(b, store)];
+  assert.ok(plainA.length > 0);
+  return plainA.reduce((gap, cost, i) => gap + plainB[i] - cost, 0);
 }
 
 /** Moves the chain clock forward and mines a block. */

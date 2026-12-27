@@ -296,6 +296,52 @@ void describe('QuietCover settling and collecting', async function () {
     });
   });
 
+  void describe('the largest pool', () => {
+    const max = 2n ** 46n;
+    const one = 1n << 14n;
+    const signers = users.slice(0, 8);
+    // Each buyer's premium is 10% of the largest cover, rounded up.
+    const premium = (max + 9n) / 10n;
+
+    for (const buyerCount of [5, 3]) {
+      for (const triggered of [true, false]) {
+        const name = `${String(buyerCount)} buyers, ${String(8 - buyerCount)} investors, triggered = ${String(triggered)}`;
+        void it(`settles and pays out exactly with ${name}`, async () => {
+          const terms = { ...(await roundTerms(feed.address)), maxAmount: max, maxParticipants: 8, rateBps: 1_000 };
+          await cover.write.createRound([terms]);
+          for (const [i, user] of signers.entries()) {
+            const isBuyer = i < buyerCount;
+            const needed = isBuyer ? premium : max;
+            await fund(token, cover, user, needed);
+            await join(cover, 1n, user, isBuyer, max);
+            assert.equal((await decryptPosition(cover, 1n, user)).paid, needed);
+          }
+          await settle(1n, triggered);
+
+          const capital = BigInt(8 - buyerCount) * max;
+          const asked = BigInt(buyerCount) * max;
+          const premiums = BigInt(buyerCount) * premium;
+          const fill = asked > capital ? (capital * one) / asked : one;
+          const left = capital + (premiums * fill) / one - (triggered ? (asked * fill) / one : 0n);
+          const payRate = (left * one) / capital;
+          const buyerGets = (premium * (one - fill)) / one + (triggered ? (max * fill) / one : 0n);
+          const investorGets = (max * payRate) / one;
+
+          const held = await contractBalance(harness, token, owner);
+          assert.equal(held, capital + premiums);
+          let total = 0n;
+          for (const [i, user] of signers.entries()) {
+            const payout = await collectChecked(1n, user);
+            assert.equal(payout, i < buyerCount ? buyerGets : investorGets, `participant ${String(i)}`);
+            total += payout;
+          }
+          assert.ok(total <= held);
+          assert.equal(await contractBalance(harness, token, owner), held - total);
+        });
+      }
+    }
+  });
+
   void describe('settle', () => {
     void it('reverts for an active round until expiry, then anyone can call it', async () => {
       await fill();
@@ -392,7 +438,7 @@ void describe('QuietCover settling and collecting', async function () {
         assert.deepEqual(investor.seen, buyer.seen);
         // In a settled round one side's payout has more parts that are zero, which the mock stores
         // more cheaply. Cancelled, both get back a nonzero amount and gas is compared as it is.
-        const mockOnly = cancelled ? 0 : await plaintextStorageGap(buyer.hash, investor.hash);
+        const mockOnly = cancelled ? 0 : await plaintextStorageGap(buyer.hash, investor.hash, token.address);
         const difference = investor.gas - buyer.gas - mockOnly;
         assert.ok(Math.abs(difference) / buyer.gas < 0.01, `gas ${String(buyer.gas)}, ${String(investor.gas)}`);
       });

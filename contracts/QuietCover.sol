@@ -77,6 +77,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
 
     uint256 private constant BPS = 10_000;
     uint16 private constant MAX_RATE_BPS = 1_000;
+    /// @notice The time a new round must leave, on top of `lowFor`, between cutoff and expiry, to
+    /// close joining and finish closing.
+    uint256 public constant CLOSING_TIME = 5 minutes;
     /// @dev This many paid investors, and as many paid buyers, are needed for a round to go ahead.
     uint16 private constant MIN_PER_SIDE = 3;
     /// @dev The largest total that EncryptedRatio can divide by.
@@ -144,8 +147,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         if (uint256(t.maxAmount) * t.maxParticipants > MAX_POOL) revert PoolTooLarge();
         if (t.cutoff <= block.timestamp || t.expiry <= t.cutoff) revert InvalidSchedule();
         if (t.lowFor == 0 || t.maxGap == 0) revert InvalidSchedule();
-        // Readings are taken from the cutoff at the earliest and before expiry.
-        if (t.lowFor >= t.expiry - t.cutoff) revert TimerTooLong();
+        // Readings are taken before expiry, and only once closing has finished.
+        if (t.lowFor + CLOSING_TIME > t.expiry - t.cutoff) revert TimerTooLong();
         if (t.triggerPrice8 == 0) revert InvalidTrigger();
         // A longer gap would let a recovery pass unseen between the two readings that trigger.
         if (t.maxGap >= t.lowFor) revert GapTooLong();
@@ -237,7 +240,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         handles[0] = FHE.toBytes32(round.enough);
         FHE.checkSignatures(handles, cleartexts, proof);
 
-        // The same bound as createRound puts on the cutoff: the timer must fit before expiry.
+        // The timer must still fit before expiry.
         bool inTime = block.timestamp + round.terms.lowFor < round.terms.expiry;
         if (abi.decode(cleartexts, (bool)) && inTime) {
             round.coverFilled = FHE.allowThis(_scale(round.coverAsked, round.fill));

@@ -70,8 +70,10 @@ Not triggered: investors share 10,020. If buyers ask for 20,000 in total, each g
 
 **Dividing by a hidden number.** FHEVM only divides by public numbers. QuietCover does long division under
 encryption: about 15 rounds of shift, compare, subtract and select, giving a rate precise to 1/16,384. Amounts and
-participant count are bounded so everything fits in 64 bits. Results round down, so the contract stays solvent;
-the leftover (at most about 0.006% per payment) stays in the contract.
+participant count are bounded so everything fits in 64 bits. Results round down, so the contract stays solvent.
+The loss is up to 1/16,384 of the deposit, premium or cover a payment is worked out from, not of the payment
+itself, so a payout much smaller than the deposit can lose a larger share of itself (for example about 0.2% in a
+fully used, triggered pool at a 2% rate). The leftover stays in the contract.
 
 Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed per transaction and 3.3M of the
 5M allowed in sequence. Both limits were read from the live contract on chain 97. This is an estimate until measured.
