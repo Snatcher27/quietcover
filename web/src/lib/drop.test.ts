@@ -75,11 +75,13 @@ test('a drop is not offered once the round would end before a payout', () => {
 });
 
 test('during the rest after a drop, it says when the next one can start', () => {
-  const nextAt = until + REST_SECONDS;
+  // The page's clock may be 5 seconds ahead of the chain, which would refuse a drop that comes too early.
+  const nextAt = until + REST_SECONDS + 5;
   expect(dropOf(round(T, until), until - 1)).toMatchObject({ state: 'low' });
   expect(dropOf(round(T, until), until)).toEqual({ state: 'rest', nextAt });
   expect(dropOf(round(T, until), nextAt - 1)).toEqual({ state: 'rest', nextAt });
-  expect(dropOf(round(nextAt, until), nextAt)).toEqual({ state: 'ready' });
+  expect(dropOf(round(T, until), nextAt)).toEqual({ state: 'ready' });
+  expect(dropOf(round(nextAt - 5, until), nextAt - 5)).toEqual({ state: 'ready' });
   // If the round is over before the next one can lead to a payout, waiting is no use.
   expect(dropOf(round(T, until, { expiry: nextAt + 211 }), until)).toEqual({ state: 'rest', nextAt });
   expect(dropOf(round(T, until, { expiry: nextAt + 210 }), until)).toEqual({ state: 'late' });
@@ -93,13 +95,13 @@ test('while the price is low, it says how much is proven and until when the next
     checkAt: null,
     deadline: null,
     canFinish: true,
-    nextAt: until + REST_SECONDS,
+    nextAt: until + REST_SECONDS + 5,
     again: true,
   });
   const running = { lowSince: T + 10, lastReading: T + 70 };
   expect(dropOf(round(T + 70, until, running), T + 100)).toMatchObject({
     proven: 60,
-    checkAt: T + 120,
+    checkAt: T + 135,
     deadline: T + 170,
   });
   expect(dropOf(round(T + 70, until, running), T + 170)).toMatchObject({ proven: 60, deadline: T + 170 });
@@ -118,6 +120,22 @@ test('a drop with too little time left says so', () => {
   const expiry = T + 300;
   expect(dropOf(round(T, until, { expiry }), T + 119)).toMatchObject({ canFinish: true, again: false });
   expect(dropOf(round(T, until, { expiry }), T + 120)).toMatchObject({ canFinish: false, again: false });
+});
+
+test('someone who presses when told to needs only the fewest checks', () => {
+  const checkAt = (lowSince: number, lastReading: number, part: Partial<Round> = {}) => {
+    const drop = dropOf(round(lastReading, until, { lowSince, lastReading, ...part }), lastReading);
+    return drop?.state === 'low' ? drop.checkAt : undefined;
+  };
+  // The second check comes just late enough for the third to complete the 120 seconds, with 30 seconds to send it.
+  expect(checkAt(T, T)).toBe(T + 55);
+  expect(checkAt(T, T + 55)).toBe(T + 125);
+  // One mined a second too early still needs another in between.
+  expect(checkAt(T, T + 54)).toBe(T + 104);
+  // If a single check can complete it, none is needed in between.
+  expect(checkAt(T, T, { lowFor: 65 })).toBe(T + 70);
+  // Never so late that the timer might stop: 30 seconds are left to send it.
+  expect(checkAt(T, T, { lowFor: 500 })).toBe(T + 70);
 });
 
 test('the check that opens the payout is offered for as long as the price is low', () => {
@@ -177,6 +195,9 @@ test('a lone visitor is sent to the filled round that closes soonest, and to one
   expect(pick(open(1, { participants: 12 }))).toEqual([undefined, undefined]);
   expect(pick(open(1, { cutoff: T + 299 }))).toEqual([undefined, undefined]);
   expect(pick(open(1, { cutoff: T + 300 }))).toEqual([1, undefined]);
+  // Lowering the demo price could not open its payout.
+  expect(pick(open(1, { triggerPrice8: 89_000_000n }))).toEqual([undefined, undefined]);
+  expect(pick(open(1, { lowFor: 540 }))).toEqual([undefined, undefined]);
   // Nothing to see where no payout can be reached any more, or on another source.
   expect(pick(round(T, 0, { expiry: T + 210 }))).toEqual([undefined, undefined]);
   const [feed] = round(T).sources;

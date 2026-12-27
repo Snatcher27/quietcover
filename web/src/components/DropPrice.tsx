@@ -129,7 +129,8 @@ function State({
       ) : (
         <p>
           Cover ends in {timeLeft(round.expiry - now)}. That is not enough for a new drop and the{' '}
-          {formatDuration(round.lowFor)} of low prices a payout needs. When cover ends, the round finishes without one.
+          {formatDuration(round.lowFor)} of low prices a payout needs. When cover ends, the round will most likely
+          finish without one.
         </p>
       )}
     </div>
@@ -149,7 +150,7 @@ function Low({ round, now, drop, next }: Props & { drop: LowDrop; next?: RefObje
         Too little time is left to show it low for {formatDuration(round.lowFor)}.{' '}
         {again
           ? `It can be dropped again in ${timeLeft(nextAt - now)}.`
-          : 'This round ends before another drop could lead to a payout, so it will finish without one.'}
+          : 'This round ends before another drop could lead to a payout, so it will most likely finish without one.'}
       </p>
     );
   }

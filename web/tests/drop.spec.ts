@@ -63,6 +63,8 @@ test('a visitor who comes alone joins as the seventh, opens the payout, and coll
   // The rounds page says which round to take, and what it takes.
   await expect(guide(page)).toContainText(`Round ${String(id)} is the one to take. 6 wallets are already in it`);
   await expect(guide(page)).toContainText('Joining closes in 1 hour 59 minutes');
+  await expect(guide(page)).toContainText('In a small round, another investor may guess that you bought cover');
+  await expect(guide(page)).toContainText(/joining is closed before .* UTC, cover starts\./);
   await expect(guide(page)).toContainText('If not, everyone gets back what they paid. Nobody can tell before.');
   await expect(guide(page)).toContainText('Open the payout, 2 minutes or a little more.');
   await expect(button(page, 'Drop the demo price')).toHaveCount(0);
@@ -123,6 +125,7 @@ test('a drop by someone else is shown to all, with the time left, and none is of
   await expect(card(page, id).getByRole('group', { name: 'Next step: check the price' })).toBeVisible();
   await expect(button(page, 'Drop the demo price')).toHaveCount(0);
   await expect(guide(page)).toContainText(`Cover is already running in round ${String(id)}.`);
+  await expect(guide(page)).toContainText('Its demo price is low right now, so you can help to open its payout.');
   await guide(page)
     .getByRole('button', { name: `Go to round ${String(id)}` })
     .click();
@@ -133,13 +136,14 @@ test('a drop by someone else is shown to all, with the time left, and none is of
   await page.reload();
   await expect(card(page, id)).toContainText('Too little time is left to show it low for 2 minutes.');
   await expect(card(page, id)).toContainText('It can be dropped again in 3 minutes');
-  await passTime(100);
+  await passTime(110);
   await page.reload();
   await expect(card(page, id)).toContainText('The demo price can be dropped again in 1 minute');
   await expect(card(page, id).getByRole('group', { name: /^Next step/ })).toHaveCount(0);
   await passTime(120);
   await page.reload();
   await expect(card(page, id)).toContainText('This lowers the demo price');
+  await expect(guide(page)).toContainText('you can drop its demo price and open its payout now.');
 });
 
 test('the check that opens the payout is there until the drop ends', async ({ page }) => {
@@ -191,6 +195,25 @@ for (const connected of [true, false]) {
   });
 }
 
+test('a price check is not sent once the drop is over', async ({ page }) => {
+  const id = await running();
+  await drop();
+  await passTime(DROP_SECONDS - 130);
+  await send('observe', id);
+  await passTime(60);
+  const wallet = await addWallet(page, await newAccount());
+  await page.clock.install();
+  await page.goto('/');
+  await expect(button(page, 'Check the price')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await page.clock.pauseAt(Date.now() + 1_000);
+  await passTime(80);
+  await button(page, 'Check the price').click();
+  await page.clock.resume();
+  await expect(main(page)).toContainText('so nothing was sent and you paid nothing.');
+  expect(await wallet.asked()).toEqual([]);
+});
+
 test('two people dropping at once ends calmly, before sending and after', async ({ page }) => {
   const id = await running();
   const wallet = await addWallet(page, await newAccount());
@@ -239,7 +262,7 @@ test('a round that ends too soon says so instead of offering a drop', async ({ p
   await passTime(2 * 3_600 - 200);
   await page.goto('/');
   await expect(card(page, id)).toContainText('Too late to see a payout in this round');
-  await expect(card(page, id)).toContainText('When cover ends, the round finishes without one.');
+  await expect(card(page, id)).toContainText('When cover ends, the round will most likely finish without one.');
   await expect(button(page, 'Drop the demo price')).toHaveCount(0);
   await expect(guide(page)).toHaveCount(0);
 });

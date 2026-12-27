@@ -17,6 +17,10 @@ export function publicFeedOf({ sources }: Round) {
   return feed?.droppedUntil !== undefined && others.length === 0 ? { droppedUntil: feed.droppedUntil } : null;
 }
 
+/** Whether one drop can open the payout of a round: two checks that are `lowFor` apart must fit into it. */
+const canOpenPayout = (round: Round) =>
+  publicFeedOf(round) !== null && DROPPED_PRICE <= round.triggerPrice8 && round.lowFor + 2 * TO_SEND < DROP_SECONDS;
+
 export type Drop =
   /** It can be lowered now, with enough time left for a payout. */
   | { state: 'ready' }
@@ -40,15 +44,14 @@ export type Drop =
 
 /** What can be done about the demo price of a round, or `null` if a drop cannot open its payout at all. */
 export function dropOf(round: Round, now: number): Drop | null {
-  const { phase, readAt, expiry, triggerPrice8, lowFor, maxGap, lowSince, lastReading } = round;
+  const { phase, readAt, expiry, lowFor, maxGap, lowSince, lastReading } = round;
   const feed = publicFeedOf(round);
   const time = Math.max(now, readAt);
-  if (!feed || phase !== Phase.Active || time >= expiry) return null;
-  // Two checks that are `lowFor` apart must fit into one drop.
-  if (DROPPED_PRICE > triggerPrice8 || lowFor + 2 * TO_SEND >= DROP_SECONDS) return null;
+  if (!feed || !canOpenPayout(round) || phase !== Phase.Active || time >= expiry) return null;
 
   const until = feed.droppedUntil;
-  const nextAt = until + REST_SECONDS;
+  // The feed refuses a drop that comes a moment too early.
+  const nextAt = until + REST_SECONDS + CLOCK_ERROR;
   /** Lowering the price, the first check and the last one each take a transaction. */
   const isInTime = (start: number) => start + lowFor + 3 * TO_SEND < expiry;
   if (time < until) {
@@ -57,19 +60,26 @@ export function dropOf(round: Round, now: number): Drop | null {
     const full = lowSince + lowFor;
     // A check a moment too early would prove nothing, and cost a fee.
     const fullAt = readAt >= full ? readAt : full + CLOCK_ERROR;
+    const stopsAt = lastReading + maxGap;
+    // One more check first, if the timer would stop before the last: late enough to be the only one, if possible.
+    const between = Math.max(
+      lastReading + Math.floor(maxGap / 2),
+      Math.min(fullAt + TO_SEND - maxGap, stopsAt - TO_SEND),
+    );
     return {
       state: 'low',
       until,
       proven: isRunning ? lastReading - lowSince : 0,
-      checkAt: isRunning ? Math.min(fullAt, lastReading + Math.floor(maxGap / 2)) : null,
-      deadline: isRunning ? Math.min(lastReading + maxGap, end) : null,
+      checkAt: !isRunning ? null : fullAt + TO_SEND <= stopsAt ? fullAt : Math.min(fullAt, between),
+      deadline: isRunning ? Math.min(stopsAt, end) : null,
       // Starting a timer takes two more transactions. One that runs is worth following to the last second.
       canFinish: isRunning ? Math.max(time, fullAt) < end : time + lowFor + 2 * TO_SEND < end,
       nextAt,
       again: isInTime(nextAt),
     };
   }
-  if (time < nextAt) return isInTime(nextAt) ? { state: 'rest', nextAt } : { state: 'late' };
+  if (time < nextAt && readAt < until + REST_SECONDS)
+    return isInTime(nextAt) ? { state: 'rest', nextAt } : { state: 'late' };
   return isInTime(time) ? { state: 'ready' } : { state: 'late' };
 }
 
@@ -82,7 +92,7 @@ const TO_JOIN = 300;
 export function visitorRounds(rounds: readonly Round[], now: number): { join?: Round; watch?: Round } {
   const joinable = rounds.filter(
     (round) =>
-      publicFeedOf(round) &&
+      canOpenPayout(round) &&
       statusOf(round, now).tone === 'open' &&
       round.participants >= OTHERS &&
       round.cutoff - now >= TO_JOIN,

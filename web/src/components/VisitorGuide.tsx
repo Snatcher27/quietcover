@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 
-import { DROP_SECONDS, visitorRounds } from '../lib/drop';
+import { DROP_SECONDS, dropOf, visitorRounds } from '../lib/drop';
 import { formatDuration, formatTime, timeLeft } from '../lib/format';
 import { MIN_PER_SIDE, type Round } from '../lib/roundStatus';
 import { Window } from './ui';
@@ -9,6 +9,7 @@ import { Window } from './ui';
 export function VisitorGuide({ rounds, now }: { rounds: readonly Round[]; now: number }) {
   const { join, watch } = visitorRounds(rounds, now);
   if (!join && !watch) return null;
+  const isLow = watch && dropOf(watch, now)?.state === 'low';
   return (
     <section aria-labelledby="alone" className="alone">
       <Window className="panel">
@@ -22,11 +23,13 @@ export function VisitorGuide({ rounds, now }: { rounds: readonly Round[]; now: n
             <ol className="alone__steps">
               <li>
                 <strong>Join, a few minutes.</strong> The test money is free. Joining closes in{' '}
-                {timeLeft(join.cutoff - now)}, and you can leave until then.
+                {timeLeft(join.cutoff - now)}, and you can leave until then. In a small round, another investor may
+                guess that you bought cover.
               </li>
               <li>
                 <strong>Close joining, 2 transactions.</strong> If at least {MIN_PER_SIDE} buyers and {MIN_PER_SIDE}{' '}
-                investors have paid, cover starts. If not, everyone gets back what they paid. Nobody can tell before.
+                investors have paid, and joining is closed before {formatTime(join.expiry - join.lowFor)}, cover starts.
+                If not, everyone gets back what they paid. Nobody can tell before.
               </li>
               <li>
                 <strong>Open the payout, {formatDuration(join.lowFor)} or a little more.</strong> Drop the demo price
@@ -44,8 +47,10 @@ export function VisitorGuide({ rounds, now }: { rounds: readonly Round[]; now: n
         )}
         {watch && (
           <p>
-            {join ? 'No time to wait? ' : ''}Cover is already running in round {watch.id}. You can no longer join it,
-            but you can drop its demo price and open its payout now.{' '}
+            {join ? 'No time to wait? ' : ''}Cover is already running in round {watch.id}. You can no longer join it.{' '}
+            {isLow
+              ? 'Its demo price is low right now, so you can help to open its payout.'
+              : 'But you can drop its demo price and open its payout now.'}{' '}
             <button
               type="button"
               className="link"

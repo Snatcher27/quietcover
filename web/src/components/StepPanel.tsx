@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from 'react';
+import type { ReactNode } from 'react';
 import type { Address } from 'viem';
 
 import { GAS, GAS_PRICE } from '../lib/config';
@@ -23,7 +23,6 @@ interface Props {
   kind: Kind;
   round: Round;
   title: string;
-  heading?: RefObject<HTMLParagraphElement | null>;
   children: ReactNode;
   /** Left out without a wallet: then the panel offers to connect one. */
   press?: Press;
@@ -42,7 +41,6 @@ function Panel({
   kind,
   round,
   title,
-  heading,
   children,
   gasPrice,
   action,
@@ -50,7 +48,7 @@ function Panel({
   const id = `${kind}-${String(round.id)}`;
   return (
     <div className="forward" role="group" aria-labelledby={id}>
-      <p id={id} className="forward__title" ref={heading} tabIndex={-1}>
+      <p id={id} className="forward__title">
         {title}
       </p>
       {children}

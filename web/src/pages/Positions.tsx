@@ -411,8 +411,13 @@ function Values({ position, stake, opened, canReveal }: ValuesProps) {
       value: show(stake ? stake.cover + stake.deposit : undefined),
     },
     { label: 'You paid', value: show(stake?.paid) },
-    ...(filled || (canReveal && !isInvestor)
-      ? [{ label: 'Cover you got', value: filled ? show(opened[filled]) : 'Can be worked out' }]
+    ...(filled || canReveal
+      ? [
+          {
+            label: 'Cover you got',
+            value: filled ? show(opened[filled]) : isInvestor ? 'None, as you invested' : 'Can be worked out',
+          },
+        ]
       : []),
     { label: 'You received', value: collected && payout ? show(opened[payout]) : 'Not collected' },
   ];

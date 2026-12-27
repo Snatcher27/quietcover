@@ -270,8 +270,10 @@ test('a buyer can have the filled cover worked out, and then open it', async ({ 
 });
 
 test('the filled cover has a row wherever it can be worked out, and nowhere else', async ({ page }) => {
-  const id = await openRound(7);
+  const id = await openRound(8);
   const [buyer] = await fillRound(id);
+  const investor = await newAccount();
+  await joinAs(investor, id, 'invest', 500n);
   const short = await newAccount();
   await joinAs(short, id, 'buy', 5_000n, 1n);
   await startCover(id);
@@ -289,6 +291,12 @@ test('the filled cover has a row wherever it can be worked out, and nowhere else
   // Over, but not collected yet: the step is still offered, and so the row is there.
   await expect(button(page, 'Collect my money')).toBeVisible();
   await expect(card(page, id)).toContainText('Cover you gotCan be worked out');
+  await expect(page.getByText('How much of the cover was filled?')).toBeVisible();
+
+  // An investor is offered it too, so that asking says nothing, and is told what comes of it.
+  await wallet.switchTo(investor);
+  await openMine(page);
+  await expect(card(page, id)).toContainText('Cover you gotNone, as you invested');
   await expect(page.getByText('How much of the cover was filled?')).toBeVisible();
 });
 
@@ -554,6 +562,7 @@ test('the public view tells what the contract makes public about both sides', as
   await expect(limits).toContainText('whether at least 3 buyers and 3 investors paid');
   await expect(limits).toContainText('exactly three of each, and that everyone paid');
   await expect(limits).toContainText('A cancelled round gives everyone back exactly what they paid');
+  await expect(limits).toContainText('can often tell that someone who came alone bought cover, and roughly how much');
   await expect(limits).toContainText('Whether a round paid out, did not, or was cancelled is public');
 });
 

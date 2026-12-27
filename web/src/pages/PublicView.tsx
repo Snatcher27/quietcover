@@ -579,6 +579,15 @@ function Limits() {
           </p>
         </div>
         <div>
+          <h3>From being few</h3>
+          <p>
+            In a small round, a stranger who also joins and reads their own return can often tell that someone who came
+            alone bought cover, and roughly how much. The larger the amount, the surer they can be. The encryption is
+            not broken: with few people in a round, there is little to hide among. The more people join, the harder it
+            gets.
+          </p>
+        </div>
+        <div>
           <h3>From your own result</h3>
           <p>
             An investor’s own return shows quite exactly how the premiums or payouts compare with all the money
