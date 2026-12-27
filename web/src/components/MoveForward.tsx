@@ -6,14 +6,14 @@ import { quietCoverAbi } from '../lib/abi';
 import { ADDRESSES, CHAIN, GAS, GAS_PRICE } from '../lib/config';
 import { minBlock, readAtOrAfter, useRounds } from '../lib/contract';
 import { formatDuration, formatTbnb } from '../lib/format';
-import { nextStep, PUBLIC_KINDS, type PublicKind } from '../lib/nextStep';
+import { isDone, nextStep, PUBLIC_KINDS, type PublicKind } from '../lib/nextStep';
 import { isDemo, isTooLate, MIN_PER_SIDE, Phase, type Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
 import { useHere } from '../lib/useHere';
 import { walletProblem } from '../lib/wallet';
 import { feesFor, useWalletState } from '../lib/walletState';
 import { GetAccount, useAccount } from './NetworkNotice';
-import { FeeNotice, TransactionStatus } from './TransactionStatus';
+import { FeeNotice, TransactionStatus, type Fate } from './TransactionStatus';
 import { Button, Notice } from './ui';
 
 const CALLS = {
@@ -99,13 +99,22 @@ interface Note {
   text: string;
 }
 
-const MOVED_ON: Note = { text: 'Someone has just done this step, so nothing was sent and you paid nothing.' };
+const DONE_BY_ANOTHER: Note = { text: 'Someone has just done this step, so nothing was sent and you paid nothing.' };
+const NOT_DUE: Note = {
+  text: 'This step is no longer needed or possible right now, so nothing was sent and you paid nothing.',
+};
+
+/** What became of the step of the last transaction, for when the network refused it. */
+function fateOf(kind: PublicKind, round: Round, step: PublicKind | null): Fate {
+  if (isDone(kind, round)) return 'done';
+  return step === kind ? 'due' : 'over';
+}
 
 function WithAccount({ account, round, step }: { account: Address; round: Round; step: PublicKind | null }) {
   const tx = useTransactions(account);
   const { id } = round;
   const mine = isAbout(tx, PUBLIC_KINDS, id);
-  const { working, note, act } = useStep(id, tx);
+  const { working, note, act } = useStep(round, tx);
   const said = mine && (tx.asking ?? tx.pending ?? tx.ended ?? tx.failed) !== null;
   if (!step && !working && !note && !said) return null;
   return (
@@ -119,7 +128,7 @@ function WithAccount({ account, round, step }: { account: Address; round: Round;
         {note && !note.title && <p>{note.text}</p>}
       </div>
       {note?.title && <Notice title={note.title}>{note.text}</Notice>}
-      {mine && <TransactionStatus tx={tx} overtaken={step !== tx.subject?.kind} />}
+      {mine && <TransactionStatus tx={tx} fate={fateOf(tx.subject?.kind as PublicKind, round, step)} />}
     </div>
   );
 }
@@ -158,7 +167,8 @@ function StepPanel({
 }
 
 /** Takes one step: checks that it is still due, fetches the answer if it needs one, and asks the wallet. */
-function useStep(id: number, tx: Transactions) {
+function useStep(shown: Round, tx: Transactions) {
+  const { id } = shown;
   const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
   const { refetch } = useRounds();
   const [working, setWorking] = useState<'checking' | 'answer' | null>(null);
@@ -171,7 +181,7 @@ function useStep(id: number, tx: Transactions) {
     const round = data?.rounds.find((one) => one.id === id);
     if (!data || !round) throw new Error('The round could not be read');
     const due = nextStep(round, data.time) === step;
-    if (!due) setNote(MOVED_ON);
+    if (!due) setNote(isDone(step, round, shown) ? DONE_BY_ANOTHER : NOT_DUE);
     return due;
   };
 

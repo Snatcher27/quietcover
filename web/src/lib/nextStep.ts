@@ -34,6 +34,26 @@ export function nextStep(round: Round, now: number): PublicKind | null {
   }
 }
 
+/**
+ * Whether the chain shows that a transaction has done `step`. That a step is not due any more does not
+ * prove it: the price may have changed or gone out of date, or cover may have ended. `before` is the round
+ * as it was when the step was still due.
+ */
+export function isDone(step: PublicKind, { phase, triggered, lastReading }: Round, before?: Round): boolean {
+  switch (step) {
+    case 'close':
+      return phase !== Phase.Joining;
+    case 'finish':
+      return phase !== Phase.Closing;
+    case 'cancel':
+      return phase !== Phase.Joining && phase !== Phase.Closing;
+    case 'settle':
+      return phase === Phase.Settled;
+    case 'observe':
+      return triggered || (before !== undefined && lastReading > before.lastReading);
+  }
+}
+
 const isUsable = ({ price8, updatedAt, maxAge, readAt }: PriceSource, time: number) =>
   !!price8 && !!updatedAt && updatedAt <= readAt + MAX_AHEAD && time + TO_SEND - updatedAt <= maxAge;
 

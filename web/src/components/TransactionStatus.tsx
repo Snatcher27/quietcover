@@ -20,12 +20,16 @@ const DONE: Record<Kind, string> = {
 };
 
 /**
- * How the wallet's current or last transaction is going, in words, with a way out of every trouble.
- * `overtaken`: what it was for has been done, so a refusal by the network is no trouble at all.
+ * What became of the thing a transaction was for: it is still to do, the chain shows that another transaction
+ * did it (`own`: one of this wallet's, as nobody else can), or it cannot be done now.
  */
-export function TransactionStatus({ tx, overtaken }: { tx: Transactions; overtaken?: boolean }) {
+export type Fate = 'due' | 'done' | 'own' | 'over';
+
+/** How the wallet's current or last transaction is going, in words, with a way out of every trouble. */
+export function TransactionStatus({ tx, fate = 'due' }: { tx: Transactions; fate?: Fate }) {
   const { asking, pending, ended, failed, stopWaiting } = tx;
   const reverted = ended?.how === 'reverted';
+  const needless = fate === 'done' || fate === 'own';
   return (
     <>
       {/* Kept on the page so that its text is announced when it appears. */}
@@ -41,10 +45,10 @@ export function TransactionStatus({ tx, overtaken }: { tx: Transactions; overtak
         {ended?.how === 'replaced' && (
           <p>Your wallet replaced that transaction with another. This page shows what the chain says now.</p>
         )}
-        {reverted && overtaken && (
+        {reverted && needless && (
           <p>
-            Someone was a moment faster, so your transaction was not needed. Only the network fee was used. What you see
-            now is up to date.
+            {fate === 'own' ? 'An earlier transaction of yours' : 'Someone else’s transaction'} did this step, so this
+            one was not needed. Only the network fee was used.
           </p>
         )}
         {failed?.refused && <p>You said no in your wallet, so nothing was sent. Carry on whenever you like.</p>}
@@ -61,11 +65,11 @@ export function TransactionStatus({ tx, overtaken }: { tx: Transactions; overtak
           Look for it in your wallet. If it failed or was cancelled there, stop waiting and try again.
         </Notice>
       )}
-      {reverted && !overtaken && (
+      {reverted && !needless && (
         <Notice title="The network refused that step">
           {ended.kind === 'join'
             ? 'You are not in this round, and only the network fee was used. Joining may have closed, the last place may have gone, or your permission may have ended while you were confirming.'
-            : 'Only the network fee was used. Try again.'}
+            : `Only the network fee was used. ${fate === 'over' ? 'This step is no longer needed or possible right now.' : 'Try again.'}`}
         </Notice>
       )}
       {failed && !failed.refused && (

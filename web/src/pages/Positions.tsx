@@ -216,7 +216,7 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
         {isAbout(tx, ['collect', 'reveal'], round.id) && (
           <TransactionStatus
             tx={tx}
-            overtaken={tx.subject?.kind === 'collect' ? position.collected : position.filled !== null}
+            fate={(tx.subject?.kind === 'collect' ? position.collected : position.filled !== null) ? 'own' : 'due'}
           />
         )}
         <MoveForward round={round} now={now} />
@@ -227,7 +227,12 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
           <Link to={`/public/${String(round.id)}`}>See what the world sees of round {round.id}</Link>
         </p>
       </Window>
-      <Values position={position} stake={stake} opened={opener.opened} />
+      <Values
+        isRunning={round.phase === Phase.Active || round.phase === Phase.Triggered}
+        position={position}
+        stake={stake}
+        opened={opener.opened}
+      />
     </Envelope>
   );
 }
@@ -381,7 +386,15 @@ function Reveal({ account, round, tx, onAsk }: ActionProps) {
   );
 }
 
-function Values({ position, stake, opened }: { position: Position; stake: Stake | null; opened: Opener['opened'] }) {
+interface ValuesProps {
+  position: Position;
+  stake: Stake | null;
+  opened: Opener['opened'];
+  /** Whether cover has started and the round is not over: only then does the filled cover raise a question. */
+  isRunning: boolean;
+}
+
+function Values({ position, stake, opened, isRunning }: ValuesProps) {
   const { filled, payout, collected } = position;
   const show = (value: bigint | undefined) =>
     value === undefined ? <Sealed /> : <span className="unsealed">{formatAmount(value)}</span>;
@@ -401,7 +414,9 @@ function Values({ position, stake, opened }: { position: Position; stake: Stake 
       value: show(stake ? stake.cover + stake.deposit : undefined),
     },
     { label: 'You paid', value: show(stake?.paid) },
-    ...(isInvestor ? [] : [{ label: 'Cover you got', value: filled ? show(opened[filled]) : 'Not worked out' }]),
+    ...(!isInvestor && (filled || isRunning)
+      ? [{ label: 'Cover you got', value: filled ? show(opened[filled]) : 'Can be worked out' }]
+      : []),
     { label: 'You received', value: collected && payout ? show(opened[payout]) : 'Not collected' },
   ];
   return (

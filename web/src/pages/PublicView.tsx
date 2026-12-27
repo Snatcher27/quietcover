@@ -13,7 +13,7 @@ import type { Join } from '../lib/findJoins';
 import { formatAmount, formatTime } from '../lib/format';
 import { useRoundPositions, type Position } from '../lib/positions';
 import { NOT_CHARGED } from '../lib/result';
-import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
+import { currentStep, isDemo, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
 import { useFocusWhen } from '../lib/useFocusWhen';
 import { useJoins } from '../lib/useJoins';
 import { useOpen } from '../lib/useOpen';
@@ -507,7 +507,23 @@ function Limits() {
   return (
     <section className="section" aria-labelledby="limits">
       <h2 id="limits">What the outside can still learn</h2>
-      <div className="notes">
+      <div className="notes notes--pairs">
+        <div>
+          <h3>From the yes or no</h3>
+          <p>
+            Once joining closes, the contract makes one thing about the two sides public: whether at least{' '}
+            {MIN_PER_SIDE} buyers and {MIN_PER_SIDE} investors paid. In a small round that says a lot. If six wallets
+            joined, a yes means exactly three of each, and that everyone paid. If seven joined, only a few splits are
+            left.
+          </p>
+        </div>
+        <div>
+          <h3>From the outcome</h3>
+          <p>
+            Whether a round paid out, did not, or was cancelled is public, and so are its price checks. That tells which
+            side did well, but not who was on it.
+          </p>
+        </div>
         <div>
           <h3>From the transactions</h3>
           <p>

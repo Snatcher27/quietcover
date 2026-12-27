@@ -548,6 +548,9 @@ details .slip {
 .notes p {
   margin-top: 8px;
 }
+.public .notes--pairs {
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+}
 .footer {
   margin-top: clamp(48px, 7vw, 96px);
   padding-block: 32px;

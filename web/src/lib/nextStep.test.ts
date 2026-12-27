@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { nextStep } from './nextStep';
+import { isDone, nextStep } from './nextStep';
 import { Phase, type PriceSource, type Round } from './roundStatus';
 
 const CUTOFF = 10_000;
@@ -110,4 +110,28 @@ test('a price that the contract would refuse is never offered for reading', () =
   expect(step(round(at, due, { updatedAt: at - 299 }))).toBeNull();
   expect(step(round(at, due, { updatedAt: at - 200 }))).toBe('observe');
   expect(step({ ...round(at, due), sources: [] })).toBeNull();
+});
+
+test('a step counts as done only when the chain shows that a transaction did it', () => {
+  const joining = round(CUTOFF, { phase: Phase.Joining });
+  expect(isDone('close', joining)).toBe(false);
+  for (const phase of [Phase.Closing, Phase.Active, Phase.Cancelled])
+    expect(isDone('close', { ...joining, phase })).toBe(true);
+  expect(isDone('finish', { ...joining, phase: Phase.Closing })).toBe(false);
+  expect(isDone('finish', { ...joining, phase: Phase.Active })).toBe(true);
+  expect(isDone('cancel', { ...joining, phase: Phase.Closing })).toBe(false);
+  expect(isDone('cancel', { ...joining, phase: Phase.Cancelled })).toBe(true);
+  for (const phase of [Phase.Active, Phase.Triggered]) expect(isDone('settle', { ...joining, phase })).toBe(false);
+  expect(isDone('settle', { ...joining, phase: Phase.Settled })).toBe(true);
+});
+
+test('a price check counts as done after a newer reading, not when the price went stale or cover ended', () => {
+  const before = round(15_000, { lastReading: 14_000 });
+  expect(isDone('observe', { ...before, lastReading: 14_990 }, before)).toBe(true);
+  expect(isDone('observe', round(15_000, { lastReading: 14_000 }, { updatedAt: 14_000 }), before)).toBe(false);
+  expect(isDone('observe', round(EXPIRY, { lastReading: 14_000 }), before)).toBe(false);
+  expect(isDone('observe', { ...before, phase: Phase.Settled }, before)).toBe(false);
+  // Without an earlier look, only a payout says that a reading made this one needless.
+  expect(isDone('observe', { ...before, lastReading: 14_990 })).toBe(false);
+  expect(isDone('observe', { ...before, phase: Phase.Triggered, triggered: true })).toBe(true);
 });
