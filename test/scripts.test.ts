@@ -559,6 +559,22 @@ void describe('scripts', async function () {
       checkReport(await run());
     });
 
+    void it('asks again when a decryption is refused just after a receipt', async () => {
+      const made = await prepared();
+      const refused = new Set<string>();
+      const lagging: typeof zama = {
+        ...zama,
+        decrypt64: async (handle, contract, account) => {
+          if (!refused.has(handle)) {
+            refused.add(handle);
+            throw Object.assign(new Error('not allowed yet'), { name: 'AclUserDecryptionError' });
+          }
+          return zama.decrypt64(handle, contract, account);
+        },
+      };
+      checkReport(await made.run(lagging));
+    });
+
     void it('stops when joining moved a balance by anything but the charge', async () => {
       const made = await prepared();
       const cover = await viem.getContractAt('QuietCover', made.deployment.quietCover);

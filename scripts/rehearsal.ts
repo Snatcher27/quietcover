@@ -207,8 +207,23 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
     await sender.send(name, from, { to, data }, { repeat: true, ...(from === main ? {} : { payer: main }) });
   }
 
+  /**
+   * The SDK checks permission with reads of its own, which may still be from before the receipt
+   * that granted it. So a refusal is asked again, a few times.
+   */
+  async function decrypt(handle: Hex, contract: Address, account: PrivateKeyAccount): Promise<bigint> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await zama.decrypt64(handle, contract, account);
+      } catch (error) {
+        if (attempt >= 5 || (error as Error).name !== 'AclUserDecryptionError') throw error;
+        await options.sleep(3);
+      }
+    }
+  }
+
   const balanceOf = async ({ account }: Participant) =>
-    zama.decrypt64(
+    decrypt(
       await sender.read((at) =>
         publicClient.readContract({
           address: token,
@@ -390,7 +405,7 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       const { address } = who.account;
       const [paidHandle, , , joined, collected] = await position(id, who);
       if (!joined) throw new Error(`${address} is not in round ${String(id)}`);
-      const actuallyPaid = await zama.decrypt64(paidHandle, cover, who.account);
+      const actuallyPaid = await decrypt(paidHandle, cover, who.account);
       // Noted before collecting, so that a later run can still check the change.
       const key = `balance of ${address} before round ${String(id)}`;
       const before = BigInt(sender.note(key) ?? sender.note(key, String(await balanceOf(who))) ?? 0);
@@ -407,7 +422,7 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
           ...at,
         }),
       );
-      const payout = await zama.decrypt64(handle, cover, who.account);
+      const payout = await decrypt(handle, cover, who.account);
       const after = await balanceOf(who);
       const report: ParticipantReport = {
         role: who.role,
