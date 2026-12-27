@@ -5,39 +5,51 @@ sold it, or for how much. It runs on BNB Smart Chain testnet with free test mone
 [Zama's FHEVM](https://docs.zama.org/protocol).
 
 **[Live demo](LIVE_DEMO_URL)** · **[Video](VIDEO_URL)** · [Contracts](#contracts) ·
-[Test run on BNB testnet](docs/measurements.md) · [Design](docs/superpowers/specs/2026-12-25-quietcover-design.md)
+[Test run on BNB testnet](docs/measurements.md) · [Design](docs/design.md)
+
+![The public view page of round 2. On the left, what the world sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, side and amounts are marked as sealed.](docs/images/public-view.png)
+
+_The site showing round 2, read from BNB testnet without a wallet. The wallet is one of our own test wallets. Its amounts
+appear only as references to encrypted numbers._
 
 ## Who it is for
 
 A fund, a company or a person holding a lot of USDT may want to be paid if it falls below $0.97. On a public blockchain,
-buying that cover tells everyone how much they hold and what they fear. Selling it shows how much they are ready to
-lose.
+buying that cover tells everyone how much they hold and what they fear. Selling it shows how much they are ready to lose.
 
 In QuietCover both sides send the same transaction, with the side and the amount encrypted. The contract limits cover to
 the money behind it and works out every payout on the encrypted numbers. So nobody has to publish their position, and
 nobody has to trust an operator's word that the cover is backed.
 
-## Try it alone
+## Try it
 
-You need a browser wallet and about 0.002 tBNB for fees ([faucet](https://www.bnbchain.org/en/testnet-faucet)). The test
-USDC is free, on the site. Expect about five minutes of clicks to join, then about five more once joining has closed.
-The wait between depends on the round, and the site shows it.
+| Time                                          | You need                | What to do                                                                                                                                                              |
+| --------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 minute                                      | Nothing                 | Open **Public view** and pick round 2: a finished round as the world sees it.                                                                                           |
+| About 5 minutes                               | A wallet, a little tBNB | **Open the payout of a running round.** When the box "Here on your own? Try everything" names a round where cover is already running, drop its demo price and check it. |
+| About 10 minutes, and a wait of up to an hour | A wallet, 0.002 tBNB    | **Join a round yourself**, and collect. The steps are below.                                                                                                            |
 
-1. **Take the round named in the box "Here on your own? Try everything"** on the first page. Six of our test wallets are
-   already in it, and anyone can lower its demo price.
+The box is on the first page and shows only what is possible right now. Without it, no such round is open.
+
+**tBNB** pays the network fees. [QuickNode's faucet](https://faucet.quicknode.com/bnb/testnet) states that it needs no
+account and no mainnet balance. [BNB Chain's own](https://www.bnbchain.org/en/testnet-faucet) asks for 0.002 BNB on
+mainnet. We have not claimed from either, and could not confirm how much they give. The test USDC is free, on the site.
+
+**The whole path:**
+
+1. **Take the round that the box names for joining.** Six of our test wallets are already in it.
 2. **Join.** Get test USDC, make it private, choose to buy or invest, and enter an amount: five transactions the first
    time. Then open your own position with a signature.
-3. **Close joining**, once its time is up: two transactions, which anyone may send. Cover starts if at least 3 buyers
-   and 3 investors paid. If not, everyone gets back what they paid.
-4. **Drop the demo price** to $0.90, then check the price when the page asks. After 120 seconds of low prices, usually
+3. **Wait until joining closes.** Our script opens these rounds for 60 minutes unless told otherwise, and the page shows
+   the time left. Come back soon after: cover ends at a fixed time, which the page also shows. After that the payout can
+   no longer open, and a round closed too late is cancelled, with everything paid returned.
+4. **Close joining**: two transactions. Cover starts if at least 3 buyers and 3 investors paid.
+5. **Drop the demo price** to $0.90, then check the price when the page asks. After 120 seconds of low prices, usually
    three checks, the payout opens.
-5. **Collect.** One transaction works out the amounts for everyone, and one pays you.
+6. **Collect.** One transaction works out the amounts for everyone, and one pays you.
 
-Other people, or our script, may take any of the shared steps before you. The site then moves on to the next one.
-
-No box on the page means that no such round is open just now. A box without a round to join points to one that is
-already running, where you can do step 4. At any time, **Public view, round 2** shows a finished round as the world sees
-it.
+Anyone may take steps 4 and 5 and the first half of 6, so another visitor or our script may be faster. The site then moves
+on to the next step.
 
 ## How a round works
 
@@ -77,8 +89,11 @@ transaction.
 | Your address, when you joined and collected, round terms, price readings, outcome | Public                                             |
 | Amounts of test USDC made private or turned back                                  | Public                                             |
 
-A wallet without enough money joins like any other: it is charged nothing, and only its owner can see that. In our test
-run, joining cost buyers and investors the same gas to within 60 units out of 1.4 million
+A wallet without enough money joins like any other: it is charged nothing, and only its owner can see that.
+
+The network fee is public too. Apart from the first wallet to join a round, which pays more, joining cost buyers and
+investors the same gas to within 60 units out of 1.4 million. Both first wallets in our test run were buyers. A local test
+shows that an investor who joins first makes the contract do the same work at the same cost
 ([figures](docs/measurements.md#does-gas-give-away-a-side)).
 
 "Only you" rests on Zama: its operators hold the decryption key in parts, and enough of them acting together could break
@@ -92,13 +107,14 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
   to all capital. With round amounts, that can be enough to estimate the totals. Someone who controls every other wallet
   in a round can estimate yours.
 - **Small rounds hide little.** A stranger who also joins can often tell that a lone visitor bought cover, and roughly
-  how much. In our [simulation](docs/superpowers/specs/2026-12-25-quietcover-design.md#limits-that-remain) of demo
+  how much. In our [simulation](docs/design.md#limits-that-remain) of demo
   rounds, the stranger was over 90% sure in 11% of rounds at 1,000 of cover, 64% at 5,000 and 100% at 10,000. More
   people in a round make this harder.
 - **We can work out what a lone visitor did**, because the six wallets already in the round are ours.
 - **In a round of six, the public "yes" means exactly three of each side.**
-- **Making money private, and turning it back, shows the amount.** The site offers 100, 1,000 and 10,000, so that these
-  look alike. Asking for your filled cover is also visible, and buyers have more reason to ask.
+- **Making money private shows the amount**, and so does turning it back into ordinary USDC, which the token allows but
+  the site has no button for. The site offers 100, 1,000 and 10,000, so that these look alike. Asking for your filled
+  cover is also visible, and buyers have more reason to ask.
 
 **Price and payout**
 
@@ -134,6 +150,11 @@ BNB Smart Chain testnet, chain 97. All four of ours are verified on Sourcify.
 payout was decrypted by its owner and matched a separate calculation. [measurements.md](docs/measurements.md) has the
 results, gas and times, and [rehearsal.json](docs/rehearsal.json) lists all 102 transactions.
 
+On 27 December 2026 a scripted Chromium browser with a new wallet also took the whole path above through the site, in
+round 4 on BNB testnet, from [joining](https://testnet.bscscan.com/tx/0x0812f5353211687648857b9c3cb11fb375a611579eec6287f408b10d4c470389)
+to [collecting](https://testnet.bscscan.com/tx/0x92b6370df972f3c90718d45c49e2186fcaca9a066cd30d259bf4232957c52f9b). It took
+13 transactions and 0.0008 tBNB, and under three minutes from closing to collecting. A person will need longer.
+
 ## Run and test
 
 Node.js 22.23.4 or later.
@@ -160,13 +181,13 @@ Browser tests, also in `web/`, after the compile above. The first set uses a moc
 the second a local one:
 
 ```bash
-npx playwright install chromium
+npx playwright install chromium   # on Linux, add --with-deps for the system libraries
 export CHROMIUM_PATH="$(node -p "require('@playwright/test').chromium.executablePath()")"
 npm run test:browser
 npm run test:join
 ```
 
-There are 296 contract and script tests, 118 unit tests and 75 browser tests. They cover, among others, failed payments,
+There are 297 contract and script tests, 118 unit tests and 75 browser tests. They cover, among others, failed payments,
 forged decryption proofs, equal public traces for both sides, Zama's computation limits, and ten random rounds whose
 payouts are compared exactly with a calculation in the clear. [CI](.github/workflows/ci.yml) runs the same commands. The
 browser tests use Chromium and a scripted wallet, not every wallet on the market.

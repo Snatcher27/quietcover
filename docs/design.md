@@ -1,7 +1,6 @@
-# QuietCover: private stablecoin insurance
+# QuietCover: design
 
-Working name. Entry for Zama Developer Program Season 6 (Zama track, BNB Privacy Hackathon).
-Deadline: 15 January 2027, 23:59 UTC.
+How QuietCover works, why it was built this way, what it does not protect against, and what was checked.
 
 ## Intent
 
@@ -9,21 +8,18 @@ Buying cover against a stablecoin losing its peg tells everyone how much you hol
 what you are afraid of. QuietCover lets people buy and sell that cover with every
 individual amount encrypted, while the contract still guarantees each policy can be paid.
 
-Goal set by the user: finish in the top 5. Judged on confidentiality design,
-functionality and readiness (weights unknown).
-
 ## Goals
 
 - One complete flow on BNB Smart Chain testnet (chain 97): fund, buy, trigger, claim, withdraw.
 - Encryption that is necessary: the solvency check runs on amounts nobody can read.
-- A public website a stranger can use without help, and a demo video under 3 minutes.
+- A public website a stranger can use without help.
 
 ## Non-goals
 
 Mainnet, real money, secondary trading of policies, governance, a project token,
 changing prices, early withdrawal, hiding wallet addresses.
 
-## Anti-goals
+## Ruled out
 
 - Demo steps faked in the interface. A simulated price is allowed only when labelled.
 - Claiming more privacy than exists.
@@ -35,9 +31,7 @@ changing prices, early withdrawal, hiding wallet addresses.
 |---|---|
 | **A. Fixed-term rounds (picked)** | Everyone joins before a cutoff and settles once. Simple, fair sharing; money is locked for the term. |
 | B. Always-open pool | Join or leave any time. Needs a fresh encrypted share price at every action, and each change leaks information about whoever just acted. |
-| C. Matched buyer/seller orders | Users set their own rate. Close to the many order-matching entries, and needs lots of users to demo. |
-
-A is the recommendation. The user approved the product idea; approving this document approves A.
+| C. Matched buyer/seller orders | Users set their own rate. Needs many users before anyone finds a match. |
 
 ## How it works
 
@@ -59,7 +53,7 @@ price sources. The insured coin is never the settlement token.
    If the yes/no result never arrives, anyone can cancel the round 7 days after expiry and all get refunds.
 3. **Active.** Anyone can call `observe()`. A reading counts as low only if every price source is fresh and at or
    below the trigger. The first low reading starts a timer. A fresh reading above the trigger, or a gap between
-   readings longer than allowed, restarts it. Low for the full required time triggers the round. A bot sends readings.
+   readings longer than allowed, restarts it. Low for the full required time triggers the round. Our script sends readings, and so can anyone.
 4. **Settle.** On trigger or expiry, the contract computes the investors' payout rate under encryption. No total is
    ever published.
 5. **Collect.** Everyone uses the same `collect()` and receives one encrypted payment: cover, returned premium,
@@ -112,7 +106,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 | Round totals | Never opened | Never opened, but their own result can allow an estimate | As the participant |
 | Enough participants on both sides | Yes/no only | Same | Same |
 
-### Weaknesses found in the first version, and the fix
+### Weaknesses found in an early design, and the fix
 
 | Weakness | Fix |
 |---|---|
@@ -121,7 +115,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 | Rejections let someone probe the pool | No rejections; proportional fill, one entry per address, result only after cutoff |
 | Unfunded buyers counted toward the minimum | Count is encrypted and includes only paid positions |
 | One price source decides everything | A round can name up to 3 sources, which must all agree and be fresh. The live round uses Chainlink alone: Pyth was dropped because its data now needs an API key |
-| Two low readings could hide a recovery between them | Maximum gap between readings, plus a bot |
+| Two low readings could hide a recovery between them | Maximum gap between readings, which anyone may send |
 | Wrapping exposes an exact amount | Site offers fixed sizes (100, 1,000, 10,000) so wraps look alike |
 
 ### Limits that remain
@@ -132,7 +126,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   about 1/2^14. When amounts are round numbers, that alone can be enough to work out likely totals. A partly filled
   buyer learns the share filled. Someone controlling every other address could estimate the last person's amount.
 - Address minimums do not prove different people.
-- Money is locked until settlement. Rounds are short (7 days suggested; minutes for the demo).
+- Money is locked until settlement. The Chainlink round runs 7 days from opening to the end of cover, and demo rounds a few hours at most.
 - Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
   shows source health.
 - The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
@@ -176,7 +170,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - `PublicDemoFeed`: the demo price anyone can lower for a short time (see Price sources).
 - Local test token for tests only.
 
-**Website** (React, Vite, `@zama-fhe/react-sdk` 3.10, English)
+**Website** (React, Vite, `@zama-fhe/react-sdk` 3.10)
 - *Rounds*: open rounds, terms, status, real or demo price badge.
 - *Join*: choose buy or invest, amount, premium preview, both possible outcomes, and a clear warning that cover
   may be partly filled.
@@ -187,8 +181,8 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 
 **Price sources.** The live round uses Chainlink USDT/USD alone. The contract supports up to 3 sources per
 round, and all of them must agree. Pyth was dropped because its data service now needs an API key, so an update
-could not be verified on testnet. Chainlink's last update was over 9 hours old when checked, so its stale limit
-must follow its documented update interval. Demo rounds use a simulated price, labelled as a demo on-chain
+could not be verified on testnet. Chainlink's feed on testnet publishes about once a day, so a price
+may be up to 26 hours old before readings stop. Demo rounds use a simulated price, labelled as a demo on-chain
 (`isDemo()`):
 
 - `PublicDemoFeed`, the only source of new demo rounds. It is $1.00, except for 10 minutes after anyone calls
@@ -215,48 +209,20 @@ and all unfinished rounds. `MAX_SPEND_BNB` counts per journal, and the deploy, k
 The timer counts readings, not new publications: while a price is within its stale limit, the same publication
 counts again at every reading.
 
-## Verified on 25 December 2026
+## Checked on BNB testnet
 
-- Zama SDK 3.10.0 and `@fhevm/solidity` 0.14.9 both include chain 97.
-- Official testnet token list has one token: cUSDCMock `0xbD875FBC6048461f703691793049Da082CeF9e78`, 6 decimals.
-- That token answers on chain 97 (symbol, decimals, operator lookup).
-- Chainlink USDT/USD `0xEca2605f0BCF2BA5966372C99837b1F182d3D620` is live on chain 97: 0.99938, updated 24 December 22:12 UTC.
-
-- Pyth is not used: contract `0x5744Cbf430D99456a0A8771208b674F27f8EF0Fb` answers for USDT/USD, but its stored
-  price dates from July 2026, and fetching a fresh one now needs an API key (checked 27 December 2026).
-- Live limits on chain 97: 20,000,000 per transaction, 5,000,000 in sequence.
-
-## Not verified; check first, in this order
-
-1. OpenZeppelin confidential contracts 0.5.3 expects `@fhevm/solidity` 0.11.1. If they do not compile
-   together, use only the token interface.
-2. Join, cutoff and settle fit the computation limits with reasonable gas, measured on testnet.
-3. cUSDCMock operator approval works as expected on testnet.
-4. Encryption and decryption work in a browser with a connected wallet.
-
-If 2 fails, split the division across transactions. The live round uses Chainlink alone and says so.
+- The limits per transaction, 20,000,000 computation units in total and 5,000,000 in sequence, were read from Zama's
+  contract on chain 97.
+- Two full rounds with seven wallets, one with a payout and one without: see [measurements.md](measurements.md).
+- cUSDCMock moves nothing, and does not revert, when a wallet has too little money.
+- Chainlink's USDT/USD feed on testnet: over 200 publications up to 26 December 2026, the longest wait was 86,487 seconds.
+- Pyth's contract on testnet held a price from July 2026, and fetching a fresh one needed an API key (27 December 2026).
 
 ## Testing
 
-- Contract tests for every rule above, both outcomes, cancellation, partial fill, encrypted division against ordinary
-  division, matching public traces for buyers and investors, zero, minimum, maximum, oversized
-  amounts, insufficient balance, double collection, early or late calls, stale prices, forged decryption proofs.
-- Randomised test: any mix of deposits and purchases stays solvent and pays out correctly.
-- Scripted full run on BNB testnet with at least 6 wallets, transaction links kept as evidence.
-- Browser test of the whole flow, desktop and mobile.
-
-## Order of work
-
-1. Checks 1 to 4. 2. Contracts and tests. 3. Testnet run. 4. Website.
-5. Polish, public hosting, README with the limits above. 6. Video, X post, submission. Finish by 12 January.
-
-If time runs short, cut the live-feed round first. Never cut the public view, tests, or testnet run.
-
-## Needed from the user
-
-HackQuest registration; a new test-only wallet with testnet BNB; a GitHub repo; a hosting account;
-publishing the X post and video.
-
-## Left to the builder
-
-Visual design, contract layout, exact demo timings, final name.
+- Contract tests: both outcomes, cancellation, partial fill, encrypted against ordinary division, equal public traces for
+  buyers and investors, zero, smallest, largest and oversized amounts, too little money, collecting twice, calls that come
+  early or late, stale prices, and forged decryption proofs.
+- Ten random rounds that share the contract: every payout equals a calculation in the clear, and none pays out more than
+  it took in.
+- Browser tests of joining, following and collecting, against a mock of the chain and a local one, at desktop and phone width.
