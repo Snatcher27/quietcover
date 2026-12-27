@@ -59,15 +59,18 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         // Set by finishClosing for a round that goes ahead. Settling needs both.
         euint64 coverFilled;
         euint64 premiumsKept;
+        // Set by settle: what each unit of capital becomes, scaled by 2^14.
+        euint64 payRate;
     }
 
     /// @dev `paid` is what the token moved. A buyer has `cover`, an investor has `deposit`.
-    /// `filledCover` is set only when its owner calls `revealMyCover`.
+    /// `filledCover` is set only when its owner calls `revealMyCover`, and `payout` when they collect.
     struct Position {
         euint64 paid;
         euint64 cover;
         euint64 deposit;
         euint64 filledCover;
+        euint64 payout;
         bool joined;
         bool collected;
     }
@@ -97,6 +100,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     event Joined(uint256 indexed id, address indexed who);
     event PhaseChanged(uint256 indexed id, Phase phase);
     event Reading(uint256 indexed id, bool low, uint40 lowSince);
+    event Collected(uint256 indexed id, address indexed who);
 
     error UnknownRound(uint256 id);
     error InvalidRate();
@@ -118,6 +122,7 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     error WrongPhase();
     error TooEarly();
     error NotJoined();
+    error AlreadyCollected();
 
     constructor(IERC7984 token_) Ownable(msg.sender) {
         token = token_;
@@ -231,8 +236,8 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         FHE.checkSignatures(handles, cleartexts, proof);
 
         if (abi.decode(cleartexts, (bool))) {
-            round.coverFilled = FHE.allowThis(_filledShare(round.coverAsked, round.fill));
-            round.premiumsKept = FHE.allowThis(_filledShare(round.premiums, round.fill));
+            round.coverFilled = FHE.allowThis(_scale(round.coverAsked, round.fill));
+            round.premiumsKept = FHE.allowThis(_scale(round.premiums, round.fill));
             _setPhase(id, round, Phase.Active);
         } else {
             _setPhase(id, round, Phase.Cancelled);
@@ -287,7 +292,57 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         if (phase != Phase.Active && phase != Phase.Triggered && phase != Phase.Settled) revert WrongPhase();
         if (!position.joined) revert NotJoined();
 
-        position.filledCover = _share(_filledShare(position.cover, round.fill));
+        position.filledCover = _share(_scale(position.cover, round.fill));
+    }
+
+    /// @notice Works out what the capital of a round becomes, from the trigger onward or else from
+    /// expiry. Anyone may call it. Nothing is made readable.
+    function settle(uint256 id) external exists(id) {
+        Round storage round = _rounds[id];
+        if (round.phase == Phase.Active) {
+            if (block.timestamp < round.terms.expiry) revert TooEarly();
+        } else if (round.phase != Phase.Triggered) {
+            revert WrongPhase();
+        }
+
+        // Investors share the capital and the premiums kept, less the cover filled if triggered.
+        // This never goes below zero, as coverFilled is at most the capital.
+        euint64 left = FHE.add(round.capital, round.premiumsKept);
+        if (round.triggered) left = FHE.sub(left, round.coverFilled);
+        // ratio() needs left < 2 * capital. The rate is at most 10% and every premium is at least
+        // one unit before rounding up, so each premium is below 20% of its cover. The cover filled
+        // is at most the capital, so premiumsKept is below the capital, which is not zero.
+        round.payRate = FHE.allowThis(EncryptedRatio.ratio(left, round.capital));
+
+        _setPhase(id, round, Phase.Settled);
+    }
+
+    /// @notice Pays the caller what a settled or cancelled round owes them, once. Everyone with a
+    /// position gets exactly one token transfer, which may be of zero. Only the caller can decrypt
+    /// the amount, read with `lastPayout`.
+    /// @dev The branches are on the phase and the trigger, which are public, never on the side or
+    /// on whether the payment succeeded.
+    function collect(uint256 id) external nonReentrant exists(id) {
+        Round storage round = _rounds[id];
+        Position storage position = _positions[id][msg.sender];
+        Phase phase = round.phase;
+        if (phase != Phase.Settled && phase != Phase.Cancelled) revert WrongPhase();
+        if (!position.joined) revert NotJoined();
+        if (position.collected) revert AlreadyCollected();
+
+        position.collected = true;
+        emit Collected(id, msg.sender);
+
+        euint64 owed = phase == Phase.Cancelled ? position.paid : _settledPayout(round, position);
+        FHE.allowTransient(owed, address(token));
+        // The token moves zero instead of reverting if it cannot pay, so record what it moved.
+        position.payout = _share(token.confidentialTransfer(msg.sender, owed));
+    }
+
+    /// @notice What the token moved to `who` when they collected. Zero until then, and only they
+    /// can decrypt it.
+    function lastPayout(uint256 id, address who) external view exists(id) returns (euint64) {
+        return _positions[id][who].payout;
     }
 
     /// @notice The handle to decrypt publicly for `finishClosing`. Zero until joining is closed.
@@ -391,10 +446,25 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
         emit PhaseChanged(id, phase);
     }
 
-    /// @dev `value * fill / 2^14`, rounded down, so that the round never owes more than it holds.
-    /// Cannot overflow: `value` is at most 2^49 and `fill` at most 2^14.
-    function _filledShare(euint64 value, euint64 fill) private returns (euint64) {
-        return FHE.shr(FHE.mul(value, fill), EncryptedRatio.BITS);
+    /// @dev What a settled round owes a position: the deposit at the pay rate, the premium on the
+    /// part of the cover not filled, and if triggered the part that was. Every part is computed for
+    /// every position, and each is rounded down, so that all payouts together never exceed what was
+    /// paid in.
+    function _settledPayout(Round storage round, Position storage position) private returns (euint64 owed) {
+        // An investor's deposit is all they paid and a buyer has none, so the rest is the premium.
+        euint64 premium = FHE.sub(position.paid, position.deposit);
+        owed = FHE.add(
+            _scale(position.deposit, round.payRate),
+            _scale(premium, FHE.sub(FULL_FILL, round.fill))
+        );
+        if (round.triggered) owed = FHE.add(owed, _scale(position.cover, round.fill));
+    }
+
+    /// @dev `value * factor / 2^14`, rounded down, so that the round never owes more than it holds.
+    /// Cannot overflow: a fill is at most 2^14 with `value` at most 2^49, and a pay rate is below
+    /// 2^15 with `value` a single amount, below 2^47.
+    function _scale(euint64 value, euint64 factor) private returns (euint64) {
+        return FHE.shr(FHE.mul(value, factor), EncryptedRatio.BITS);
     }
 
     /// @dev Keeps `value` for later transactions and lets the caller decrypt it.

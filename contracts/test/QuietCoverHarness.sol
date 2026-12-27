@@ -22,9 +22,19 @@ contract QuietCoverHarness is QuietCover {
         return [round.fill, round.coverFilled, round.premiumsKept];
     }
 
-    /// @dev Reaches any phase directly, including Settled, which no function of QuietCover leads to yet.
+    /// @dev Zero until the round is settled.
+    function getPayRate(uint256 id) external view returns (euint64) {
+        return _rounds[id].payRate;
+    }
+
+    /// @dev Reaches any phase directly, without the steps that lead to it.
     function setPhase(uint256 id, Phase phase) external onlyOwner {
         _rounds[id].phase = phase;
+    }
+
+    /// @dev Lets the owner read how many tokens the contract really holds.
+    function revealBalance() external onlyOwner {
+        FHE.allow(token.confidentialBalanceOf(address(this)), msg.sender);
     }
 
     function revealTotals(uint256 id) external onlyOwner {

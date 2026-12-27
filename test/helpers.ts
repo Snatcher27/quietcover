@@ -67,6 +67,8 @@ export async function transactionHCU(hash: Hex): Promise<{ total: number; depth:
 
 export type Cover = ContractReturnType<'QuietCover'>;
 export type Token = ContractReturnType<'TestConfidentialToken'>;
+export type Harness = ContractReturnType<'QuietCoverHarness'>;
+export type Feed = ContractReturnType<'DemoPriceFeed'>;
 
 /** One token, or one dollar of cover, in the token's 6 decimals. */
 export const UNIT = 1_000_000n;
@@ -134,22 +136,43 @@ export async function tokenBalance(token: Token, user: Address): Promise<bigint>
   return decrypt64(await token.read.confidentialBalanceOf([user]), token.address, user);
 }
 
-/**
- * The instructions the called contract itself ran in a transaction, not those of contracts it
- * called, with the gas of each storage access. Two equal results took the same path.
- */
-export async function ownExecution(hash: Hex): Promise<string[]> {
+/** Every instruction a transaction ran, in all the contracts it reached. */
+async function steps(hash: Hex) {
   const publicClient = await viem.getPublicClient();
   const trace = await publicClient.request<{
     Method: 'debug_traceTransaction';
     Parameters: [Hex];
     ReturnType: { structLogs: { pc: number; op: string; depth: number; gasCost: number }[] };
   }>({ method: 'debug_traceTransaction', params: [hash] });
-  return trace.structLogs
+  return trace.structLogs;
+}
+
+/**
+ * The instructions the called contract itself ran in a transaction, not those of contracts it
+ * called, with the gas of each storage access. Two equal results took the same path.
+ */
+export async function ownExecution(hash: Hex): Promise<string[]> {
+  return (await steps(hash))
     .filter((step) => step.depth === 1)
     .map(({ pc, op, gasCost }) =>
       op === 'SLOAD' || op === 'SSTORE' ? `${String(pc)} ${op} ${String(gasCost)}` : `${String(pc)} ${op}`,
     );
+}
+
+/**
+ * The local mock stores every plaintext on-chain, and writing a zero there is cheaper than writing
+ * anything else. A real chain stores no plaintext. This asserts that two transactions ran the same
+ * instructions in every contract, and returns how much more gas the second spent in storage writes
+ * of the contracts they called.
+ */
+export async function plaintextStorageGap(first: Hex, second: Hex): Promise<number> {
+  const [a, b] = [await steps(first), await steps(second)];
+  const path = (trace: typeof a) => trace.map(({ pc, op, depth }) => `${String(depth)} ${String(pc)} ${op}`);
+  assert.deepEqual(path(b), path(a));
+  return a.reduce(
+    (gap, step, i) => (step.op === 'SSTORE' && step.depth > 1 ? gap + b[i].gasCost - step.gasCost : gap),
+    0,
+  );
 }
 
 /** Moves the chain clock forward and mines a block. */
@@ -182,4 +205,38 @@ export async function setNextBlockTime(timestamp: number): Promise<void> {
 export async function chainTime(): Promise<number> {
   const publicClient = await viem.getPublicClient();
   return Number((await publicClient.getBlock()).timestamp);
+}
+
+/** Moves one hour on, past the default cutoff, then ends joining in each round and applies the yes/no. */
+export async function closeAndFinish(cover: Cover, ...ids: bigint[]): Promise<void> {
+  await increaseTime(3600);
+  for (const id of ids) {
+    await cover.write.closeJoining([id]);
+    await finishClosing(cover, id);
+  }
+}
+
+/**
+ * Triggers active rounds with the default timers: low readings of `feed` for `lowFor` seconds, no
+ * more than `maxGap` apart.
+ */
+export async function triggerRounds(cover: Cover, feed: Feed, ids: readonly bigint[]): Promise<void> {
+  for (let reading = 0; reading < 4; reading++) {
+    if (reading > 0) await increaseTime(250);
+    await feed.write.setPrice([90_000_000n]);
+    for (const id of ids) await cover.write.observe([id]);
+  }
+}
+
+/** Sends `collect` as `user` and returns the transaction hash and what `lastPayout` then holds. */
+export async function collect(cover: Cover, id: bigint, user: Address): Promise<{ hash: Hex; payout: bigint }> {
+  const hash = await cover.write.collect([id], { account: user });
+  const payout = await decrypt64(await cover.read.lastPayout([id, user]), cover.address, user);
+  return { hash, payout };
+}
+
+/** The tokens QuietCover really holds. `reader` must be the harness's owner. */
+export async function contractBalance(harness: Harness, token: Token, reader: Address): Promise<bigint> {
+  await harness.write.revealBalance();
+  return decrypt64(await token.read.confidentialBalanceOf([harness.address]), token.address, reader);
 }

@@ -12,3 +12,11 @@ contract ReentrantToken is TestConfidentialToken {
         return amount;
     }
 }
+
+/// @notice Tests only: a hostile token that calls back into `collect` while it is paying out.
+contract ReentrantPayoutToken is TestConfidentialToken {
+    function confidentialTransfer(address, euint64 amount) public override returns (euint64) {
+        QuietCover(msg.sender).collect(0);
+        return amount;
+    }
+}
