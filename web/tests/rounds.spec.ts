@@ -217,10 +217,12 @@ test('an older answer never replaces a newer one, and a later failure keeps the 
   }).toPass();
   await expect(round(page, 0)).toContainText('5 of 20');
 
-  // Two days on with no answer, nothing may be claimed that was not read.
+  // Four days on with no answer, time has passed, but nothing may be claimed that was not read.
   await page.clock.fastForward(100 * HOUR * 1000);
-  await expect(round(page, 0)).toContainText('Open to join');
+  await expect(round(page, 0)).toContainText('Joining has ended');
+  await expect(round(page, 0)).toContainText('The result is being confirmed.');
   await expect(round(page, 0)).toContainText('Fresh.');
+  await expect(round(page, 1)).toContainText('Cover has ended');
   await expect(round(page, 1)).not.toContainText('There was no payout');
 });
 
@@ -270,6 +272,24 @@ test('a round that cannot be read is named, and the others are shown', async ({ 
   await page.goto('/');
   await expect(round(page, 1)).toBeVisible();
   await expect(page.getByText('Round 0 could not be read just now.')).toBeVisible();
+  // It might be the one that is open.
+  await expect(page.getByText('No round is open to join right now.')).toHaveCount(0);
+  await expect(page.getByText('so one of them may be open to join')).toBeVisible();
+});
+
+test('once cover is over, the next step is marked and no drop is called too late', async ({ page }) => {
+  const state = chain();
+  const over = { ...demoRound, expiry: NOW - 60 };
+  state.rounds = [liveRound, demoRound, over, { ...demoRound, phase: 3, triggered: true }];
+  await mock(page, state);
+  await page.goto('/');
+  await expect(round(page, 0)).toContainText('is too late to pay out');
+  await expect(round(page, 1)).toContainText('is too late to pay out');
+  for (const id of [2, 3]) {
+    await expect(round(page, id).getByRole('listitem').filter({ hasText: 'Next' })).toContainText('Collect');
+    await expect(round(page, id)).not.toContainText('is too late to pay out');
+  }
+  await expect(round(page, 1).getByText('Next', { exact: true })).toHaveCount(0);
 });
 
 test('without a wallet installed, connecting explains what to do', async ({ page }) => {

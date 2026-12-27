@@ -68,6 +68,8 @@ const STEPS: { step: Step; label: string }[] = [
 
 function Steps({ round, now }: { round: Round; now: number }) {
   const current = currentStep(round, now);
+  // Between two steps, nothing is current: the one to come is marked instead.
+  const next = current === 'settling' ? 'collect' : undefined;
   const cancelled = round.phase === Phase.Cancelled;
   const expiry = formatTime(round.expiry);
 
@@ -95,6 +97,7 @@ function Steps({ round, now }: { round: Round; now: number }) {
           <strong>
             {label}
             {step === current && <span className="steps__now">Now</span>}
+            {step === next && <span className="steps__next">Next</span>}
           </strong>
           <span>{when[step]}</span>
         </li>
@@ -212,15 +215,17 @@ export function RoundCard({ round, now, actions }: RoundCardProps) {
     );
   }
 
-  const latestStart = formatTime(round.expiry - round.lowFor);
+  const over = currentStep(round, now) === 'settling';
   return (
     <Envelope tint={round.id} role="article" aria-labelledby={titleId(round)}>
       <Window className="terms">
         <Heading round={round} now={now} />
-        <p>
-          The full {formatDuration(round.lowFor)} must pass before cover ends. A drop that starts after {latestStart} is
-          too late to pay out.
-        </p>
+        {!over && (
+          <p>
+            The full {formatDuration(round.lowFor)} must pass before cover ends. A drop that starts after{' '}
+            {formatTime(round.expiry - round.lowFor)} is too late to pay out.
+          </p>
+        )}
         <Terms round={round} />
         <Steps round={round} now={now} />
         {actions}

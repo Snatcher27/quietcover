@@ -41,10 +41,8 @@ function Loading() {
 /** Real rounds first, then the newest. */
 const byInterest = (a: Round, b: Round) => Number(isDemo(a)) - Number(isDemo(b)) || b.id - a.id;
 
-/** `failing`: the chain does not answer, so time stands still at the last read. */
-function RoundList({ snapshot, failing }: { snapshot: Snapshot; failing: boolean }) {
-  const chainNow = useChainNow(snapshot.offset);
-  const now = failing ? snapshot.time : chainNow;
+function RoundList({ snapshot }: { snapshot: Snapshot }) {
+  const now = useChainNow(snapshot.offset);
   const [showAll, setShowAll] = useState(false);
   const { rounds: all, unread } = snapshot;
   if (all.length + unread.length === 0) {
@@ -58,7 +56,13 @@ function RoundList({ snapshot, failing }: { snapshot: Snapshot; failing: boolean
     return (
       <section key={title} aria-labelledby={`group-${String(index)}`} className="group">
         <h2 id={`group-${String(index)}`}>{title}</h2>
-        {rounds.length === 0 && <p className="empty">No round is open to join right now.</p>}
+        {rounds.length === 0 && (
+          <p className="empty">
+            {unread.length === 0
+              ? 'No round is open to join right now.'
+              : 'Some rounds could not be read just now, so one of them may be open to join.'}
+          </p>
+        )}
         {shown.map((round) => (
           <RoundCard key={round.id} round={round} now={now} />
         ))}
@@ -110,7 +114,7 @@ export function Rounds() {
               BNB testnet did not answer. Check your internet connection, then try again.
             </Notice>
           ))}
-        {data ? <RoundList snapshot={data} failing={failing} /> : !failing && <Loading />}
+        {data ? <RoundList snapshot={data} /> : !failing && <Loading />}
         <HowItWorks />
         <Privacy />
       </div>
