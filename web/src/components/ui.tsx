@@ -1,7 +1,7 @@
 // The visual system. A window (white) holds what anyone can read. The printed lining of a security
 // envelope (the tint) stands wherever something is sealed, and is never used as mere decoration on
 // something that can be read.
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
 import { formatPrice } from '../lib/format';
 
@@ -78,5 +78,58 @@ export function Notice({ title, children, action }: { title: string; children: R
       </div>
       {action}
     </div>
+  );
+}
+
+export function Loading({ what }: { what: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSlow(true);
+    }, 8000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <div className="envelope envelope--loading tint tint--0">
+      <Window>
+        <p role="status">
+          Reading {what} from BNB testnet.
+          {slow && ' This is taking longer than usual. The network may be busy.'}
+        </p>
+      </Window>
+    </div>
+  );
+}
+
+/** What only the visitor sees, beside what everyone else does. */
+export interface Compared {
+  label: string;
+  you: ReactNode;
+  everyone: ReactNode;
+}
+
+export function Compare({ caption, rows }: { caption: string; rows: readonly Compared[] }) {
+  return (
+    <table className="compare">
+      <caption>{caption}</caption>
+      <thead>
+        <tr>
+          <td />
+          <th scope="col">You</th>
+          <th scope="col">Everyone else</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ label, you, everyone }) => (
+          <tr key={label}>
+            <th scope="row">{label}</th>
+            <td>{you}</td>
+            <td>{everyone}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

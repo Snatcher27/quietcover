@@ -1,15 +1,34 @@
+const DECLINED = 'You declined the request in your wallet.';
 const PROBLEMS: Record<number, string> = {
-  4001: 'You declined the request in your wallet.',
   [-32002]: 'Your wallet already has a request waiting. Open it to answer.',
 };
 
-/** What went wrong in the wallet, for the person using it. Looks through wrapped errors. */
-export function walletProblem(error: unknown): string {
+/** The error and everything it wraps, outermost first. */
+function* causes(error: unknown) {
   for (let at = error; at; at = (at as { cause?: unknown }).cause) {
-    const known = PROBLEMS[(at as { code?: number }).code ?? 0];
-    if (known) return known;
+    const { code, name, message } = at as { code?: unknown; name?: unknown; message?: unknown };
+    yield { code: typeof code === 'number' ? code : 0, name: String(name), message: String(message) };
   }
-  return 'Your wallet could not do that.';
+}
+
+/** Whether the person said no, which is a choice and not an error. */
+export const isRefusal = (error: unknown) =>
+  [...causes(error)].some(({ code, message }) => code === 4001 || /user (rejected|denied)/i.test(message));
+
+const NO_ANSWER = /^(HttpRequestError|TimeoutError|RpcRateLimitError)$/;
+
+/** What went wrong in the wallet, for the person using it, or `otherwise` if that is not known. */
+export function walletProblem(error: unknown, otherwise = 'Your wallet could not do that.'): string {
+  if (isRefusal(error)) return DECLINED;
+  for (const { code, name, message } of causes(error)) {
+    const known = PROBLEMS[code];
+    if (known) return known;
+    if (/insufficient funds|exceeds the balance/i.test(message)) {
+      return 'This wallet does not have enough tBNB for the network fee.';
+    }
+    if (NO_ANSWER.test(name)) return 'BNB testnet did not answer.';
+  }
+  return otherwise;
 }
 
 export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;

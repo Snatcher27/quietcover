@@ -2,14 +2,15 @@
 // through the real ABI, so a change to the contract's interface breaks the tests.
 import { readFileSync } from 'node:fs';
 
-import { decodeFunctionData, encodeFunctionResult, multicall3Abi, parseAbi, type Hex } from 'viem';
+import { decodeFunctionData, encodeFunctionResult, multicall3Abi, parseAbi, zeroHash, type Hex } from 'viem';
 
 import { priceSourceAbi, quietCoverAbi } from '../src/lib/abi.ts';
+import { tokenAbi } from '../src/lib/tokenAbi.ts';
 
 const MULTICALL = '0xca11bde05977b3631167028862be2a173976ca11';
 // Read as a file, as Playwright runs this in Node, which does not import JSON the way Vite does.
 const deployment = JSON.parse(readFileSync(new URL('../../deployments/97.json', import.meta.url), 'utf8')) as Record<
-  'chainlinkSource' | 'demoFeed',
+  'chainlinkSource' | 'demoFeed' | 'token' | 'underlying',
   Hex
 >;
 export const SOURCES = { chainlink: deployment.chainlinkSource, demo: deployment.demoFeed };
@@ -17,6 +18,7 @@ export const SOURCES = { chainlink: deployment.chainlinkSource, demo: deployment
 const clockAbi = parseAbi([
   'function getBlockNumber() view returns (uint256)',
   'function getCurrentBlockTimestamp() view returns (uint256)',
+  'function getEthBalance(address) view returns (uint256)',
 ]);
 
 export interface MockRound {
@@ -30,6 +32,18 @@ export interface MockRound {
   source?: Hex;
 }
 
+/** One wallet, whichever address is asked about. */
+export interface MockWallet {
+  tbnb: bigint;
+  ordinary: bigint;
+  allowance: bigint;
+  balance: Hex;
+  operatorUntil: number;
+  joined: boolean;
+  /** How many transactions are mined, and how many there are with those still waiting. */
+  sent: { mined: number; all: number };
+}
+
 export interface MockState {
   block: bigint;
   time: number;
@@ -37,6 +51,9 @@ export interface MockState {
   rounds: (MockRound | undefined)[];
   /** A source left out of here reverts. */
   prices: Record<string, { price8: bigint; updatedAt: number } | undefined>;
+  wallet?: MockWallet;
+  /** The node refuses to answer as of another time. */
+  fixedTime?: boolean;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -44,8 +61,28 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 function answer(state: MockState, target: string, data: Hex): Hex {
   if (same(target, MULTICALL)) {
     const { functionName } = decodeFunctionData({ abi: clockAbi, data });
-    const result = functionName === 'getBlockNumber' ? state.block : BigInt(state.time);
-    return encodeFunctionResult({ abi: clockAbi, functionName, result });
+    const results = {
+      getBlockNumber: state.block,
+      getCurrentBlockTimestamp: BigInt(state.time),
+      getEthBalance: state.wallet?.tbnb ?? 0n,
+    };
+    return encodeFunctionResult({ abi: clockAbi, functionName, result: results[functionName] });
+  }
+  if (state.wallet && (same(target, deployment.token) || same(target, deployment.underlying))) {
+    const { functionName } = decodeFunctionData({ abi: tokenAbi, data });
+    const { ordinary, allowance, balance, operatorUntil } = state.wallet;
+    if (functionName === 'isOperator') {
+      return encodeFunctionResult({ abi: tokenAbi, functionName, result: state.time <= operatorUntil });
+    }
+    if (functionName === 'confidentialBalanceOf') {
+      return encodeFunctionResult({ abi: tokenAbi, functionName, result: balance });
+    }
+    if (functionName !== 'balanceOf' && functionName !== 'allowance') throw new Error(`unexpected ${functionName}`);
+    return encodeFunctionResult({
+      abi: tokenAbi,
+      functionName,
+      result: functionName === 'balanceOf' ? ordinary : allowance,
+    });
   }
   const source = Object.values(SOURCES).find((address) => same(address, target));
   if (source) {
@@ -66,6 +103,14 @@ function answer(state: MockState, target: string, data: Hex): Hex {
       abi: quietCoverAbi,
       functionName: 'roundCount',
       result: BigInt(state.rounds.length),
+    });
+  }
+  if (call.functionName === 'getPosition' && state.wallet) {
+    const { joined } = state.wallet;
+    return encodeFunctionResult({
+      abi: quietCoverAbi,
+      functionName: 'getPosition',
+      result: [zeroHash, zeroHash, zeroHash, joined, false],
     });
   }
   if (call.functionName !== 'getRound') throw new Error(`unexpected ${call.functionName}`);
@@ -97,8 +142,17 @@ function answer(state: MockState, target: string, data: Hex): Hex {
 export function answerRpc(state: MockState, method: string, params: unknown): Hex {
   if (method === 'eth_chainId') return '0x61';
   if (method === 'eth_blockNumber') return `0x${state.block.toString(16)}`;
+  if (method === 'eth_getTransactionCount') {
+    const [, tag] = params as [Hex, string];
+    const { mined = 0, all = 0 } = state.wallet?.sent ?? {};
+    return `0x${(tag === 'pending' ? all : mined).toString(16)}`;
+  }
   if (method !== 'eth_call') throw new Error(`unexpected ${method}`);
-  const { data } = (params as [{ data: Hex }])[0];
+  const [{ data }, , , override] = params as [{ data: Hex }, string, unknown, { time?: Hex } | undefined];
+  if (override?.time) {
+    if (state.fixedTime) throw new Error('overrides are not supported');
+    state = { ...state, time: Number(override.time) };
+  }
   const call = decodeFunctionData({ abi: multicall3Abi, data });
   if (call.functionName !== 'aggregate3') throw new Error('not a multicall');
   const result = call.args[0].map(({ target, callData }): { success: boolean; returnData: Hex } => {

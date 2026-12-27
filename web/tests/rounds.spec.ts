@@ -106,11 +106,13 @@ for (const width of [1280, 390]) {
     await expect(live).toContainText('Fresh. Updated 2 hours 0 minutes ago');
     await expect(live).toContainText('This round relies on one source, Chainlink.');
     await expect(live).not.toContainText('Demo price');
+    await expect(live.getByRole('link', { name: 'Join round 0' })).toHaveAttribute('href', '#/join/0');
 
     await expect(live).toContainText('A drop that starts after 19 Jan, 07:50 UTC is too late to pay out.');
 
     const demo = round(page, 1);
     await expect(demo).toContainText('Cover is running');
+    await expect(demo.getByRole('link', { name: /^Join/ })).toHaveCount(0);
     await expect(demo.locator('.price')).toHaveText('$0.95Demo price');
     await expect(demo).toContainText(
       'Running: low for 1 minute 30 seconds of the 10 minutes needed, at the last check.',

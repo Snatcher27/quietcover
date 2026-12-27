@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { useConnect, useConnection, useConnectors, useDisconnect } from 'wagmi';
 
 import { explorerUrl } from '../lib/config';
@@ -15,6 +15,8 @@ function useWallets() {
 
 export function WalletButton() {
   const dialog = useRef<HTMLDialogElement>(null);
+  // There can be two of these on a page.
+  const title = useId();
   const wallets = useWallets();
   const connectors = useConnectors();
   const { address, isConnected, isReconnecting } = useConnection();
@@ -38,10 +40,10 @@ export function WalletButton() {
         {account ? shortAddress(account) : isReconnecting ? 'Reconnecting' : 'Connect wallet'}
       </Button>
 
-      <dialog ref={dialog} className="dialog" aria-labelledby="wallet-title">
+      <dialog ref={dialog} className="dialog" aria-labelledby={title}>
         {account ? (
           <>
-            <h2 id="wallet-title">Your wallet</h2>
+            <h2 id={title}>Your wallet</h2>
             <p className="address">{account}</p>
             <p>
               <a href={explorerUrl(account)}>See it on BscScan</a>
@@ -57,7 +59,7 @@ export function WalletButton() {
           </>
         ) : wallets.length > 0 ? (
           <>
-            <h2 id="wallet-title">Connect a wallet</h2>
+            <h2 id={title}>Connect a wallet</h2>
             <p>This shares your address with the site. It does not move any money.</p>
             <ul className="wallets">
               {wallets.map(({ uid, name, icon }) => (
@@ -78,7 +80,7 @@ export function WalletButton() {
           </>
         ) : (
           <>
-            <h2 id="wallet-title">No wallet found in this browser</h2>
+            <h2 id={title}>No wallet found in this browser</h2>
             <p>
               To join a round you need a wallet extension, such as <a href="https://metamask.io/download/">MetaMask</a>{' '}
               or <a href="https://rabby.io/">Rabby</a>. Install one, then reload this page. On a phone, open this page

@@ -16,6 +16,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:browser": "npm run build && playwright test --trace off",
+    "test:join": "vite build --mode join && playwright test -c playwright.join.config.ts --trace off",
     "test:live": "npm run build && npm run build:check && playwright test -c playwright.live.config.ts --trace off",
     "typecheck": "tsc --noEmit"
   },

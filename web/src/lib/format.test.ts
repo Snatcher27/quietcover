@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest';
 
 import {
+  formatAbout,
   formatAmount,
   formatDuration,
   formatPrice,
   formatRate,
+  formatTbnb,
   formatTime,
   parseAmount,
   premiumFor,
@@ -74,4 +76,15 @@ test('timeLeft keeps the two largest units and never goes below zero', () => {
 
 test('formatTime names the time zone', () => {
   expect(formatTime(1_798_616_152, 'UTC')).toBe('30 Dec, 07:35 UTC');
+});
+
+test('approximate amounts have at most 2 decimals', () => {
+  expect(formatAbout(19_958_496n)).toBe('19.96');
+  expect(formatAbout(1_020_000_017n)).toBe('1,020');
+});
+
+test('fees are rounded so that they are never understated, and a balance never overstated', () => {
+  expect(formatTbnb(281_000_000_000_001n, 'up')).toBe('0.00029');
+  expect(formatTbnb(289_999_999_999_999n, 'down')).toBe('0.00028');
+  expect(formatTbnb(0n, 'down')).toBe('0');
 });

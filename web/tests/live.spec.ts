@@ -22,3 +22,17 @@ test("Zama's SDK encrypts a side and an amount in the browser", async ({ page })
   for (const handle of result.encryptedValues) expect(handle).toMatch(/^0x[0-9a-f]{64}$/);
   expect(result.inputProof).toMatch(/^0x[0-9a-f]{200,}$/);
 });
+
+test('a permit is signed in the browser, and nobody can open a balance that is not theirs', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4174/tests/encrypt/index.html');
+  await page.getByText('Ready').waitFor();
+  const { signed, opened, refusal } = await page.evaluate(() =>
+    (
+      window as unknown as { openAnothers(): Promise<{ signed: boolean; opened: string[]; refusal: string[] }> }
+    ).openAnothers(),
+  );
+  console.log(refusal.join('\n'));
+  expect(signed).toBe(true);
+  expect(opened).toEqual([]);
+  expect(refusal.join(' ')).toMatch(/not (authorized|allowed|entitled)/i);
+});

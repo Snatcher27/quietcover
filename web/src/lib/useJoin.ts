@@ -1,0 +1,113 @@
+// The one transaction that joins a round: encrypt first, check that joining is still possible, and
+// only then ask the wallet. A side or an amount leaves this file only in encrypted form.
+import { useZamaSDK } from '@zama-fhe/react-sdk';
+import { useState } from 'react';
+import type { Address, PublicClient } from 'viem';
+import { usePublicClient } from 'wagmi';
+
+import { quietCoverAbi } from './abi';
+import type { Side } from './choice';
+import { ADDRESSES, CHAIN } from './config';
+import { minBlock, useAfterReceipt } from './contract';
+import type { Transactions } from './transactions';
+import { useHere } from './useHere';
+import { walletProblem } from './wallet';
+import { joinObstacle, readBeforeJoin, type Obstacle } from './walletState';
+
+export const STAGES = ['preparing', 'sealing', 'confirming', 'waiting'] as const;
+export type Stage = (typeof STAGES)[number];
+
+/** Sealing and confirming take about this long, in seconds. */
+const TIME_NEEDED = 20;
+
+export interface JoinProblem {
+  title: string;
+  text: string;
+}
+
+const OBSTACLES: Record<Obstacle, JoinProblem> = {
+  closed: {
+    title: 'Joining has just closed',
+    text: 'It closed before your join could be sent. Nothing was sent and nothing was charged, and your side and amount never left this page.',
+  },
+  full: {
+    title: 'The last place has just gone',
+    text: 'Nothing was sent and nothing was charged.',
+  },
+  joined: { title: 'This wallet is already in the round', text: 'Nothing was sent a second time.' },
+  permission: {
+    title: 'Your permission has run out',
+    text: 'Nothing was sent. Give it again, then join.',
+  },
+};
+
+export function useJoin(account: Address, id: number, tx: Transactions) {
+  const sdk = useZamaSDK();
+  const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
+  const afterReceipt = useAfterReceipt();
+  const [working, setWorking] = useState<'preparing' | 'sealing' | null>(null);
+  const [problem, setProblem] = useState<JoinProblem | null>(null);
+  // Leaving the page or switching account must not bring up a wallet request later on.
+  const here = useHere();
+
+  /** Whether joining is possible at this moment, by the newest block. Says why if it is not. */
+  const isPossible = async (seconds: number) => {
+    const read = await readBeforeJoin(client, account, id, minBlock());
+    const obstacle = joinObstacle(read);
+    if (!obstacle && read.cutoff - read.time < seconds) {
+      setProblem({
+        title: 'Too little time is left to join',
+        text: `Sealing and confirming take about ${String(TIME_NEEDED)} seconds, and joining closes before that. Nothing was sent.`,
+      });
+      return false;
+    }
+    if (obstacle) {
+      setProblem(OBSTACLES[obstacle]);
+      // The page itself must know at least as much.
+      void afterReceipt({ blockNumber: read.block });
+    }
+    return !obstacle;
+  };
+
+  const join = async (side: Side, amount: bigint) => {
+    setProblem(null);
+    setWorking('preparing');
+    try {
+      if (!(await isPossible(TIME_NEEDED))) return;
+      await sdk.relayer.fetchFheEncryptionKeyBytes();
+      setWorking('sealing');
+      const { encryptedValues, inputProof } = await sdk.encrypt(
+        {
+          values: [
+            { type: 'ebool', value: side === 'buy' },
+            { type: 'euint64', value: amount },
+          ],
+          contractAddress: ADDRESSES.quietCover,
+          userAddress: account,
+        },
+        { timeout: 60_000 },
+      );
+      const [sealedSide, sealedAmount] = encryptedValues;
+      if (!sealedSide || !sealedAmount) throw new Error('Two sealed values were expected');
+      if (!(await isPossible(0)) || !here.current) return;
+      setWorking(null);
+      await tx.send('join', {
+        address: ADDRESSES.quietCover,
+        abi: quietCoverAbi,
+        functionName: 'join',
+        args: [BigInt(id), sealedSide, sealedAmount, inputProof],
+      });
+    } catch (error) {
+      setProblem({
+        title: 'Your choice could not be sealed',
+        text: `${walletProblem(error, 'Zama’s network or your internet connection may be busy.')} Nothing was sent and nothing was charged. Try again.`,
+      });
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const stage: Stage | null =
+    working ?? (tx.asking === 'join' ? 'confirming' : tx.pending?.kind === 'join' ? 'waiting' : null);
+  return { stage, problem, join };
+}

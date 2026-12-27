@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { Link } from 'react-router';
 
 import { RoundCard } from '../components/RoundCard';
-import { Button, Envelope, Notice, Sealed, Window } from '../components/ui';
+import { Button, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { formatTime } from '../lib/format';
-import { currentStep, isDemo, type Round } from '../lib/roundStatus';
+import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
 
 const GROUPS = ['Joining now', 'Under way', 'Finished'] as const;
 
@@ -15,28 +16,6 @@ function groupOf(round: Round, now: number): (typeof GROUPS)[number] {
 
 /** Demo rounds are short and add up, so older finished ones wait behind a button. */
 const FINISHED_SHOWN = 3;
-
-function Loading() {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSlow(true);
-    }, 8000);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, []);
-  return (
-    <div className="envelope envelope--loading tint tint--0">
-      <Window>
-        <p role="status">
-          Reading the rounds from BNB testnet.
-          {slow && ' This is taking longer than usual. The network may be busy.'}
-        </p>
-      </Window>
-    </div>
-  );
-}
 
 /** Real rounds first, then the newest. */
 const byInterest = (a: Round, b: Round) => Number(isDemo(a)) - Number(isDemo(b)) || b.id - a.id;
@@ -64,7 +43,18 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
           </p>
         )}
         {shown.map((round) => (
-          <RoundCard key={round.id} round={round} now={now} />
+          <RoundCard
+            key={round.id}
+            round={round}
+            now={now}
+            actions={
+              statusOf(round, now).tone === 'open' && (
+                <Link className="button" to={`/join/${String(round.id)}`}>
+                  Join round {round.id}
+                </Link>
+              )
+            }
+          />
         ))}
         {hidden > 0 && (
           <Button
@@ -114,7 +104,7 @@ export function Rounds() {
               BNB testnet did not answer. Check your internet connection, then try again.
             </Notice>
           ))}
-        {data ? <RoundList snapshot={data} /> : !failing && <Loading />}
+        {data ? <RoundList snapshot={data} /> : !failing && <Loading what="the rounds" />}
         <HowItWorks />
         <Privacy />
       </div>

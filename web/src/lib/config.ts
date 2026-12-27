@@ -1,21 +1,22 @@
 import { createConfig, fallback, http, injected } from 'wagmi';
-import { bscTestnet } from 'wagmi/chains';
 import type { Address } from 'viem';
 
-import deployment from '../../../deployments/97.json';
+import { CHAIN, DEPLOYMENT, RPC_URLS } from './network';
 
-export const CHAIN = bscTestnet;
-export const RPC_URLS = ['https://bsc-testnet.bnbchain.org', 'https://bsc-testnet-rpc.publicnode.com'] as const;
+export { CHAIN, GAS, GAS_PRICE, RPC_URLS } from './network';
 
 export const ADDRESSES = {
-  quietCover: deployment.quietCover as Address,
-  token: deployment.token as Address,
-  underlying: deployment.underlying as Address,
-  chainlinkSource: deployment.chainlinkSource as Address,
-  demoFeed: deployment.demoFeed as Address,
+  quietCover: DEPLOYMENT.quietCover as Address,
+  token: DEPLOYMENT.token as Address,
+  underlying: DEPLOYMENT.underlying as Address,
+  chainlinkSource: DEPLOYMENT.chainlinkSource as Address,
+  demoFeed: DEPLOYMENT.demoFeed as Address,
 };
 
+export const FAUCET_URL = 'https://www.bnbchain.org/en/testnet-faucet';
+
 export const explorerUrl = (address: Address) => `https://testnet.bscscan.com/address/${address}`;
+export const transactionUrl = (hash: string) => `https://testnet.bscscan.com/tx/${hash}`;
 export const sourceUrl = (address: Address) => `https://sourcify.dev/server/repo-ui/97/${address}`;
 
 export const wagmiConfig = createConfig({

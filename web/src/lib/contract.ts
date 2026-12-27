@@ -32,13 +32,14 @@ export interface Read<T> {
 /**
  * Makes all the calls in one request and returns their results with the block they are from. The
  * public nodes may serve old state right after a receipt, so while the answer is from before
- * `minBlock` this asks again, and then fails rather than return old values.
+ * `minBlock` this asks again, and then fails rather than return old values. With `at` the calls are
+ * answered as if the block's time were that, which not every node can do.
  */
 export async function readAtOrAfter<const T extends readonly ContractFunctionParameters[]>(
   client: PublicClient,
   contracts: T,
   minBlock: bigint,
-  { attempts = 12, wait = 750 } = {},
+  { attempts = 12, wait = 750, at }: { attempts?: number; wait?: number; at?: number } = {},
 ): Promise<Read<MulticallReturnType<T>>> {
   for (let attempt = 1; ; attempt++) {
     const answers = await multicall(client, {
@@ -49,6 +50,7 @@ export async function readAtOrAfter<const T extends readonly ContractFunctionPar
       ] as readonly ContractFunctionParameters[],
       // One request whatever its size: separate ones could be answered from different blocks.
       batchSize: 0,
+      blockOverrides: at === undefined ? undefined : { time: BigInt(at) },
     });
     const [block, time, ...results] = answers;
     // With no answer at all, each result holds the request's own error.
@@ -145,6 +147,8 @@ export function chainOffset(chainTime: number, deviceMs: number, current: number
 }
 
 const ROUNDS_KEY = ['rounds'] as const;
+/** The start of the key of every query about one wallet, so that a receipt refreshes them. */
+export const WALLET_KEY = ['wallet'] as const;
 /** The latest block that a receipt of the user's was in. Every read must be at least as new. */
 let receiptBlock = 0n;
 
@@ -178,14 +182,16 @@ export function useRound(id: number) {
 
 /**
  * Call the function returned with every receipt of the user's. It makes all later reads at least as
- * new as that receipt, and refreshes the rounds. Pass `minBlock()` to your own `readAtOrAfter`.
+ * new as that receipt, and refreshes the rounds and the wallet. Pass `minBlock()` to your own `readAtOrAfter`.
  */
 export function useAfterReceipt() {
   const queryClient = useQueryClient();
   return useCallback(
     async ({ blockNumber }: Pick<TransactionReceipt, 'blockNumber'>) => {
       if (blockNumber > receiptBlock) receiptBlock = blockNumber;
-      await queryClient.invalidateQueries({ queryKey: ROUNDS_KEY });
+      await Promise.all(
+        [ROUNDS_KEY, WALLET_KEY].map((queryKey) => queryClient.invalidateQueries({ queryKey: [...queryKey] })),
+      );
     },
     [queryClient],
   );

@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 import { HashRouter, Link, NavLink, Route, Routes } from 'react-router';
 
 import { NetworkNotice } from './components/NetworkNotice';
+import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
 import { ADDRESSES, explorerUrl, sourceUrl } from './lib/config';
 import { Rounds } from './pages/Rounds';
@@ -14,6 +15,18 @@ const CONTRACTS = [
   { name: 'Chainlink price source', address: ADDRESSES.chainlinkSource },
   { name: 'Demo price', address: ADDRESSES.demoFeed },
 ];
+
+/** Its own download, as it brings Zama's SDK. */
+const Join = lazy(() => import('./pages/Join').catch(() => ({ default: NotLoaded })));
+
+function NotLoaded() {
+  return (
+    <div className="page section">
+      <h1>This page did not load</h1>
+      <p>Check your internet connection, then reload the page.</p>
+    </div>
+  );
+}
 
 function NotFound() {
   return (
@@ -58,6 +71,20 @@ export function App() {
         <NetworkNotice />
         <Routes>
           <Route path="/" element={<Rounds />} />
+          <Route
+            path="/join/:id"
+            element={
+              <Suspense
+                fallback={
+                  <div className="page">
+                    <Loading what="the round" />
+                  </div>
+                }
+              >
+                <Join />
+              </Suspense>
+            }
+          />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

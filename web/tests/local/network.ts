@@ -1,0 +1,35 @@
+// Takes the place of src/lib/network.ts in the build for the join tests (`vite build --mode join`):
+// a Hardhat node on this computer, with Zama's own mock of the encryption network. Constants only.
+import { defineChain, getContractAddress } from 'viem';
+
+export const RPC_URLS = ['http://127.0.0.1:8546'] as const;
+export const CHAIN = defineChain({
+  id: 31337,
+  name: 'Local test chain',
+  nativeCurrency: { name: 'Test coin', symbol: 'tBNB', decimals: 18 },
+  rpcUrls: { default: { http: RPC_URLS } },
+  contracts: { multicall3: { address: '0xcA11bde05977b3631167028862bE2a173976CA11' } },
+});
+
+/** Hardhat's last account. It is used for nothing else, so its contracts land on known addresses. */
+export const DEPLOYER = '0x8626f6940E2eb28930eFb4CeF49B2d1F2C9C1199';
+const deployed = (nonce: bigint) => getContractAddress({ from: DEPLOYER, nonce });
+
+/** In the order in which tests/local/chain.ts deploys them. */
+export const DEPLOYMENT = {
+  underlying: deployed(0n),
+  token: deployed(1n),
+  quietCover: deployed(2n),
+  demoFeed: deployed(3n),
+  chainlinkSource: '0x0000000000000000000000000000000000000001',
+};
+
+/** The mock counts more gas than the real network does. */
+export const GAS = {
+  mint: 200_000n,
+  approve: 100_000n,
+  wrap: 1_500_000n,
+  operator: 100_000n,
+  join: 6_000_000n,
+} as const;
+export const GAS_PRICE = 100_000_000n;

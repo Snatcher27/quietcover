@@ -20,6 +20,13 @@ export function formatAmount(units: bigint): string {
   return (units / UNIT).toLocaleString('en') + (fraction && `.${fraction}`);
 }
 
+/** For an amount that is only approximate: to the nearest hundredth. */
+export const formatAbout = (units: bigint) => formatAmount(((units + 5_000n) / 10_000n) * 10_000n);
+
+/** An amount of tBNB, given in wei, with 5 decimals. */
+export const formatTbnb = (wei: bigint, round: 'up' | 'down') =>
+  formatAmount(((wei + (round === 'up' ? 10n ** 13n - 1n : 0n)) / 10n ** 13n) * 10n);
+
 /** A price with 8 decimals, written exactly and with at least 2 decimals. */
 export function formatPrice(price8: bigint): string {
   const fraction = String(price8 % 100_000_000n)
