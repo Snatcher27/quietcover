@@ -4,6 +4,9 @@ import type { ContractReturnType } from '@nomicfoundation/hardhat-viem/types';
 import { network } from 'hardhat';
 import assert from 'node:assert/strict';
 import { getAddress, zeroHash, type Address, type Hex } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+
+import { zamaFromClient } from '../scripts/zama.ts';
 
 const connection = await network.create();
 const { fhevm, networkHelpers } = connection;
@@ -72,6 +75,16 @@ export type Feed = ContractReturnType<'DemoPriceFeed'>;
 
 /** One token, or one dollar of cover, in the token's 6 decimals. */
 export const UNIT = 1_000_000n;
+
+/** The scripts' view of Zama, over the mock's client, which has the SDK's actions. */
+export const zama = zamaFromClient(fhevm.client, 365);
+
+/** A new account that only the test holds the key of, as the scripts use, with `balance` of the chain's coin. */
+export async function newAccount(balance = 100n * 10n ** 18n) {
+  const account = privateKeyToAccount(generatePrivateKey());
+  await (await viem.getTestClient()).setBalance({ address: account.address, value: balance });
+  return account;
+}
 
 /** Deploys the test token, QuietCover on top of it, and a demo price feed. */
 export async function deployCover() {

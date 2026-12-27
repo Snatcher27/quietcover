@@ -37,5 +37,12 @@ export default defineConfig({
       chainId: 31337,
       url: 'http://127.0.0.1:8545',
     },
+    // For source verification only: it holds no accounts, and the scripts do not use it.
+    bscTestnet: {
+      type: 'http',
+      chainType: 'l1',
+      chainId: 97,
+      url: 'https://bsc-testnet.bnbchain.org',
+    },
   },
 });

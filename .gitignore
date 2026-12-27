@@ -17,6 +17,9 @@ tmp
 # files
 *.env
 *.log
+# signed transactions the scripts may have to send again
+*-journal.json
+*.json.tmp
 .DS_Store
 .pnp.*
 coverage.json

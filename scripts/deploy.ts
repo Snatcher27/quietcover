@@ -1,0 +1,271 @@
+// Deploys the contracts and creates rounds, recording them in the deployment file.
+// Run: node scripts/deploy.ts                      deploy, one live round and one demo round
+//      node scripts/deploy.ts demo-round           another short demo round
+//      node scripts/deploy.ts demo-price <price>   set the demo price, such as 0.95
+import { fileURLToPath } from 'node:url';
+import {
+  encodeDeployData,
+  encodeFunctionData,
+  getAddress,
+  parseEventLogs,
+  parseUnits,
+  type Address,
+  type Hex,
+} from 'viem';
+
+import {
+  artifact,
+  BSC_TESTNET,
+  chainNow,
+  cli,
+  liveContext,
+  readJson,
+  sourceAbi,
+  writeJson,
+  type Context,
+} from './chain.ts';
+
+export interface Deployment {
+  quietCover: Address;
+  demoFeed: Address;
+  chainlinkSource: Address;
+  token: Address;
+  underlying: Address;
+  demoRounds: number[];
+  liveRound: number;
+}
+
+/** How long joining and the rest of a round last, in seconds, and its limits. */
+export interface RoundPlan {
+  join: number;
+  term: number;
+  lowFor: number;
+  maxGap: number;
+  maxAge: number;
+  maxParticipants: number;
+}
+
+/**
+ * The Chainlink USDT/USD feed on BSC testnet publishes at least daily: over its last 200 rounds
+ * (19 July to 26 December 2026) the longest wait was 86,487 seconds and the median 86,402, read
+ * with getRoundData on 27 December 2026. 26 hours leaves about 2 hours of margin.
+ */
+const LIVE_MAX_AGE = 26 * 3600;
+
+export const LIVE: RoundPlan = {
+  join: 72 * 3600,
+  term: 96 * 3600,
+  lowFor: 6 * 3600,
+  maxGap: 2 * 3600,
+  maxAge: LIVE_MAX_AGE,
+  maxParticipants: 20,
+};
+/** The demo price is set by hand, so it stays usable for a day. */
+export const DEMO: RoundPlan = {
+  join: 600,
+  term: 1800,
+  lowFor: 120,
+  maxGap: 100,
+  maxAge: 86_400,
+  maxParticipants: 12,
+};
+
+export const UNIT = 1_000_000n;
+export const PEG = 100_000_000n;
+const TRIGGER = 97_000_000n;
+const RATE_BPS = 200;
+
+export function deploymentPath(env = process.env): string {
+  return env.DEPLOYMENT_FILE ?? fileURLToPath(new URL('../deployments/97.json', import.meta.url));
+}
+
+export function readDeployment(path: string): Partial<Deployment> {
+  return (readJson(path) as Deployment | undefined) ?? {};
+}
+
+/** The deployment, which must be complete. */
+export function requireDeployment(path: string): Deployment {
+  const found = readDeployment(path);
+  const { quietCover, demoFeed, chainlinkSource, token, underlying, demoRounds, liveRound } = found;
+  if (!quietCover || !demoFeed || !chainlinkSource || !token || !underlying || !demoRounds || liveRound === undefined) {
+    throw new Error(`${path} is missing or incomplete: run node scripts/deploy.ts first`);
+  }
+  return found as Deployment;
+}
+
+/** Deploys the contract called `key`, unless the file already has one with code on the chain. */
+async function ensureContract(
+  context: Context,
+  file: Partial<Deployment>,
+  key: 'demoFeed' | 'chainlinkSource' | 'quietCover',
+  data: Hex,
+): Promise<{ address: Address; deployed: boolean }> {
+  const { sender, account, publicClient } = context;
+  const hasCode = async (address: Address) => (await publicClient.getCode({ address })) !== undefined;
+  const recorded = file[key];
+  if (recorded && (await hasCode(recorded))) return { address: recorded, deployed: false };
+
+  const name = `deploy ${key}`;
+  // A step confirmed earlier counts only if its contract is on this chain.
+  if (recorded) sender.forget(name);
+  const { contractAddress } = await sender.send(name, account, { data });
+  if (!contractAddress || !(await hasCode(contractAddress))) throw new Error(`${name} left no contract`);
+  return { address: getAddress(contractAddress), deployed: true };
+}
+
+/** Sets the demo price, unless it already is `price8` and fresh. */
+export async function setDemoPrice(context: Context, feed: Address, price8: bigint, fresh = 3600): Promise<void> {
+  const [current, updatedAt] = await context.publicClient.readContract({
+    address: feed,
+    abi: sourceAbi,
+    functionName: 'read',
+  });
+  if (current === price8 && (await chainNow(context)) - Number(updatedAt) <= fresh) return;
+  const data = encodeFunctionData({ abi: artifact('DemoPriceFeed').abi, functionName: 'setPrice', args: [price8] });
+  const name = `set demo price to ${String(price8)}`;
+  await context.sender.send(name, context.account, { to: feed, data }, { repeat: true });
+}
+
+/** Refuses to build a round on a source that gives no believable price. */
+async function checkSource(context: Context, source: Address, maxAge: number, label: string): Promise<void> {
+  const [price8, updatedAt] = await context.publicClient.readContract({
+    address: source,
+    abi: sourceAbi,
+    functionName: 'read',
+  });
+  const age = (await chainNow(context)) - Number(updatedAt);
+  // Within a tenth of the peg, published, not from the future and not older than the round allows.
+  if (price8 < (PEG * 9n) / 10n || price8 > (PEG * 11n) / 10n || updatedAt === 0n || age < -60 || age > maxAge) {
+    throw new Error(`${label} is not usable: price ${String(price8)} with 8 decimals, ${String(age)} s old`);
+  }
+}
+
+/** Creates a round on `source` under the step called `name`, and returns its id. */
+export async function createRound(
+  context: Context,
+  cover: Address,
+  source: Address,
+  plan: RoundPlan,
+  name: string,
+): Promise<number> {
+  const { abi } = artifact('QuietCover');
+  const cutoff = (await chainNow(context)) + plan.join;
+  const terms = {
+    coin: 'USDT',
+    triggerPrice8: TRIGGER,
+    rateBps: RATE_BPS,
+    minAmount: UNIT,
+    maxAmount: parseUnits('10000', 6),
+    maxParticipants: plan.maxParticipants,
+    cutoff,
+    expiry: cutoff + plan.term,
+    lowFor: plan.lowFor,
+    maxGap: plan.maxGap,
+    sources: [source],
+    maxAges: [plan.maxAge],
+  };
+  const data = encodeFunctionData({ abi, functionName: 'createRound', args: [terms] });
+  const receipt = await context.sender.send(name, context.account, { to: cover, data });
+  const [created] = parseEventLogs({ abi, logs: receipt.logs, eventName: 'RoundCreated' });
+  return Number(created.args.id);
+}
+
+export interface DeployOptions {
+  path: string;
+  token: Address;
+  underlying: Address;
+  chainlinkFeed: Address;
+  live?: RoundPlan;
+  demo?: RoundPlan;
+}
+
+/**
+ * Deploys what is not yet deployed and creates the live round and the first demo round. Every
+ * address is saved as soon as it exists, so a run that stops can be started again.
+ */
+export async function deploy(context: Context, options: DeployOptions): Promise<Deployment> {
+  const { path, token, underlying, chainlinkFeed, live = LIVE, demo = DEMO } = options;
+  await context.sender.recover();
+  const file = readDeployment(path);
+  const save = (change: Partial<Deployment>) => {
+    Object.assign(file, change);
+    writeJson(path, file);
+  };
+  save({ token, underlying, demoRounds: file.demoRounds ?? [] });
+
+  const feed = artifact('DemoPriceFeed');
+  const demoFeed = await ensureContract(
+    context,
+    file,
+    'demoFeed',
+    encodeDeployData({ abi: feed.abi, bytecode: feed.bytecode, args: ['Demo USDT/USD'] }),
+  );
+  save({ demoFeed: demoFeed.address });
+  const chainlink = artifact('ChainlinkSource');
+  const chainlinkSource = await ensureContract(
+    context,
+    file,
+    'chainlinkSource',
+    encodeDeployData({ abi: chainlink.abi, bytecode: chainlink.bytecode, args: [chainlinkFeed] }),
+  );
+  save({ chainlinkSource: chainlinkSource.address });
+  const cover = artifact('QuietCover');
+  const quietCover = await ensureContract(
+    context,
+    file,
+    'quietCover',
+    encodeDeployData({ abi: cover.abi, bytecode: cover.bytecode, args: [token] }),
+  );
+  if (quietCover.deployed) {
+    // Rounds recorded for an earlier contract do not exist in this one.
+    delete file.liveRound;
+    save({ demoRounds: [] });
+  }
+  save({ quietCover: quietCover.address });
+
+  await setDemoPrice(context, demoFeed.address, PEG);
+  await checkSource(context, chainlinkSource.address, live.maxAge, 'The Chainlink price');
+  await checkSource(context, demoFeed.address, demo.maxAge, 'The demo price');
+
+  if (file.liveRound === undefined) {
+    const name = `create live round of ${quietCover.address}`;
+    save({ liveRound: await createRound(context, quietCover.address, chainlinkSource.address, live, name) });
+  }
+  if (!file.demoRounds?.length) await createDemoRound(context, path, demo);
+  return requireDeployment(path);
+}
+
+/** Creates a short round on the demo price, set back to the peg first. */
+export async function createDemoRound(context: Context, path: string, plan: RoundPlan = DEMO): Promise<number> {
+  const file = readDeployment(path);
+  const { quietCover, demoFeed, demoRounds = [] } = file;
+  if (!quietCover || !demoFeed) throw new Error(`${path} has no contracts: run node scripts/deploy.ts first`);
+  await setDemoPrice(context, demoFeed, PEG);
+  const name = `create demo round ${String(demoRounds.length)} of ${quietCover}`;
+  const id = await createRound(context, quietCover, demoFeed, plan, name);
+  writeJson(path, { ...file, demoRounds: [...demoRounds, id] });
+  return id;
+}
+
+if (import.meta.main) {
+  cli(async () => {
+    const [command, value] = process.argv.slice(2);
+    const path = deploymentPath();
+    const context = liveContext(`${path}.deploy-journal.json`);
+    if (command === 'demo-round') {
+      await context.sender.recover();
+      context.log(`demo round ${String(await createDemoRound(context, path))}`);
+    } else if (command === 'demo-price') {
+      if (!/^\d+(\.\d{1,8})?$/.test(value)) throw new Error('usage: node scripts/deploy.ts demo-price <price>');
+      await context.sender.recover();
+      await setDemoPrice(context, requireDeployment(path).demoFeed, parseUnits(value, 8));
+    } else if (command) {
+      throw new Error(`unknown command ${command}`);
+    } else {
+      const { token, underlying, chainlinkFeed } = BSC_TESTNET;
+      const deployment = await deploy(context, { path, token, underlying, chainlinkFeed });
+      context.log(JSON.stringify(deployment));
+    }
+    context.log(`spent so far: ${String(context.sender.spent())} wei`);
+  });
+}

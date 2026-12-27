@@ -1,0 +1,412 @@
+// A full run on BSC testnet with freshly generated wallets: a round that triggers and one that does
+// not, every payout checked against a clear model. Safe to run again after a failure.
+// Run: node scripts/rehearsal.ts          (needs REHEARSAL_KEYS_FILE, outside the repository)
+//      node scripts/rehearsal.ts sweep    return the wallets' leftover tBNB to the main wallet
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { encodeFunctionData, parseAbi, type Address, type Hex, type PrivateKeyAccount } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+
+import {
+  artifact,
+  chainNow,
+  cli,
+  liveContext,
+  readJson,
+  requireEnv,
+  SpendCapError,
+  writeJson,
+  type Context,
+  type LogEntry,
+} from './chain.ts';
+import {
+  createRound,
+  deploymentPath,
+  PEG,
+  requireDeployment,
+  setDemoPrice,
+  UNIT,
+  type Deployment,
+  type RoundPlan,
+} from './deploy.ts';
+import { nextAction, performAction, PHASE, readPrice, readRound, sleep, type KeeperContext } from './keeper.ts';
+import { bscTestnetZama, type Zama } from './zama.ts';
+
+type Role = 'buyer' | 'investor' | 'short';
+
+interface Participant {
+  role: Role;
+  /** Cover asked for, or capital given. */
+  amount: bigint;
+  account: PrivateKeyAccount;
+}
+
+/** Task 6's figures, and one wallet that holds 1 token but asks for cover costing 20. */
+const CAST: readonly (readonly [Role, bigint])[] = [
+  ['buyer', 500n],
+  ['buyer', 300n],
+  ['buyer', 200n],
+  ['investor', 5_000n],
+  ['investor', 3_000n],
+  ['investor', 2_000n],
+  ['short', 1_000n],
+];
+const SHORT_HOLDS = UNIT;
+const RATE_BPS = 200n;
+const ONE = 1n << 14n;
+const LOW_PRICE = 90_000_000n;
+const POLL = 10;
+
+/** Round 0 triggers. Round 1 runs to expiry, with a long timer so that few readings are needed. */
+const ROUNDS: readonly (RoundPlan & { triggers: boolean })[] = [
+  { triggers: true, join: 480, term: 600, lowFor: 90, maxGap: 75, maxAge: 86_400, maxParticipants: 8 },
+  { triggers: false, join: 480, term: 600, lowFor: 290, maxGap: 280, maxAge: 86_400, maxParticipants: 8 },
+];
+
+const tokenAbi = parseAbi([
+  'function mint(address to, uint256 amount)',
+  'function approve(address spender, uint256 amount) returns (bool)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function allowance(address owner, address spender) view returns (uint256)',
+  'function wrap(address to, uint256 amount) returns (bytes32)',
+  'function confidentialBalanceOf(address owner) view returns (bytes32)',
+  'function setOperator(address operator, uint48 until)',
+  'function isOperator(address holder, address spender) view returns (bool)',
+]);
+
+export interface ParticipantReport {
+  role: Role;
+  address: Address;
+  amount: string;
+  paid: string;
+  expected: string;
+  payout: string;
+  balanceBefore: string;
+  balanceAfter: string;
+}
+
+export interface RoundReport {
+  id: number;
+  triggered: boolean;
+  participants: ParticipantReport[];
+}
+
+export interface Report {
+  contracts: Deployment;
+  rounds: RoundReport[];
+  steps: readonly LogEntry[];
+  /** What left the main wallet, in wei: its own gas and the wallets' top-ups. */
+  spentWei: string;
+}
+
+export interface RehearsalOptions extends Context {
+  zama: Zama;
+  deployment: Deployment;
+  keysFile: string;
+  reportPath: string;
+  sleep: (seconds: number) => Promise<unknown>;
+}
+
+const REPOSITORY = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
+
+/**
+ * The generated wallets, from `keysFile`, which must be outside the repository. It is created, with
+ * its keys and readable by its owner only, before anything is sent to any of them.
+ */
+export function loadParticipants(keysFile: string): Participant[] {
+  const path = resolve(keysFile);
+  const inside = relative(REPOSITORY, join(realpathSync(dirname(path)), basename(path)));
+  if (!inside.startsWith('..') && !isAbsolute(inside)) {
+    throw new Error('REHEARSAL_KEYS_FILE must be outside the repository');
+  }
+  if (!existsSync(path)) {
+    const keys = CAST.map(() => generatePrivateKey());
+    writeFileSync(path, `${JSON.stringify(keys)}\n`, { mode: 0o600, flag: 'wx' });
+  }
+  const keys = readJson(path) as Hex[] | undefined;
+  if (keys?.length !== CAST.length) throw new Error(`${path} does not hold ${String(CAST.length)} keys`);
+  return CAST.map(([role, amount], i) => ({ role, amount: amount * UNIT, account: privateKeyToAccount(keys[i]) }));
+}
+
+/** What a participant pays to join. */
+function charge({ role, amount }: Participant): bigint {
+  return role === 'investor' ? amount : (amount * RATE_BPS + 9_999n) / 10_000n;
+}
+
+/** What each participant paid and must get back, computed in the clear. */
+function model(participants: Participant[], triggered: boolean) {
+  const paid = participants.map((p) => (p.role === 'short' ? 0n : charge(p)));
+  const sum = (values: bigint[]) => values.reduce((a, b) => a + b, 0n);
+  const of = (role: Role) => participants.filter((p) => p.role === role);
+  const capital = sum(of('investor').map((p) => p.amount));
+  const asked = sum(of('buyer').map((p) => p.amount));
+  const premiums = sum(of('buyer').map(charge));
+  const fill = asked > capital ? (capital * ONE) / asked : ONE;
+  const owed = triggered ? (asked * fill) / ONE : 0n;
+  const payRate = ((capital + (premiums * fill) / ONE - owed) * ONE) / capital;
+  const payouts = participants.map((p, i) => {
+    if (p.role === 'short') return 0n;
+    if (p.role === 'investor') return (p.amount * payRate) / ONE;
+    return (paid[i] * (ONE - fill)) / ONE + (triggered ? (p.amount * fill) / ONE : 0n);
+  });
+  return { paid, payouts };
+}
+
+export async function rehearse(options: RehearsalOptions): Promise<Report> {
+  const { sender, publicClient, account: main, zama, deployment, keysFile, reportPath, log } = options;
+  const { quietCover: cover, token, underlying, demoFeed } = deployment;
+  const { abi: coverAbi } = artifact('QuietCover');
+  const participants = loadParticipants(keysFile);
+  const context: KeeperContext = { ...options, cover };
+  await sender.recover();
+
+  /** Sends from `from`, topped up by the main wallet if it is another. Callers check the chain first. */
+  async function send(name: string, from: PrivateKeyAccount, to: Address, data: Hex) {
+    await sender.send(name, from, { to, data }, { repeat: true, ...(from === main ? {} : { payer: main }) });
+  }
+
+  const balanceOf = async ({ account }: Participant) =>
+    zama.decrypt64(
+      await publicClient.readContract({
+        address: token,
+        abi: tokenAbi,
+        functionName: 'confidentialBalanceOf',
+        args: [account.address],
+      }),
+      token,
+      account,
+    );
+
+  /** Wraps test money for whoever lacks what joining takes, and makes the contract operator. */
+  async function prepare(waiting: Participant[]) {
+    const wanted: { who: Participant; amount: bigint }[] = [];
+    for (const who of waiting) {
+      const target = who.role === 'short' ? SHORT_HOLDS : charge(who);
+      const held = await balanceOf(who);
+      if (held < target) wanted.push({ who, amount: target - held });
+    }
+    const total = wanted.reduce((a, b) => a + b.amount, 0n);
+    if (total > 0n) {
+      const read = { address: underlying, abi: tokenAbi } as const;
+      const held = await publicClient.readContract({ ...read, functionName: 'balanceOf', args: [main.address] });
+      if (held < total) {
+        const args = [main.address, total - held] as const;
+        const data = encodeFunctionData({ abi: tokenAbi, functionName: 'mint', args });
+        await send('mint test money', main, underlying, data);
+      }
+      const allowed = await publicClient.readContract({
+        ...read,
+        functionName: 'allowance',
+        args: [main.address, token],
+      });
+      if (allowed < total) {
+        const data = encodeFunctionData({ abi: tokenAbi, functionName: 'approve', args: [token, total] });
+        await send('approve test money', main, underlying, data);
+      }
+      for (const { who, amount } of wanted) {
+        const args = [who.account.address, amount] as const;
+        const data = encodeFunctionData({ abi: tokenAbi, functionName: 'wrap', args });
+        await send(`wrap for ${who.account.address}`, main, token, data);
+      }
+    }
+    for (const { account } of waiting) {
+      const operator = await publicClient.readContract({
+        address: token,
+        abi: tokenAbi,
+        functionName: 'isOperator',
+        args: [account.address, cover],
+      });
+      if (!operator) {
+        // Far enough for any rehearsal. These wallets hold only test money.
+        const until = (await chainNow(context)) + 30 * 24 * 3600;
+        const data = encodeFunctionData({ abi: tokenAbi, functionName: 'setOperator', args: [cover, until] });
+        await send(`set operator for ${account.address}`, account, token, data);
+      }
+    }
+  }
+
+  const position = (id: bigint, { account }: Participant) =>
+    publicClient.readContract({
+      address: cover,
+      abi: coverAbi,
+      functionName: 'getPosition',
+      args: [id, account.address],
+    });
+
+  const missing = async (id: bigint) => {
+    const joined = await Promise.all(participants.map(async (who) => (await position(id, who))[3]));
+    return participants.filter((_, i) => !joined[i]);
+  };
+
+  /**
+   * The id of the round for part `index`: the one noted by an earlier run, unless it was cancelled
+   * or closed before everyone had joined, in which case a new one.
+   */
+  async function roundFor(index: number): Promise<bigint> {
+    for (let attempt = 0; ; attempt++) {
+      const key = `round ${String(index)} attempt ${String(attempt)}`;
+      const noted = sender.note(key);
+      if (noted === undefined) {
+        // Money and approvals first: joining has a deadline once the round exists.
+        await prepare(participants);
+        await setDemoPrice(context, demoFeed, PEG);
+        const step = `create rehearsal ${key} of ${cover}`;
+        const id = await createRound(context, cover, demoFeed, ROUNDS[index], step);
+        sender.note(key, String(id));
+        return BigInt(id);
+      }
+      const id = BigInt(noted);
+      const round = await readRound(context, id);
+      const late = async () =>
+        (round.phase > PHASE.joining || (await chainNow(context)) >= round.cutoff) && (await missing(id)).length > 0;
+      if (round.phase !== PHASE.cancelled && !(await late())) return id;
+      log(`round ${noted} cannot be used any more, opening another`);
+    }
+  }
+
+  async function joinRound(id: bigint) {
+    const waiting = await missing(id);
+    if (waiting.length === 0) return;
+    if ((await readRound(context, id)).phase !== PHASE.joining) return;
+    await prepare(waiting);
+    for (const who of waiting) {
+      const { address } = who.account;
+      const input = await sender.timed(`encrypt join of ${address}`, () =>
+        zama.encryptJoin(cover, address, who.role !== 'investor', who.amount),
+      );
+      const args = [id, input.side, input.amount, input.proof] as const;
+      const data = encodeFunctionData({ abi: coverAbi, functionName: 'join', args });
+      await send(`join round ${String(id)} as ${address}`, who.account, cover, data);
+    }
+  }
+
+  /** Does what the keeper would until the round is settled, dropping the price once if asked. */
+  async function drive(id: bigint, triggers: boolean) {
+    let failures = 0;
+    for (;;) {
+      const round = await readRound(context, id);
+      if (round.phase === PHASE.settled) return;
+      if (round.phase === PHASE.cancelled) throw new Error(`round ${String(id)} was cancelled: run again`);
+      try {
+        if (round.phase === PHASE.active && triggers && (await chainNow(context)) < round.expiry) {
+          const [price] = await readPrice(context, round);
+          if (price.price8 !== LOW_PRICE) await setDemoPrice(context, demoFeed, LOW_PRICE);
+        }
+        if (round.phase === PHASE.triggered) await setDemoPrice(context, demoFeed, PEG);
+        const price = round.phase === PHASE.active ? await readPrice(context, round) : [];
+        const action = nextAction(round, await chainNow(context), price);
+        if (action) await performAction(context, id, action);
+        failures = 0;
+      } catch (error) {
+        // A decryption that is not ready yet, or a passing RPC fault. Not the spending cap.
+        if (error instanceof SpendCapError || ++failures > 30) throw error;
+        log(error instanceof Error ? error.message : String(error));
+      }
+      await options.sleep(POLL);
+    }
+  }
+
+  async function collectRound(id: bigint, triggered: boolean): Promise<ParticipantReport[]> {
+    const { paid, payouts } = model(participants, triggered);
+    const reports: ParticipantReport[] = [];
+    for (const [i, who] of participants.entries()) {
+      const { address } = who.account;
+      const [paidHandle, , , joined, collected] = await position(id, who);
+      if (!joined) throw new Error(`${address} is not in round ${String(id)}`);
+      const actuallyPaid = await zama.decrypt64(paidHandle, cover, who.account);
+      // Noted before collecting, so that a later run can still check the change.
+      const key = `balance of ${address} before round ${String(id)}`;
+      const before = BigInt(sender.note(key) ?? sender.note(key, String(await balanceOf(who))) ?? 0);
+      if (!collected) {
+        const data = encodeFunctionData({ abi: coverAbi, functionName: 'collect', args: [id] });
+        await send(`collect round ${String(id)} as ${address}`, who.account, cover, data);
+      }
+      const handle = await publicClient.readContract({
+        address: cover,
+        abi: coverAbi,
+        functionName: 'lastPayout',
+        args: [id, address],
+      });
+      const payout = await zama.decrypt64(handle, cover, who.account);
+      const after = await balanceOf(who);
+      const report: ParticipantReport = {
+        role: who.role,
+        address,
+        amount: String(who.amount),
+        paid: String(actuallyPaid),
+        expected: String(payouts[i]),
+        payout: String(payout),
+        balanceBefore: String(before),
+        balanceAfter: String(after),
+      };
+      if (actuallyPaid !== paid[i] || payout !== payouts[i] || after - before !== payout) {
+        throw new Error(`round ${String(id)} does not match the model: ${JSON.stringify(report)}`);
+      }
+      log(`round ${String(id)}: ${who.role} ${address} paid ${report.paid}, received ${report.payout}`);
+      reports.push(report);
+    }
+    return reports;
+  }
+
+  const rounds: RoundReport[] = [];
+  for (const [index, plan] of ROUNDS.entries()) {
+    // A part checked by an earlier run is not looked at again: balances have moved on since.
+    const key = `result of part ${String(index)}`;
+    let result = sender.note(key);
+    if (result === undefined) {
+      const id = await roundFor(index);
+      await joinRound(id);
+      await drive(id, plan.triggers);
+      const { triggered } = await readRound(context, id);
+      const report = { id: Number(id), triggered, participants: await collectRound(id, triggered) };
+      if (triggered !== plan.triggers) {
+        throw new Error(`round ${String(id)} triggered = ${String(triggered)}: paid out correctly, but not as planned`);
+      }
+      result = sender.note(key, JSON.stringify(report)) ?? '';
+    }
+    rounds.push(JSON.parse(result) as RoundReport);
+  }
+  await setDemoPrice(context, demoFeed, PEG);
+
+  const report: Report = { contracts: deployment, rounds, steps: sender.entries(), spentWei: String(sender.spent()) };
+  writeJson(reportPath, report);
+  return report;
+}
+
+/** Sends everything the generated wallets still hold, less the fee, back to the main wallet. */
+export async function sweep({ sender, publicClient, account, keysFile }: Context & { keysFile: string }) {
+  if (!existsSync(keysFile)) throw new Error(`${keysFile} does not exist`);
+  await sender.recover();
+  for (const who of loadParticipants(keysFile)) {
+    const { address } = who.account;
+    const balance = await publicClient.getBalance({ address });
+    // The same price for the sum and for the transaction, so that nothing is left over.
+    const gasPrice = await publicClient.getGasPrice();
+    const fee = 21_000n * gasPrice;
+    if (balance <= fee) continue;
+    const name = `sweep ${address}`;
+    const call = { to: account.address, value: balance - fee };
+    await sender.send(name, who.account, call, { returning: true, gasPrice, repeat: true });
+  }
+}
+
+if (import.meta.main) {
+  cli(async () => {
+    const [command] = process.argv.slice(2);
+    const keysFile = requireEnv('REHEARSAL_KEYS_FILE');
+    // The journal sits beside the keys, outside the repository.
+    const context = liveContext(`${resolve(keysFile)}.journal.json`);
+    if (command === 'sweep') {
+      await sweep({ ...context, keysFile });
+    } else if (command) {
+      throw new Error(`unknown command ${command}`);
+    } else {
+      const reportPath =
+        process.env.REHEARSAL_REPORT ?? fileURLToPath(new URL('../docs/rehearsal.json', import.meta.url));
+      const deployment = requireDeployment(deploymentPath());
+      const zama = bscTestnetZama(context.publicClient);
+      await rehearse({ ...context, zama, deployment, keysFile, reportPath, sleep });
+    }
+  });
+}
