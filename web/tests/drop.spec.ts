@@ -101,6 +101,7 @@ test('a visitor who comes alone joins as the seventh, opens the payout, and coll
   await passTime(60);
   await page.reload();
   await expect(card(page, id)).toContainText(/Check the price now\. Your transaction must arrive within \d+ seconds\./);
+  await expect(card(page, id)).toContainText('After that, the timer starts again from zero.');
   await button(page, 'Check the price').click();
   await expect(card(page, id)).toContainText(/Shown low for 1 minute( \d+ seconds?)? of the 2 minutes needed\./);
   await passTime(65);
@@ -161,6 +162,47 @@ test('the check that opens the payout is there until the drop ends', async ({ pa
   await expect(card(page, id)).toContainText('After that, this drop can no longer open the payout.');
   await button(page, 'Check the price').click();
   await expect(card(page, id)).toContainText('Payout triggered');
+});
+
+test('a missed deadline is not said to restart the timer if the drop has no time for that', async ({ page }) => {
+  const id = await running();
+  await drop();
+  await passTime(DROP_SECONDS - 270);
+  await send('observe', id);
+  await passTime(60);
+  await page.goto('/');
+  await expect(card(page, id)).toContainText('After that, this drop can no longer open the payout.');
+});
+
+test('someone who was a moment too late keeps their place, for a check and for another drop', async ({ page }) => {
+  const id = await running();
+  await addWallet(page, await newAccount());
+  await page.clock.install();
+  await page.goto('/');
+  // The page does not look again by itself before a button is pressed.
+  const freeze = async () => {
+    await page.waitForLoadState('networkidle');
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  };
+  await button(page, 'Drop the demo price').click();
+  await expect(button(page, 'Check the price')).toBeVisible();
+  await expect(page.getByText(/^The demo price is \$0\.90/)).toBeFocused();
+
+  await freeze();
+  await send('observe', id);
+  await button(page, 'Check the price').click();
+  await page.clock.resume();
+  await expect(page.getByText('Someone has just done this step, so nothing was sent')).toBeFocused();
+
+  // The drop of their own is long over when someone else starts the next one.
+  await passTime(DROP_SECONDS + REST_SECONDS);
+  await expect(button(page, 'Drop the demo price')).toBeVisible({ timeout: 20_000 });
+  await freeze();
+  await drop();
+  await button(page, 'Drop the demo price').click();
+  await page.clock.resume();
+  await expect(main(page)).toContainText('Someone has just lowered the price, so nothing was sent');
+  await expect(page.getByText(/^The demo price is \$0\.90/)).toBeFocused();
 });
 
 test('with two rounds under way, the focus stays with the one that was acted on', async ({ page }) => {

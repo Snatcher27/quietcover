@@ -1,4 +1,4 @@
-import { FAUCET_URL, transactionUrl } from '../lib/config';
+import { FAUCET_BOT_URL, FAUCET_URL, transactionUrl } from '../lib/config';
 import { formatTbnb } from '../lib/format';
 import type { Kind, Transactions } from '../lib/transactions';
 import { feesFor, type WalletState } from '../lib/walletState';
@@ -92,8 +92,10 @@ export function FeeNotice({ wallet, coming }: { wallet: WalletState; coming: rea
   return (
     <Notice title="You need a little tBNB first">
       Every step costs a small network fee, paid in tBNB. You need about {formatTbnb(needed, 'up')}, and this wallet has{' '}
-      {formatTbnb(wallet.tbnb, 'down')}. <a href={FAUCET_URL}>Get some for free from the BNB testnet faucet</a>, then
-      come back. This page notices when it arrives.
+      {formatTbnb(wallet.tbnb, 'down')}. Send your wallet address to{' '}
+      <a href={FAUCET_BOT_URL}>BNB Chain’s Telegram bot</a> to get some. According to BNB Chain, the bot asks for no BNB
+      on the main network. The <a href={FAUCET_URL}>web faucet</a> is a second way, but asks for 0.002 BNB there. This
+      page notices when it arrives.
     </Notice>
   );
 }

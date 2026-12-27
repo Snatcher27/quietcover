@@ -348,12 +348,17 @@ test('two people pressing at the same time ends calmly, before sending and after
   await fillRound(id);
   const wallet = await addWallet(page, await newAccount());
   await passTime(2 * 3_600);
+  await page.clock.install();
   await page.goto('/');
   await expect(button(page, 'Close joining')).toBeVisible();
 
-  // Someone else is faster by a moment: seen before the wallet is asked.
+  // Someone else is faster by a moment: seen before the wallet is asked. Until then, the page does not look
+  // again by itself: it reads the rounds more than once as it opens, and the button would be the next step's.
+  await page.waitForLoadState('networkidle');
+  await page.clock.pauseAt(Date.now() + 1_000);
   await send('closeJoining', id);
   await button(page, 'Close joining').click();
+  await page.clock.resume();
   await expect(page.getByText('Someone has just done this step, so nothing was sent')).toBeVisible();
   expect(await wallet.asked()).toEqual([]);
 

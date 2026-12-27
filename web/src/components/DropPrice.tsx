@@ -63,7 +63,11 @@ function WithAccount({ account, round, now, drop }: Props & { account: Address; 
   const tx = useTransactions(account);
   const { isChecking, note, act } = useDrop(round.id, tx);
   const mine = isAbout(tx, ['drop'], round.id);
-  const heading = useFocusAfter<HTMLParagraphElement>((mine ? tx.ended : null) ?? note, drop?.state === 'low');
+  // The note first: it is about the last press, while `ended` may still be about an earlier drop.
+  const heading = useFocusAfter<HTMLParagraphElement>(
+    note ?? (mine ? tx.ended : null),
+    drop !== null && drop.state !== 'ready',
+  );
   const next = useFocusAfter<HTMLParagraphElement>(
     isAbout(tx, ['observe'], round.id) ? tx.ended : null,
     drop?.state === 'low' && isWaiting(drop, now),
@@ -143,7 +147,7 @@ type LowDrop = Extract<Drop, { state: 'low' }>;
 const isWaiting = ({ checkAt, canFinish }: LowDrop, now: number) => canFinish && checkAt !== null && now < checkAt;
 
 function Low({ round, now, drop, next }: Props & { drop: LowDrop; next?: RefObject<HTMLParagraphElement | null> }) {
-  const { proven, checkAt, deadline, canFinish, until, nextAt, again } = drop;
+  const { proven, checkAt, deadline, canFinish, canRestart, nextAt, again } = drop;
   if (!canFinish) {
     return (
       <p>
@@ -170,10 +174,7 @@ function Low({ round, now, drop, next }: Props & { drop: LowDrop; next?: RefObje
       ) : (
         <p>
           <strong>Check the price now.</strong> Your transaction must arrive within {timeLeft(deadline - now)}. After
-          that,{' '}
-          {deadline === until || deadline === round.expiry
-            ? 'this drop can no longer open the payout.'
-            : 'the timer starts again from zero.'}
+          that, {canRestart ? 'the timer starts again from zero.' : 'this drop can no longer open the payout.'}
         </p>
       )}
     </>

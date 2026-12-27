@@ -32,6 +32,8 @@ export type Drop =
       /** When the next check is due, and until when it still counts. `null`: the timer is not running. */
       checkAt: number | null;
       deadline: number | null;
+      /** Whether the timer could still start again after `deadline`, and run to its end in this drop. */
+      canRestart: boolean;
       /** Whether this drop leaves enough time for a payout. */
       canFinish: boolean;
       /** When it can be lowered again, and whether that can still lead to a payout. */
@@ -56,6 +58,8 @@ export function dropOf(round: Round, now: number): Drop | null {
   const isInTime = (start: number) => start + lowFor + 3 * TO_SEND < expiry;
   if (time < until) {
     const end = Math.min(until, expiry);
+    /** Starting the timer takes a transaction, and so does the check that completes it. */
+    const canStart = (start: number) => start + lowFor + 2 * TO_SEND < end;
     const isRunning = lowSince !== 0 && time - lastReading <= maxGap;
     const full = lowSince + lowFor;
     // A check a moment too early would prove nothing, and cost a fee.
@@ -72,8 +76,9 @@ export function dropOf(round: Round, now: number): Drop | null {
       proven: isRunning ? lastReading - lowSince : 0,
       checkAt: !isRunning ? null : fullAt + TO_SEND <= stopsAt ? fullAt : Math.min(fullAt, between),
       deadline: isRunning ? Math.min(stopsAt, end) : null,
-      // Starting a timer takes two more transactions. One that runs is worth following to the last second.
-      canFinish: isRunning ? Math.max(time, fullAt) < end : time + lowFor + 2 * TO_SEND < end,
+      canRestart: canStart(isRunning ? stopsAt : time),
+      // A timer that runs is worth following to the last second.
+      canFinish: isRunning ? Math.max(time, fullAt) < end : canStart(time),
       nextAt,
       again: isInTime(nextAt),
     };

@@ -582,7 +582,12 @@ test('a wallet without tBNB is told how much it needs, and where to get it', asy
   await go(page, id);
   const notice = page.getByRole('main').getByRole('alert');
   await expect(notice).toContainText('You need a little tBNB first');
-  await expect(notice.getByRole('link')).toHaveAttribute('href', 'https://www.bnbchain.org/en/testnet-faucet');
+  await expect(notice).toContainText('According to BNB Chain, the bot asks for no BNB on the main network.');
+  await expect(notice).toContainText('The web faucet is a second way, but asks for 0.002 BNB there.');
+  const links = notice.getByRole('link');
+  await expect(links).toHaveCount(2);
+  await expect(links.nth(0)).toHaveAttribute('href', 'https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/');
+  await expect(links.nth(1)).toHaveAttribute('href', 'https://www.bnbchain.org/en/testnet-faucet');
 });
 
 test('a join that is typed wrongly is explained, and the page fits a phone', async ({ page }) => {

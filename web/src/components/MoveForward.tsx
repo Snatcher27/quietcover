@@ -9,6 +9,7 @@ import { formatDuration } from '../lib/format';
 import { isDone, nextStep, PUBLIC_KINDS, type PublicKind } from '../lib/nextStep';
 import { isDemo, isTooLate, MIN_PER_SIDE, Phase, type Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
+import { useFocusAfter } from '../lib/useFocusWhen';
 import { useHere } from '../lib/useHere';
 import { walletProblem } from '../lib/wallet';
 import { useAccount } from './NetworkNotice';
@@ -95,6 +96,8 @@ function WithAccount({ account, round, step }: { account: Address; round: Round;
   const { id } = round;
   const mine = isAbout(tx, PUBLIC_KINDS, id);
   const { working, note, act } = useStep(round, tx);
+  // The step can be gone together with its button.
+  const why = useFocusAfter<HTMLParagraphElement>(note, step === null);
   const said = mine && (tx.asking ?? tx.pending ?? tx.ended ?? tx.failed) !== null;
   if (!step && !working && !note && !said) return null;
   return (
@@ -114,7 +117,11 @@ function WithAccount({ account, round, step }: { account: Address; round: Round;
         {working === 'answer' && (
           <p>Fetching the yes or no from Zama’s network, with its proof. This usually takes about 10 seconds.</p>
         )}
-        {note && !note.title && <p>{note.text}</p>}
+        {note && !note.title && (
+          <p ref={why} tabIndex={-1}>
+            {note.text}
+          </p>
+        )}
       </div>
       {note?.title && <Notice title={note.title}>{note.text}</Notice>}
       {mine && <TransactionStatus tx={tx} fate={fateOf(tx, step)} />}

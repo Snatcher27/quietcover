@@ -12,9 +12,9 @@ export const DEPLOYMENT = deployment;
 
 /**
  * The most gas each transaction may use: at least 1.35 times what was measured on BNB testnet, except for
- * `reveal`, where a node estimated 188,724, and `cancel` and `drop`, which have not run there yet. Set here
- * so that a wallet does not estimate it on a node that has not seen the step before, and so that it
- * is the same for a buyer and an investor.
+ * `reveal`, where a node estimated 188,724, and `cancel`, which has not run there yet. The first
+ * `drop`, which costs the most, took 45,028. Set here so that a wallet does not estimate it on a node that has
+ * not seen the step before, and so that it is the same for a buyer and an investor.
  */
 export const GAS = {
   mint: 100_000n,

@@ -94,6 +94,7 @@ test('while the price is low, it says how much is proven and until when the next
     proven: 0,
     checkAt: null,
     deadline: null,
+    canRestart: true,
     canFinish: true,
     nextAt: until + REST_SECONDS + 5,
     again: true,
@@ -167,6 +168,16 @@ test('the check that opens the payout is offered for as long as the price is low
   // A timer that cannot be complete before the price is back.
   expect(at(until - 60, until - 126, until - 80)).toMatchObject({ drop: canFinish });
   expect(at(until - 60, until - 125, until - 80)).toMatchObject({ drop: { canFinish: false }, step: null });
+});
+
+test('a missed deadline is said to restart the timer only if the drop then has time for a new one', () => {
+  const running = (lastReading: number, part: Partial<Round> = {}) =>
+    dropOf(round(lastReading, until, { lowSince: lastReading, lastReading, ...part }), lastReading);
+  // The 100 seconds to the deadline, then a check, the 120 seconds, and another check.
+  expect(running(until - 281)).toMatchObject({ canRestart: true });
+  expect(running(until - 280)).toMatchObject({ canRestart: false });
+  expect(running(T, { expiry: T + 281 })).toMatchObject({ canRestart: true });
+  expect(running(T, { expiry: T + 280 })).toMatchObject({ canRestart: false });
 });
 
 test('price checks are due by the price at that moment, not by the one last read', () => {

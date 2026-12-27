@@ -17,6 +17,8 @@ const { publicDemoFeed } = DEPLOYMENT as { publicDemoFeed?: string };
 /** The demo price that anyone can lower, written as the contract returns addresses. Not every deployment has it. */
 export const PUBLIC_DEMO_FEED = publicDemoFeed === undefined ? undefined : getAddress(publicDemoFeed);
 
+/** Names the Telegram bot that gives tBNB. */
+export const FAUCET_BOT_URL = 'https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/';
 export const FAUCET_URL = 'https://www.bnbchain.org/en/testnet-faucet';
 
 export const explorerUrl = (address: Address) => `https://testnet.bscscan.com/address/${address}`;
