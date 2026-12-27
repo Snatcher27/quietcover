@@ -39,6 +39,10 @@ The small remainder is rounding, always in the contract's favour, so a round can
 Join, operator and collect times include first sending the test wallet its network fee. The network charged 0.1 gwei, so a
 join cost about 0.00015 tBNB. The whole rehearsal spent 0.0046 tBNB.
 
+Working out one's own filled cover (`revealMyCover`) was not part of the rehearsal. It is estimated at 188,724 gas: the
+highest of 14 read-only estimates by a BNB testnet node, for each of the 7 wallets in both rounds. That is an estimate,
+not a measured transaction.
+
 | Off-chain step | Seconds |
 |---|---|
 | Encrypting a join | 4.6 to 6.5 |

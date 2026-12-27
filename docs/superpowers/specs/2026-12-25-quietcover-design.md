@@ -1,7 +1,7 @@
 # QuietCover: private stablecoin insurance
 
 Working name. Entry for Zama Developer Program Season 6 (Zama track, BNB Privacy Hackathon).
-Deadline: 15 January 2027 (a participant repo says 23:59 UTC; confirm on HackQuest).
+Deadline: 15 January 2027, 23:59 UTC.
 
 ## Intent
 
@@ -37,7 +37,7 @@ changing prices, early withdrawal, hiding wallet addresses.
 | B. Always-open pool | Join or leave any time. Needs a fresh encrypted share price at every action, and each change leaks information about whoever just acted. |
 | C. Matched buyer/seller orders | Users set their own rate. Close to the many order-matching entries, and needs lots of users to demo. |
 
-A is Claude's recommendation. The user approved the product idea; approving this document approves A.
+A is the recommendation. The user approved the product idea; approving this document approves A.
 
 ## How it works
 
@@ -79,15 +79,19 @@ the public outcome:
   premiums are first shifted up by `s` bits, the largest with rate x 2^s at most 10,000 (3 bits at a 10% rate, 5
   at 2%, 13 at 0.01%), which keeps `s` more bits of precision. `s` comes from the public rate alone.
 
-Results round down, so the contract stays solvent, and the leftover stays in the contract. In a triggered round,
-and for a returned premium, the loss is up to 1/16,384 of the deposit, premium or cover a payment is worked out
-from, not of the payment itself, so a payout much smaller than the deposit can lose a larger share of itself (for
-example about 0.2% in a fully used, triggered pool at a 2% rate). An investor in a round that is not triggered
-loses at most 1/2^(14+s) of the deposit (1/524,288 at 2%). A pool used so little that the premiums kept are
-below that share of the capital still earns nothing.
+Results round down, so the contract stays solvent, and the leftover stays in the contract. Each division or product
+that is rounded costs up to 1/16,384 of the deposit, premium or cover that the payment is worked out from, not of
+the payment itself. So a payout much smaller than the deposit can lose a larger share of itself (for example about
+0.2% in a fully used, triggered pool at a 2% rate). If all cover asked is filled and the round is not triggered, an
+investor loses less than 1/2^(14+s) of the deposit (1/524,288 at 2%) and one smallest unit. If cover is only partly
+filled, the share filled is itself rounded down, so buyers get slightly less cover and slightly more of their premium
+back, and investors earn slightly less premium. A pool used so little that the premiums kept are below 1/2^(14+s) of
+the capital earns nothing.
 
-Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed per transaction and 3.3M of the
-5M allowed in sequence. Both limits were read from the live contract on chain 97. This is an estimate until measured.
+The heaviest transaction in total is closing, with 7.88M of the 20M computation units allowed per transaction, and
+the heaviest in sequence is settling a triggered round, with 3.64M of the 5M allowed. Both were counted by the local
+FHEVM mock in the contract tests. Both limits were read from the live contract on chain 97, where joining, closing,
+finishing, settling and collecting have all run (see `docs/measurements.md`).
 
 ## Rules that must always hold
 
@@ -105,7 +109,7 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 | Address, timing, round terms, final outcome | Yes | Yes | Yes |
 | Buyer or investor | No | Own only | No |
 | Amount, premium, fill, payout | No | Own only | No |
-| Round totals | Never | Never | Never |
+| Round totals | Never opened | Never opened, but their own result can allow an estimate | As the participant |
 | Enough participants on both sides | Yes/no only | Same | Same |
 
 ### Weaknesses found in the first version, and the fix
@@ -123,8 +127,10 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
 ### Limits that remain
 
 - Wallet addresses are visible: the public sees that an address joined, not why or with how much.
-- An investor's own return hints at premiums relative to capital (more precisely when not triggered), and a partly filled buyer learns the fill
-  proportion. Someone controlling every other address could estimate the last person's amount.
+- An investor's own return gives them a precise ratio. If the round is not triggered it is the premiums kept over the
+  capital, to about 1/2^(14+s). If it is triggered it is the premiums kept less the cover filled, over the capital, to
+  about 1/2^14. When amounts are round numbers, that alone can be enough to work out likely totals. A partly filled
+  buyer learns the share filled. Someone controlling every other address could estimate the last person's amount.
 - Address minimums do not prove different people.
 - Money is locked until settlement. Rounds are short (7 days suggested; minutes for the demo).
 - Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
@@ -151,7 +157,9 @@ Estimate from Zama's cost table: about 7.4M of the 20M computation units allowed
   At 5,000 the stranger places the amount within about 1,400 to 8,600 (90% range). A stranger who takes all 5 free
   places does somewhat better at being certain (17% of rounds at 5,000, 88% at 10,000). With other people in the
   round whose amounts the stranger does not know, being over 90% sure at 10,000 falls to 12% of rounds with 2 of
-  them and under 1% with 5. A lone visitor who invests is harder to place: over 90% sure in 33% of rounds at 5,000.
+  them and under 1% with 5. These figures with unknown others cover only rounds where all cover was filled. A larger
+  investment is harder to place than the same amount of cover: over 90% sure in 33% of rounds at 5,000 and 48% at
+  10,000. A small one is not: 21% at 1,000, against 11% for cover.
 - **We can work out a lone visitor's side and, closely, their amount**: we know our six amounts and read our own
   returns.
   <br>Simulation assumptions: a triggered round (a stranger can trigger it) at a 2% rate with the contract's
