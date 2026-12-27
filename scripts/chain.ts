@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { format } from 'prettier';
 import {
   createPublicClient,
@@ -147,7 +147,10 @@ const LOCK_HELD_EXIT = 75;
 
 /** Where the locks are kept: a folder of the home that only its owner can read. */
 function lockDirectory(): string {
-  const directory = join(homedir(), '.quietcover-locks');
+  const home = homedir();
+  // Otherwise each run would lock a folder of its own, wherever it was started.
+  if (!isAbsolute(home)) throw new Error(`the home folder "${home}" is not an absolute path: set HOME`);
+  const directory = join(home, '.quietcover-locks');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   chmodSync(directory, 0o700);
   return directory;

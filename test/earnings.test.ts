@@ -98,15 +98,15 @@ void describe('QuietCover investors in a round that is not triggered', async fun
   }
 
   // Premiums of just over one unit round up to 2, the most that rounding can add. At 625 bps the
-  // rate times 2^shift is exactly 10,000.
-  for (const [rate, amount] of [
-    [625, 17n],
-    [626, 17n],
-    [1_000, 11n],
+  // rate times 2^shift is exactly 10,000, and 16 units cost exactly 1. At 626 bps they cost 1.0016.
+  for (const [rate, amount, minAmount] of [
+    [625, 17n, 16n],
+    [626, 16n, 16n],
+    [1_000, 11n, 10n],
   ] as const) {
     void it(`keeps the gain in range when premiums are rounded up the most, at ${String(rate)} bps`, async () => {
       const three = [amount, amount, amount];
-      await run(rate, three, three, { minAmount: amount - 1n });
+      await run(rate, three, three, { minAmount });
     });
   }
 

@@ -126,6 +126,24 @@ void describe('the lock of an account', () => {
     }
   });
 
+  void it('refuses to run when the home folder is not an absolute path, so that no lock lands where the run started', () => {
+    const cwd = folder();
+    const code = `
+      const { acquireLock } = await import(${JSON.stringify(new URL('../scripts/chain.ts', import.meta.url).href)});
+      acquireLock('a');`;
+    for (const HOME of ['', 'home', './home']) {
+      const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME },
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      assert.notEqual(run.status, 0, `HOME=${HOME}`);
+      assert.match(run.stderr, /home folder .* is not an absolute path/);
+      assert.deepEqual(readdirSync(cwd), []);
+    }
+  });
+
   void it('stops every script with its own exit code while another run holds it', () => {
     // A key made for this test. Each script stops at the lock, before it asks any node anything.
     const key = generatePrivateKey();
