@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -8,8 +8,16 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
 import { createDemoRound, deploy, readDeployment, setDemoPrice } from '../scripts/deploy.ts';
-import { cancelStuck, keeperTick, PHASE, readRound, runKeeper, type KeeperContext } from '../scripts/keeper.ts';
-import { loadParticipants, rehearse, sweep, type Report } from '../scripts/rehearsal.ts';
+import {
+  cancelStuck,
+  keeperTick,
+  newMemory,
+  PHASE,
+  readRound,
+  runKeeper,
+  type KeeperContext,
+} from '../scripts/keeper.ts';
+import { checkPayouts, loadParticipants, rehearse, sweep, type Report } from '../scripts/rehearsal.ts';
 import { chainTime, increaseTime, join as joinRound, newAccount, viem, zama } from './helpers.js';
 
 const CHAIN = 31337;
@@ -177,6 +185,18 @@ void describe('scripts', async function () {
     assert.deepEqual(names, [...new Set(names)]);
   });
 
+  void it('refuses a recorded address that holds some other contract', async () => {
+    const { context, options, account } = await setup();
+    const first = await deploy(context('deploy.json'), options);
+    const sent = await transactions(account.address);
+
+    for (const key of ['quietCover', 'chainlinkSource'] as const) {
+      writeFileSync(options.path, JSON.stringify({ ...first, [key]: first.demoFeed }));
+      await assert.rejects(deploy(context('deploy.json'), options), new RegExp(`${key} .* is not the contract`));
+    }
+    assert.equal(await transactions(account.address), sent);
+  });
+
   void describe('keeper', async () => {
     const users = (await viem.getWalletClients()).slice(1, 7).map((wallet) => wallet.account.address);
 
@@ -271,6 +291,45 @@ void describe('scripts', async function () {
       await keeperTick(keeper);
       await keepUntil(keeper, 2n, PHASE.settled);
       assert.equal(await phase(2n), PHASE.settled);
+    });
+
+    void it('says once when a price stops being usable, and once when it is usable again', async () => {
+      const { keeper, deployment, chainlink, lines, account } = await keeping();
+      const cover = await viem.getContractAt('QuietCover', keeper.cover);
+      const [terms] = await cover.read.getRound([1n]);
+      const now = await chainTime();
+      const sources = [deployment.chainlinkSource];
+      await cover.write.createRound([{ ...terms, cutoff: now + 600, expiry: now + 90_000, sources, maxAges: [100] }], {
+        account,
+      });
+      for (const user of users) await joinRound(cover, 2n, user, users.indexOf(user) < 3, 100n * UNIT);
+      await chainlink.write.set([99_920_000n, BigInt(await chainTime())]);
+      await keepUntil(keeper, 2n, PHASE.active);
+      const about = () => lines.filter((line) => line.startsWith('round 2: price'));
+
+      const memory = newMemory();
+      await increaseTime(200);
+      await keeperTick(keeper, memory);
+      await keeperTick(keeper, memory);
+      assert.deepEqual(about(), ['round 2: price is stale or unreadable, so no readings are taken']);
+      await chainlink.write.set([99_920_000n, BigInt(await chainTime())]);
+      await keeperTick(keeper, memory);
+      await keeperTick(keeper, memory);
+      assert.equal(about().at(-1), 'round 2: price is usable again');
+      assert.equal(about().length, 2);
+    });
+
+    void it('logs the short form of an error, without the request behind it', async () => {
+      const { keeper, lines } = await keeping();
+      await increaseTime(600);
+      const error = Object.assign(new Error('failed at https://rpc.example/secret-key'), {
+        shortMessage: 'HTTP request failed.',
+      });
+      keeper.zama = { ...zama, publicDecryptBool: () => Promise.reject(error) };
+      await keeperTick(keeper);
+      await keeperTick(keeper);
+      assert.ok(lines.includes('round 1: HTTP request failed.'));
+      assert.ok(!lines.some((line) => line.includes('secret-key')));
     });
 
     void it('does not send an action again while it is pending', async () => {
@@ -498,6 +557,47 @@ void describe('scripts', async function () {
       await increaseTime(3600);
 
       checkReport(await run());
+    });
+
+    void it('stops when joining moved a balance by anything but the charge', async () => {
+      const made = await prepared();
+      const cover = await viem.getContractAt('QuietCover', made.deployment.quietCover);
+      // As if the token took one unit too many from the first wallet that joined.
+      const overcharged: typeof zama = {
+        ...zama,
+        decrypt64: async (handle, contract, account) => {
+          const value = await zama.decrypt64(handle, contract, account);
+          const count = await cover.read.roundCount();
+          const joined = count > 2n && (await cover.read.getPosition([2n, account.address]))[3];
+          return contract === made.token.address && joined ? value - 1n : value;
+        },
+      };
+      await assert.rejects(made.run(overcharged), /was charged 10000001, not 10000000/);
+    });
+
+    void it('refuses a keys file that others may read', async () => {
+      const { folder } = await setup();
+      const keysFile = join(folder, 'keys.json');
+      loadParticipants(keysFile);
+      chmodSync(keysFile, 0o640);
+      assert.throws(() => loadParticipants(keysFile), /chmod 600/);
+    });
+
+    void it('checks payouts against the money paid in and against fixed figures', async () => {
+      const { folder } = await setup();
+      const participants = loadParticipants(join(folder, 'keys.json'));
+      const paid = [10n, 6n, 4n, 5000n, 3000n, 2000n, 0n].map((value) => value * UNIT);
+      const right = [500n, 300n, 200n, 4510n, 2706n, 1804n, 0n].map((value) => value * UNIT);
+
+      checkPayouts(participants, true, paid, right);
+      const tooMuch = right.map((value, i) => (i === 3 ? value + 100n * UNIT : value));
+      assert.throws(() => {
+        checkPayouts(participants, true, paid, tooMuch);
+      }, /more than was paid in/);
+      const shifted = right.map((value, i) => value + (i === 3 ? -UNIT : i === 4 ? UNIT : 0n));
+      assert.throws(() => {
+        checkPayouts(participants, true, paid, shifted);
+      }, /expected about/);
     });
 
     void it('keeps the generated keys out of the repository', () => {

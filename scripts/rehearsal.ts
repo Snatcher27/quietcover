@@ -2,7 +2,7 @@
 // not, every payout checked against a clear model. Safe to run again after a failure.
 // Run: node scripts/rehearsal.ts          (needs REHEARSAL_KEYS_FILE, outside the repository)
 //      node scripts/rehearsal.ts sweep    return the wallets' leftover tBNB to the main wallet
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encodeFunctionData, parseAbi, type Address, type Hex, type PrivateKeyAccount } from 'viem';
@@ -125,6 +125,9 @@ export function loadParticipants(keysFile: string): Participant[] {
     const keys = CAST.map(() => generatePrivateKey());
     writeFileSync(path, `${JSON.stringify(keys)}\n`, { mode: 0o600, flag: 'wx' });
   }
+  if ((statSync(path).mode & 0o077) !== 0) {
+    throw new Error(`${path} can be read by others: run chmod 600 ${path}`);
+  }
   const keys = readJson(path) as Hex[] | undefined;
   if (keys?.length !== CAST.length) throw new Error(`${path} does not hold ${String(CAST.length)} keys`);
   return CAST.map(([role, amount], i) => ({ role, amount: amount * UNIT, account: privateKeyToAccount(keys[i]) }));
@@ -152,6 +155,35 @@ function model(participants: Participant[], triggered: boolean) {
     return (paid[i] * (ONE - fill)) / ONE + (triggered ? (p.amount * fill) / ONE : 0n);
   });
   return { paid, payouts };
+}
+
+/** What Task 6 computed for the same amounts, in whole tokens, in the order of CAST. */
+const FIGURES = {
+  triggered: [500n, 300n, 200n, 4_510n, 2_706n, 1_804n, 0n],
+  untriggered: [0n, 0n, 0n, 5_010n, 3_006n, 2_004n, 0n],
+};
+
+/**
+ * Checks what was really paid out without using the contract's formula: no more than was paid in,
+ * and each figure short of Task 6's by no more than one step of the fill and pay rates.
+ */
+export function checkPayouts(
+  participants: Participant[],
+  triggered: boolean,
+  paid: readonly bigint[],
+  payouts: readonly bigint[],
+): void {
+  const sum = (values: readonly bigint[]) => values.reduce((a, b) => a + b, 0n);
+  if (sum(payouts) > sum(paid)) {
+    throw new Error(`${String(sum(payouts))} was paid out, more than was paid in (${String(sum(paid))})`);
+  }
+  const figures = FIGURES[triggered ? 'triggered' : 'untriggered'];
+  for (const [i, { account, amount }] of participants.entries()) {
+    const below = figures[i] * UNIT - payouts[i];
+    if (below < 0n || below > amount / ONE + 1n) {
+      throw new Error(`${account.address} received ${String(payouts[i])}, expected about ${String(figures[i] * UNIT)}`);
+    }
+  }
 }
 
 export async function rehearse(options: RehearsalOptions): Promise<Report> {
@@ -286,6 +318,27 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
     }
   }
 
+  const beforeJoin = (id: bigint, address: Address) => `balance of ${address} before joining round ${String(id)}`;
+
+  /** That each wallet's balance fell by what it should pay, and by nothing more. */
+  async function checkCharges(id: bigint) {
+    for (const who of participants) {
+      const { address } = who.account;
+      const before = sender.note(beforeJoin(id, address));
+      const checked = `charge of ${address} in round ${String(id)} is checked`;
+      if (before === undefined || sender.note(checked)) continue;
+      const [, , , joined, collected] = await position(id, who);
+      if (!joined || collected) continue;
+      const fell = BigInt(before) - (await balanceOf(who));
+      // The short wallet cannot pay, so the token moves nothing.
+      const due = who.role === 'short' ? 0n : charge(who);
+      if (fell !== due) {
+        throw new Error(`${address} was charged ${String(fell)}, not ${String(due)}`);
+      }
+      sender.note(checked, 'yes');
+    }
+  }
+
   async function joinRound(id: bigint) {
     const waiting = await missing(id);
     if (waiting.length === 0) return;
@@ -296,6 +349,8 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       const input = await sender.timed(`encrypt join of ${address}`, () =>
         zama.encryptJoin(cover, address, who.role !== 'investor', who.amount),
       );
+      // Noted now, so that the charge can be checked against the wallet itself.
+      sender.note(beforeJoin(id, address), String(await balanceOf(who)));
       const args = [id, input.side, input.amount, input.proof] as const;
       const data = encodeFunctionData({ abi: coverAbi, functionName: 'join', args });
       await send(`join round ${String(id)} as ${address}`, who.account, cover, data);
@@ -370,6 +425,12 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
       log(`round ${String(id)}: ${who.role} ${address} paid ${report.paid}, received ${report.payout}`);
       reports.push(report);
     }
+    checkPayouts(
+      participants,
+      triggered,
+      reports.map((report) => BigInt(report.paid)),
+      reports.map((report) => BigInt(report.payout)),
+    );
     return reports;
   }
 
@@ -381,6 +442,7 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
     if (result === undefined) {
       const id = await roundFor(index);
       await joinRound(id);
+      await checkCharges(id);
       await drive(id, plan.triggers);
       const { triggered } = await readRound(context, id);
       const report = { id: Number(id), triggered, participants: await collectRound(id, triggered) };

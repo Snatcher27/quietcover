@@ -7,6 +7,7 @@ import {
   encodeDeployData,
   encodeFunctionData,
   getAddress,
+  parseAbi,
   parseEventLogs,
   parseUnits,
   type Address,
@@ -17,6 +18,7 @@ import {
   artifact,
   BSC_TESTNET,
   chainNow,
+  describe,
   cli,
   liveContext,
   readJson,
@@ -93,18 +95,41 @@ export function requireDeployment(path: string): Deployment {
   return found as Deployment;
 }
 
+/** Stops if the deployment file points at a contract other than the one it should. */
+async function checkRecorded(
+  { sender, publicClient }: Context,
+  key: 'demoFeed' | 'chainlinkSource' | 'quietCover',
+  address: Address,
+  { getter, value }: { getter: 'token' | 'feed'; value: Address },
+): Promise<void> {
+  const abi = parseAbi([`function ${getter}() view returns (address)`]);
+  const wrong = (why: string) =>
+    new Error(`${key} ${address} in the deployment file is not the contract expected: ${why}`);
+  const found = await sender
+    .read((at) => publicClient.readContract({ address, abi, functionName: getter, ...at }))
+    .catch((error: unknown) => {
+      throw wrong(describe(error));
+    });
+  if (getAddress(found) !== getAddress(value)) throw wrong(`${getter}() is ${found}, not ${value}`);
+}
+
 /** Deploys the contract called `key`, unless the file already has one with code on the chain. */
 async function ensureContract(
   context: Context,
   file: Partial<Deployment>,
   key: 'demoFeed' | 'chainlinkSource' | 'quietCover',
   data: Hex,
+  /** A getter that a recorded contract must answer with the right address. */
+  holds?: { getter: 'token' | 'feed'; value: Address },
 ): Promise<{ address: Address; deployed: boolean }> {
   const { sender, account, publicClient } = context;
   const hasCode = async (address: Address) =>
     (await sender.read((at) => publicClient.getCode({ address, ...at }))) !== undefined;
   const recorded = file[key];
-  if (recorded && (await hasCode(recorded))) return { address: recorded, deployed: false };
+  if (recorded && (await hasCode(recorded))) {
+    if (holds) await checkRecorded(context, key, recorded, holds);
+    return { address: recorded, deployed: false };
+  }
 
   const name = `deploy ${key}`;
   // A step confirmed earlier counts only if its contract is on this chain.
@@ -204,6 +229,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     file,
     'chainlinkSource',
     encodeDeployData({ abi: chainlink.abi, bytecode: chainlink.bytecode, args: [chainlinkFeed] }),
+    { getter: 'feed', value: chainlinkFeed },
   );
   save({ chainlinkSource: chainlinkSource.address });
   const cover = artifact('QuietCover');
@@ -212,6 +238,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     file,
     'quietCover',
     encodeDeployData({ abi: cover.abi, bytecode: cover.bytecode, args: [token] }),
+    { getter: 'token', value: token },
   );
   if (quietCover.deployed) {
     // Rounds recorded for an earlier contract do not exist in this one.

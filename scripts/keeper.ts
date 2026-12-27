@@ -51,13 +51,18 @@ export function nextAction(round: RoundState, now: number, price: readonly Sourc
   }
 }
 
-function readingDue(round: RoundState, now: number, price: readonly SourcePrice[]): boolean {
-  const readable =
+/** Whether every source gives a price that QuietCover would take at `now`. */
+function readable(price: readonly SourcePrice[], now: number): boolean {
+  return (
     price.length > 0 &&
     price.every(
       (p) => p.price8 > 0n && p.updatedAt > 0 && p.updatedAt <= now + MAX_AHEAD && now - p.updatedAt <= p.maxAge,
-    );
-  if (!readable) return false;
+    )
+  );
+}
+
+function readingDue(round: RoundState, now: number, price: readonly SourcePrice[]): boolean {
+  if (!readable(price, now)) return false;
   if (round.lastReading === 0) return true;
   const low = price.every((p) => p.price8 <= round.triggerPrice8);
   // Start the timer, or clear it, as soon as the price crosses the trigger.
@@ -166,11 +171,15 @@ export async function performAction(context: KeeperContext, id: bigint, action: 
   return sendAction(context, id, action, await callFor(context, id, action));
 }
 
+/** What the keeper carries from one tick to the next. */
+export const newMemory = () => ({ finished: new Set<bigint>(), unreadable: new Set<bigint>() });
+
 /**
  * Does what each round needs once. A round that fails is reported and left for the next time.
  * Rounds to be finished come last, so that waiting for their decryptions holds up no other round.
  */
-export async function keeperTick(context: KeeperContext, finished = new Set<bigint>()): Promise<void> {
+export async function keeperTick(context: KeeperContext, memory = newMemory()): Promise<void> {
+  const { finished, unreadable } = memory;
   const report = (id: bigint, error: unknown) => {
     if (error instanceof SpendCapError) throw error;
     context.log(`round ${String(id)}: ${describe(error)}`);
@@ -192,6 +201,15 @@ export async function keeperTick(context: KeeperContext, finished = new Set<bigi
       const now = await chainNow(context);
       // Settling needs no price, so none is read from expiry on.
       const price = round.phase === PHASE.active && now < round.expiry ? await readPrice(context, round) : [];
+      if (price.length > 0) {
+        const usable = readable(price, now);
+        if (!usable && !unreadable.has(id)) {
+          unreadable.add(id);
+          context.log(`round ${String(id)}: price is stale or unreadable, so no readings are taken`);
+        } else if (usable && unreadable.delete(id)) {
+          context.log(`round ${String(id)}: price is usable again`);
+        }
+      }
       const action = nextAction(round, now, price);
       if (action === 'finish') closing.push(id);
       else if (action) await performAction(context, id, action);
@@ -227,7 +245,7 @@ export async function runKeeper(
     stop = () => false,
   }: { pollSeconds: number; sleep: (seconds: number) => Promise<void>; stop?: () => boolean },
 ): Promise<void> {
-  const finished = new Set<bigint>();
+  const memory = newMemory();
   const report = (error: unknown) => {
     if (error instanceof SpendCapError) throw error;
     context.log(describe(error));
@@ -236,7 +254,7 @@ export async function runKeeper(
     // What was left pending. One that cannot be resolved must not stop the other rounds.
     await context.sender.recover().catch(report);
     try {
-      await keeperTick(context, finished);
+      await keeperTick(context, memory);
     } catch (error) {
       report(error);
     }
