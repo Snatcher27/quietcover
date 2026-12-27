@@ -37,8 +37,9 @@ The box is on the first page and shows only what is possible right now. Without 
 (BNB Chain: 0.002 BNB). BNB Chain also has a Telegram bot, named in
 [its documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/), and
 [its blog](https://www.bnbchain.org/en/blog/bnb-agent-studio-v3-turnkey-joins-as-a-wallet-option) says that the bot needs
-no mainnet balance. We read these terms in search results: we could not open the pages to check today's terms, and have not
-claimed from any of the three. The test USDC is free, on the site.
+no mainnet balance. On 27 December 2026 the bot, @bnbchain_official_bot, sent us 0.1 tBNB within a minute of a message
+with our address. The terms of the two web faucets come from search results, and we have not claimed from them. The test
+USDC is free, on the site.
 
 **The whole path:**
 
