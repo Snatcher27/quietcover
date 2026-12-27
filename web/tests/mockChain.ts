@@ -52,6 +52,8 @@ export interface MockState {
   /** A source left out of here reverts. */
   prices: Record<string, { price8: bigint; updatedAt: number } | undefined>;
   wallet?: MockWallet;
+  /** In wei. */
+  gasPrice?: bigint;
   /** The node refuses to answer as of another time. */
   fixedTime?: boolean;
 }
@@ -141,6 +143,7 @@ function answer(state: MockState, target: string, data: Hex): Hex {
 /** The answer to one JSON-RPC request. */
 export function answerRpc(state: MockState, method: string, params: unknown): Hex {
   if (method === 'eth_chainId') return '0x61';
+  if (method === 'eth_gasPrice') return `0x${(state.gasPrice ?? 1n).toString(16)}`;
   if (method === 'eth_blockNumber') return `0x${state.block.toString(16)}`;
   if (method === 'eth_getTransactionCount') {
     const [, tag] = params as [Hex, string];

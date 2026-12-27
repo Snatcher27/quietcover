@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { decodeFunctionData, type Hex } from 'viem';
 
 import { quietCoverAbi } from '../src/lib/abi.ts';
-import { chain, hasJoined, newAccount, openRound, passTime, prepare } from './local/chain.ts';
+import { chain, hasJoined, newAccount, openRound, passTime, prepare, timeLeft } from './local/chain.ts';
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { addWallet } from './local/wallet.ts';
 
@@ -28,6 +28,15 @@ async function forget(page: Page) {
 }
 
 const lastTransaction = async () => (await chain.getBlock({ includeTransactions: true })).transactions[0]!;
+
+// Every test starts from the same chain, with all its accounts unused.
+let fresh: Hex;
+test.beforeEach(async () => {
+  fresh = await chain.snapshot();
+});
+test.afterEach(async () => {
+  await chain.revert({ id: fresh });
+});
 
 test('someone with an empty wallet gets test money, gives permission, and buys cover', async ({ page }) => {
   const account = await newAccount();
@@ -276,6 +285,26 @@ test('joining that closes while the choice is being sealed asks for nothing', as
   expect(await hasJoined(id, account)).toBe(false);
 });
 
+test('sealing that ends a moment before joining closes does not ask the wallet', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n);
+  const wallet = await addWallet(page, account);
+  await go(page, id);
+  await choose(page, 'Buy cover', '100');
+  await page.evaluate(() => {
+    Object.assign(window, { sealing: new Promise((resolve) => Object.assign(window, { finishSealing: resolve })) });
+  });
+  await button(page, /^Seal and join/).click();
+  await expect(page.locator('.todo [aria-current]')).toHaveText('Sealing in your browser');
+  await passTime((await timeLeft(id)) - 4);
+  await page.evaluate(() => {
+    (window as unknown as { finishSealing: () => void }).finishSealing();
+  });
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Joining closes in a few seconds');
+  expect(await wallet.asked()).toEqual([]);
+});
+
 test('once joining is closed, nobody is told that they did not join unless that is known', async ({ page }) => {
   const account = await newAccount();
   const id = await openRound();
@@ -383,6 +412,29 @@ test('when the wallet cannot be read after sending, the page still says that som
     await chain.mine({ blocks: 1 });
     await chain.setAutomine(true);
   }
+});
+
+test('two tabs know of each other’s transaction', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n, false);
+  await addWallet(page, account);
+  const other = await page.context().newPage();
+  await addWallet(other, account);
+  await go(page, id);
+  await go(other, id);
+  await expect(button(other, 'Allow for one hour')).toBeVisible();
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Allow for one hour').click();
+    await expect(other.getByText('Waiting for the network.')).toBeVisible();
+    await expect(button(other, 'Allow for one hour')).toBeDisabled();
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+  await expect(button(other, /^Seal and join/)).toBeVisible();
 });
 
 test('one signature opens amounts until the page is closed or reloaded', async ({ page }) => {

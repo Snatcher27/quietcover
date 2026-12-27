@@ -75,6 +75,12 @@ export async function openRound(): Promise<number> {
   return Number(id);
 }
 
+/** How long the round still takes joins, in seconds. */
+export async function timeLeft(id: number) {
+  const [{ cutoff }] = await chain.readContract({ ...quietCover, functionName: 'getRound', args: [BigInt(id)] });
+  return cutoff - Number((await chain.getBlock()).timestamp);
+}
+
 export const passTime = async (seconds: number) => {
   await chain.increaseTime({ seconds });
   await chain.mine({ blocks: 1 });
@@ -92,7 +98,7 @@ export async function prepare(account: Address, amount: bigint, permit = true) {
   if (permit) await send(token, { functionName: 'setOperator', args: [DEPLOYMENT.quietCover, 2 ** 40] });
 }
 
-/** One of the node's accounts that has done nothing yet, so that no test depends on another. */
+/** One of the node's accounts that has done nothing yet. */
 export async function newAccount(): Promise<Address> {
   for (const address of await chain.getAddresses()) {
     if (address === DEPLOYER || (await chain.getTransactionCount({ address })) > 0) continue;

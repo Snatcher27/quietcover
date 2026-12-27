@@ -20,5 +20,5 @@ export const GAS = {
   operator: 80_000n,
   join: 2_000_000n,
 } as const;
-/** In wei for each unit of gas: 0.1 gwei. */
+/** In wei for each unit of gas: 0.1 gwei. The network's own price is used if it is higher. */
 export const GAS_PRICE = 100_000_000n;

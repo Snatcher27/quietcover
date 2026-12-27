@@ -3,7 +3,8 @@ import { bscTestnet } from 'viem/chains';
 import { beforeEach, expect, test } from 'vitest';
 
 import { answerRpc, type MockState, type MockWallet } from '../../tests/mockChain';
-import { fetchWallet, joinObstacle, OPERATOR_MARGIN, readBeforeJoin } from './walletState';
+import { GAS, GAS_PRICE } from './network';
+import { feesFor, fetchWallet, joinObstacle, OPERATOR_MARGIN, readBeforeJoin } from './walletState';
 
 const NOW = 5_000;
 const ACCOUNT = '0x00000000000000000000000000000000000000A1';
@@ -96,4 +97,12 @@ test('readBeforeJoin finds what would make the join fail', async () => {
   state.time = NOW;
   state.rounds = [{ cutoff: NOW + 600, expiry: NOW + 6_000, phase: 1 }];
   expect(await obstacle()).toBe('closed');
+});
+
+test('fees follow the network price, and are never taken for less than the usual one', async () => {
+  expect((await read()).gasPrice).toBe(GAS_PRICE);
+  state.gasPrice = GAS_PRICE * 3n;
+  const { gasPrice } = await read();
+  expect(gasPrice).toBe(GAS_PRICE * 3n);
+  expect(feesFor(['mint', 'join'], gasPrice)).toBe((GAS.mint + GAS.join) * GAS_PRICE * 3n);
 });

@@ -66,7 +66,7 @@ export function TransactionStatus({ tx }: { tx: Transactions }) {
 
 /** Shown when the wallet cannot pay the network fees of the transactions still to come. */
 export function FeeNotice({ wallet, coming }: { wallet: WalletState; coming: readonly Kind[] }) {
-  const needed = feesFor(coming);
+  const needed = feesFor(coming, wallet.gasPrice);
   if (wallet.tbnb >= needed) return null;
   return (
     <Notice title="You need a little tBNB first">

@@ -9,7 +9,7 @@ import {
   type MulticallReturnType,
   type PublicClient,
 } from 'viem';
-import { getTransactionCount } from 'viem/actions';
+import { getGasPrice, getTransactionCount } from 'viem/actions';
 import { usePublicClient } from 'wagmi';
 
 import { quietCoverAbi } from './abi';
@@ -27,6 +27,8 @@ export interface WalletState {
   block: bigint;
   /** For network fees, in wei. */
   tbnb: bigint;
+  /** In wei for each unit of gas. */
+  gasPrice: bigint;
   /** Ordinary test USDC, which anyone can see. */
   ordinary: bigint;
   /** How much of it the private token may take. */
@@ -81,7 +83,7 @@ export async function fetchWallet(
   id: number,
   minBlock: bigint,
 ): Promise<WalletState> {
-  const [now, busy] = await Promise.all([
+  const [now, busy, gasPrice] = await Promise.all([
     readAll(
       client,
       [
@@ -100,6 +102,8 @@ export async function fetchWallet(
       minBlock,
     ),
     isBusy(client, account),
+    // Only for telling whether there is enough tBNB, so not worth failing for.
+    getGasPrice(client).catch(() => GAS_PRICE),
   ]);
   const [tbnb, ordinary, allowance, balance, operatorNow, [paid, cover, deposit, joined]] = now.values;
   // The token does not say when a permission ends, so ask whether it will still hold by then.
@@ -113,6 +117,7 @@ export async function fetchWallet(
     account,
     block: now.block,
     tbnb,
+    gasPrice: gasPrice > GAS_PRICE ? gasPrice : GAS_PRICE,
     ordinary,
     allowance,
     balance: balance === zeroHash ? null : balance,
@@ -158,4 +163,5 @@ export function joinObstacle(read: Awaited<ReturnType<typeof readBeforeJoin>>): 
 }
 
 /** Network fees for these transactions, at most, in wei. */
-export const feesFor = (kinds: readonly Kind[]) => kinds.reduce((sum, kind) => sum + GAS[kind], 0n) * GAS_PRICE;
+export const feesFor = (kinds: readonly Kind[], gasPrice: bigint) =>
+  kinds.reduce((sum, kind) => sum + GAS[kind], 0n) * gasPrice;

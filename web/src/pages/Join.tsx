@@ -397,8 +397,8 @@ function Outcomes({ round, side, amount }: { round: Round; side: Side; amount: b
 
 const Locked = ({ expiry }: { expiry: number }) => (
   <p>
-    <strong>Your money is locked until this round ends.</strong> You can collect soon after {formatTime(expiry)}, or
-    earlier if the round pays out or is cancelled.
+    <strong>Your money is locked until this round ends.</strong> You can usually collect soon after {formatTime(expiry)}
+    , or earlier if the round pays out or is cancelled.
   </p>
 );
 

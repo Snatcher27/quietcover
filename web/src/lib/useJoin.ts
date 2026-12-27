@@ -17,8 +17,9 @@ import { joinObstacle, readBeforeJoin, type Obstacle } from './walletState';
 export const STAGES = ['preparing', 'sealing', 'confirming', 'waiting'] as const;
 export type Stage = (typeof STAGES)[number];
 
-/** In seconds: what sealing and confirming take. */
+/** In seconds: what sealing and confirming take, and confirming alone. */
 const TO_SEAL = 20;
+const TO_CONFIRM = 5;
 
 export interface JoinProblem {
   title: string;
@@ -89,7 +90,7 @@ export function useJoin(account: Address, id: number, tx: Transactions) {
       );
       const [sealedSide, sealedAmount] = encryptedValues;
       if (!sealedSide || !sealedAmount) throw new Error('Two sealed values were expected');
-      if (!(await isPossible(0)) || !here.current) return;
+      if (!(await isPossible(TO_CONFIRM)) || !here.current) return;
       setWorking(null);
       await tx.send('join', {
         address: ADDRESSES.quietCover,

@@ -2,7 +2,7 @@
 // asked to send the same thing twice. Only the kind of transaction and its hash are kept in the
 // browser: both are public. A side or an amount is never kept.
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { Address, Hex, PublicClient } from 'viem';
 import { getBlockNumber, getTransaction, getTransactionCount, getTransactionReceipt } from 'viem/actions';
 import { useConfig, usePublicClient } from 'wagmi';
@@ -121,21 +121,35 @@ function activityOf(account: Address): Activity {
 
 function change(account: Address, part: Partial<Activity>) {
   const key = storageKey(account);
-  const next = { ...activityOf(account), ...part };
+  const before = activityOf(account);
+  const next = { ...before, ...part };
   activities.set(key, next);
   stored(() => {
     if (next.pending) localStorage.setItem(key, JSON.stringify(next.pending));
-    else localStorage.removeItem(key);
+    // Another tab may have noted a transaction of its own since.
+    else if (before.pending && read(key)?.hash === before.pending.hash) localStorage.removeItem(key);
   });
   listeners.forEach((listener) => {
     listener();
   });
 }
 
-const subscribe = (listener: () => void) => {
+/** Takes over what another tab has just sent. How it ends, each tab finds out by itself. */
+function adopt(account: Address) {
+  const { asking, pending } = activityOf(account);
+  const others = asking || pending ? null : read(storageKey(account));
+  if (others) change(account, { pending: others, ended: null, failed: null });
+}
+
+const subscribeTo = (account: Address) => (listener: () => void) => {
+  const onStorage = () => {
+    adopt(account);
+  };
   listeners.add(listener);
+  window.addEventListener('storage', onStorage);
   return () => {
     listeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
   };
 };
 
@@ -149,6 +163,7 @@ export function useTransactions(account: Address) {
   const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
   const queryClient = useQueryClient();
   const afterReceipt = useAfterReceipt();
+  const subscribe = useMemo(() => subscribeTo(account), [account]);
   const activity = useSyncExternalStore(subscribe, () => activityOf(account));
   const { pending } = activity;
 
@@ -178,6 +193,7 @@ export function useTransactions(account: Address) {
 
   const send = useCallback(
     async (kind: Kind, call: Call) => {
+      adopt(account);
       const { asking, pending } = activityOf(account);
       // The wallet may have switched to another account while something was being prepared for this one.
       if (asking || pending || getConnection(config).address !== account) return;
