@@ -125,7 +125,8 @@ test('buying and investing send transactions that look the same, and nothing abo
     }
     return JSON.stringify(all, (_, value: unknown) => (typeof value === 'bigint' ? String(value) : value));
   });
-  expect(kept).toContain('permits');
+  // Nor what could open the amounts again without the wallet.
+  expect(kept).not.toMatch(/privateKey|permit|signature/i);
   for (const text of [kept, ...written]) expect(text).not.toMatch(/4,?321|\bbuy\b|\binvest\b/i);
 });
 
@@ -384,17 +385,27 @@ test('when the wallet cannot be read after sending, the page still says that som
   }
 });
 
-test('the page says beforehand that each wallet joins once, whether or not the balance is known', async ({ page }) => {
+test('one signature opens amounts until the page is closed or reloaded', async ({ page }) => {
   const account = await newAccount();
   const id = await openRound();
   await prepare(account, 100n);
-  await addWallet(page, account);
+  const wallet = await addWallet(page, account);
   await go(page, id);
-  const warning = page.getByText('Each wallet can join a round once, and the choice cannot be changed.');
-  await expect(warning).toBeVisible();
+  await expect(page.getByText('Each wallet can join a round once, and the choice cannot be changed.')).toBeVisible();
   await button(page, 'Show it').click();
   await expect(page.locator('.balances')).toContainText('100');
-  await expect(warning).toBeVisible();
+  // The warning does not depend on whether the balance is known.
+  await expect(page.getByText('Each wallet can join a round once, and the choice cannot be changed.')).toBeVisible();
+  await choose(page, 'Buy cover', '100');
+  await button(page, /^Seal and join/).click();
+  await button(page, 'Check my position').click();
+  await expect(heading(page, `You are in round ${String(id)}`)).toBeVisible();
+  const signatures = async () => (await wallet.asked()).filter((method) => method.startsWith('eth_signTypedData'));
+  expect(await signatures()).toHaveLength(1);
+  await page.reload();
+  await button(page, 'Check my position').click();
+  await expect(heading(page, `You are in round ${String(id)}`)).toBeVisible();
+  expect(await signatures()).toHaveLength(1);
 });
 
 test('switching account while sealing drops the join, the choice and every opened amount', async ({ page }) => {
