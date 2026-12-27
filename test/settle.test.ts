@@ -208,6 +208,21 @@ void describe('QuietCover settling and collecting', async function () {
       });
     }
 
+    void it('returns exactly what each participant paid to a round closed too late', async () => {
+      await fill(0n, [10_000n, 6_000n, 4_000n]);
+      await increaseTime(3 * 3600);
+      await cover.write.closeJoining([0n]);
+      await finishClosing(cover, 0n);
+      assert.equal(await phase(), CANCELLED);
+      await viem.assertions.revertWithCustomError(cover.write.settle([0n]), cover, 'WrongPhase');
+
+      // Each buyer paid the whole premium, though only half the cover asked could have been filled.
+      const expected = [200n, 120n, 80n, 5_000n, 3_000n, 2_000n].map((amount) => amount * UNIT);
+      assert.equal(await contractBalance(harness, token, owner), 10_400n * UNIT);
+      for (const [i, user] of everyone.entries()) assert.equal(await collectChecked(0n, user), expected[i]);
+      assert.equal(await contractBalance(harness, token, owner), 0n);
+    });
+
     for (const triggered of [true, false]) {
       void it(`pays a position with nothing paid zero, triggered = ${String(triggered)}`, async () => {
         await fill(0n, [10_000n, 6_000n, 4_000n]);

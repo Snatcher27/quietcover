@@ -318,18 +318,6 @@ void describe('QuietCover price trigger', async function () {
       await setNextBlockTime(expiry);
       await viem.assertions.revertWithCustomError(cover.write.observe([id]), cover, 'RoundExpired');
     });
-
-    void it('leaves a round closed after expiry active and not triggered', async () => {
-      const id = await createRound();
-      await increaseTime(3 * 3600);
-      await cover.write.closeJoining([id]);
-      await finishClosing(cover, id);
-      await source.write.set([LOW, BigInt(await chainTime())]);
-
-      await viem.assertions.revertWithCustomError(cover.write.observe([id]), cover, 'RoundExpired');
-      const { phase, triggered } = await state(id);
-      assert.deepEqual({ phase, triggered }, running);
-    });
   });
 
   void describe('ChainlinkSource', () => {

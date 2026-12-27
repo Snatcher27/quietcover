@@ -248,11 +248,10 @@ void describe('QuietCover closing', async function () {
     });
 
     void it('still works after expiry', async () => {
-      await fill(0n, enoughAsked, enoughCapital);
       await increaseTime(expiry - cutoff + 2 * WEEK);
-      await closeAndFinish();
+      await cover.write.closeJoining([0n]);
 
-      assert.equal(await phase(), ACTIVE);
+      assert.equal(await phase(), CLOSING);
     });
 
     void it('reverts a second time, before and after finishing', async () => {
@@ -300,6 +299,38 @@ void describe('QuietCover closing', async function () {
         'PhaseChanged',
         [0n, ACTIVE],
       );
+    });
+
+    void it('activates a round with enough of both sides up to one second before expiry', async () => {
+      await fill(0n, enoughAsked, enoughCapital);
+      await close();
+      await setNextBlockTime(expiry - 1);
+      await finishClosing(cover, 0n);
+
+      assert.equal(await phase(), ACTIVE);
+    });
+
+    void it('cancels it from expiry, computing no filled totals', async () => {
+      await fill(0n, enoughAsked, enoughCapital);
+      await close();
+      const { value, cleartexts, proof } = await decryptEnough(cover, 0n);
+      assert.equal(value, true);
+      await setNextBlockTime(expiry);
+      const hash = await cover.write.finishClosing([0n, cleartexts, proof]);
+
+      assert.equal(await phase(), CANCELLED);
+      const [, coverFilled, premiumsKept] = await harness.read.getClosing([0n]);
+      assert.deepEqual([coverFilled, premiumsKept], [zeroHash, zeroHash]);
+      assert.equal((await transactionHCU(hash)).total, 0);
+    });
+
+    void it('still verifies the proof after expiry', async () => {
+      await close();
+      const { cleartexts } = await decryptEnough(cover, 0n);
+      await increaseTime(2 * WEEK);
+
+      await assert.rejects(cover.write.finishClosing([0n, cleartexts, '0x']), EMPTY_PROOF);
+      assert.equal(await phase(), CLOSING);
     });
 
     void it('rejects a changed answer and a changed proof', async () => {
