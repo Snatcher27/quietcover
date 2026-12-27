@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -74,14 +74,69 @@ void describe('the lock of an account', () => {
     assert.equal(outputs.filter((output) => output === 'LockHeldError').length, 7, outputs.join());
   });
 
+  /** What the lock file `name` in `directory` says about its holder: process id, boot id, start time. */
+  const record = (directory: string, name: string) =>
+    readFileSync(join(directory, `${name}.lock.1`), 'utf8').split(' ');
+
+  void it(
+    'does not take a reused process id for the holder: the start time and boot must match too',
+    { skip: process.platform !== 'linux' },
+    async () => {
+      const directory = folder();
+      const child = await holder('a', directory);
+      try {
+        const [pid, boot, start] = record(directory, 'a');
+        assert.deepEqual(
+          [pid, boot],
+          [String(child.pid), readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()],
+        );
+        assert.match(start, /^\d+$/);
+        // As if the holder had died, and this process, alive, had been given its id since.
+        for (const left of [
+          [pid, boot, String(Number(start) - 1)],
+          [pid, '00000000-0000-0000-0000-000000000000', start],
+        ]) {
+          const other = folder();
+          writeFileSync(join(other, 'a.lock.1'), left.join(' '));
+          acquireLock('a', other)();
+        }
+        const same = folder();
+        writeFileSync(join(same, 'a.lock.1'), [pid, boot, start].join(' '));
+        assert.throws(() => acquireLock('a', same), LockHeldError);
+      } finally {
+        child.kill('SIGKILL');
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  void it('is kept in a folder of the home that only its owner can read', () => {
+    const home = folder();
+    const before = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      const directory = join(home, '.quietcover-locks');
+      acquireLock('a')();
+      assert.equal(statSync(directory).mode & 0o777, 0o700);
+      chmodSync(directory, 0o755);
+      acquireLock('a')();
+      assert.equal(statSync(directory).mode & 0o777, 0o700);
+    } finally {
+      process.env.HOME = before;
+    }
+  });
+
   void it('stops every script with its own exit code while another run holds it', () => {
     // A key made for this test. Each script stops at the lock, before it asks any node anything.
     const key = generatePrivateKey();
-    const name = `quietcover-97-${privateKeyToAccount(key).address.toLowerCase()}`;
-    const release = acquireLock(name);
+    const home = folder();
+    const locks = join(home, '.quietcover-locks');
+    mkdirSync(locks);
+    const release = acquireLock(`quietcover-97-${privateKeyToAccount(key).address.toLowerCase()}`, locks);
     const directory = folder();
     const env = {
       PATH: process.env.PATH,
+      HOME: home,
       DEPLOYER_PRIVATE_KEY: key,
       MAX_SPEND_BNB: '0',
       BSC_RPC: 'http://127.0.0.1:1',
@@ -105,8 +160,6 @@ void describe('the lock of an account', () => {
       assert.deepEqual(readdirSync(directory), []);
     } finally {
       release();
-      // The scripts' own directory, so what was left for this key is removed.
-      for (const file of readdirSync('/tmp').filter((found) => found.startsWith(name))) rmSync(join('/tmp', file));
     }
   });
 });

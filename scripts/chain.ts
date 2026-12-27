@@ -4,8 +4,18 @@
 // lock of its account, so that no two runs send from it or write one journal at the same time.
 import type { ArtifactMap } from 'hardhat/types/artifacts';
 import { createHmac, randomUUID } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { format } from 'prettier';
 import {
@@ -135,19 +145,46 @@ export class LockHeldError extends Error {
 /** The exit code of a run that did nothing because another holds the lock: "try again later". */
 const LOCK_HELD_EXIT = 75;
 
-// The same for every run on a machine, whatever its TMPDIR says.
-const LOCK_DIRECTORY = process.platform === 'win32' ? tmpdir() : '/tmp';
+/** Where the locks are kept: a folder of the home that only its owner can read. */
+function lockDirectory(): string {
+  const directory = join(homedir(), '.quietcover-locks');
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  chmodSync(directory, 0o700);
+  return directory;
+}
 
-/** Whether the process that wrote `owner` into a lock file may still be running. */
-function alive(owner: string): boolean {
-  if (!/^\d+$/.test(owner)) return false;
+/** A file of /proc, or nothing where there is none. */
+function procFile(path: string): string {
   try {
-    process.kill(Number(owner), 0);
-    return true;
+    return readFileSync(`/proc/${path}`, 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+const bootId = () => procFile('sys/kernel/random/boot_id');
+/** When the process started, in clock ticks since boot: field 22 of stat, after the name. */
+const startTime = (pid: number) => {
+  const stat = procFile(`${String(pid)}/stat`);
+  return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] ?? '';
+};
+
+/**
+ * Whether the process that wrote `owner`, its id, boot and start time, into a lock file may still be
+ * running. The id may since have gone to another process, which the other two tell apart. Where they
+ * cannot be known, on systems without /proc, the id alone decides.
+ */
+function alive(owner: string): boolean {
+  const [pid, boot, start] = owner.split(' ');
+  if (!/^\d+$/.test(pid)) return false;
+  try {
+    process.kill(Number(pid), 0);
   } catch (error) {
     // Another user's process cannot be signalled, but it is there.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false;
   }
+  const differs = (then: string | undefined, now: string) => Boolean(then) && now !== '' && then !== now;
+  return !differs(boot, bootId()) && !differs(start, startTime(Number(pid)));
 }
 
 /**
@@ -158,7 +195,7 @@ function alive(owner: string): boolean {
  * one process can do, and the highest file is never removed: so of any number of runs that find the
  * same dead holder, one gets the lock.
  */
-export function acquireLock(name: string, directory = LOCK_DIRECTORY): () => void {
+export function acquireLock(name: string, directory = lockDirectory()): () => void {
   const prefix = `${name}.lock.`;
   const path = (n: number) => join(directory, `${prefix}${String(n)}`);
   const numbers = () =>
@@ -180,12 +217,12 @@ export function acquireLock(name: string, directory = LOCK_DIRECTORY): () => voi
       } catch {
         continue;
       }
-      if (alive(owner)) throw held(owner, top);
+      if (alive(owner)) throw held(owner.split(' ')[0], top);
     }
     const mine = top + 1;
     // Linked into place, so that nobody sees the file before it says who owns it.
     const draft = join(directory, `${name}.${randomUUID()}`);
-    writeFileSync(draft, String(process.pid), { mode: 0o644 });
+    writeFileSync(draft, [process.pid, bootId(), startTime(process.pid)].join(' '), { mode: 0o600 });
     try {
       linkSync(draft, path(mine));
     } catch (error) {
