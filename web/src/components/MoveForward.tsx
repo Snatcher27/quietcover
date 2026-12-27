@@ -5,7 +5,6 @@ import { usePublicClient } from 'wagmi';
 import { quietCoverAbi } from '../lib/abi';
 import { ADDRESSES, CHAIN } from '../lib/config';
 import { chainNow, minBlock, readAtOrAfter, useRounds } from '../lib/contract';
-import { dropOf } from '../lib/drop';
 import { formatDuration } from '../lib/format';
 import { isDone, nextStep, PUBLIC_KINDS, type PublicKind } from '../lib/nextStep';
 import { isDemo, isTooLate, MIN_PER_SIDE, Phase, type Round } from '../lib/roundStatus';
@@ -59,20 +58,13 @@ interface Props {
   now: number;
 }
 
-/** Where anyone can lower the price, a check is worth its fee only during a drop that can still open the payout. */
-function stepOf(round: Round, now: number): PublicKind | null {
-  const step = nextStep(round, now);
-  const drop = step === 'observe' ? dropOf(round, now) : null;
-  return drop && !(drop.state === 'low' && drop.canFinish) ? null : step;
-}
-
 /**
  * The next step of a round that anyone may take, so that no round waits for one person or script. Shows
  * nothing when no step is due, unless there is still something to say about the last one.
  */
 export function MoveForward({ round, now }: Props) {
   const account = useAccount();
-  const step = stepOf(round, now);
+  const step = nextStep(round, now);
   if (account) return <WithAccount key={account} account={account} round={round} step={step} />;
   if (!step) return null;
   return (

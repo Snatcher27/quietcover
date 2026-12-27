@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import type { Address } from 'viem';
 
 import { publicDemoFeedAbi } from '../lib/abi';
@@ -8,7 +8,7 @@ import { DROP_SECONDS, dropOf, DROPPED_PRICE, NORMAL_PRICE, type Drop } from '..
 import { formatDuration, formatPrice, timeLeft } from '../lib/format';
 import type { Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
-import { useFocusWhen } from '../lib/useFocusWhen';
+import { useFocusAfter } from '../lib/useFocusWhen';
 import { useHere } from '../lib/useHere';
 import { walletProblem } from '../lib/wallet';
 import { useAccount } from './NetworkNotice';
@@ -62,8 +62,12 @@ const Explain = ({ round }: { round: Round }) => (
 function WithAccount({ account, round, now, drop }: Props & { account: Address; drop: Drop | null }) {
   const tx = useTransactions(account);
   const { isChecking, note, act } = useDrop(round.id, tx);
-  const heading = useFocusWhen<HTMLParagraphElement>(drop?.state === 'low');
   const mine = isAbout(tx, ['drop'], round.id);
+  const heading = useFocusAfter<HTMLParagraphElement>((mine ? tx.ended : null) ?? note, drop?.state === 'low');
+  const next = useFocusAfter<HTMLParagraphElement>(
+    isAbout(tx, ['observe'], round.id) ? tx.ended : null,
+    drop?.state === 'low' && isWaiting(drop, now),
+  );
   // How the last drop went matters only until the round has moved on.
   if (!drop) return null;
   const isLow = drop.state === 'low';
@@ -79,7 +83,7 @@ function WithAccount({ account, round, now, drop }: Props & { account: Address; 
           <Explain round={round} />
         </StepPanel>
       ) : (
-        <State {...{ round, now, drop, heading }} />
+        <State {...{ round, now, drop, heading, next }} />
       )}
       <div role="status" className="progress-note">
         {isChecking && <p>Checking that the price can be lowered now.</p>}
@@ -98,9 +102,11 @@ function State({
   now,
   drop,
   heading,
+  next,
 }: Props & {
   drop: Exclude<Drop, { state: 'ready' }>;
-  heading?: React.RefObject<HTMLParagraphElement | null>;
+  heading?: RefObject<HTMLParagraphElement | null>;
+  next?: RefObject<HTMLParagraphElement | null>;
 }) {
   const id = `drop-${String(round.id)}`;
   const isLow = drop.state === 'low';
@@ -115,7 +121,7 @@ function State({
         {title}
       </p>
       {isLow ? (
-        <Low {...{ round, now, drop }} />
+        <Low {...{ round, now, drop, next }} />
       ) : drop.state === 'rest' ? (
         <p>
           The last drop is over, and the price is back at {formatPrice(NORMAL_PRICE)}. It rests before the next one.
@@ -130,11 +136,13 @@ function State({
   );
 }
 
-function Low({ round, now, drop }: Props & { drop: Extract<Drop, { state: 'low' }> }) {
-  const { proven, checkAt, deadline, canFinish, nextAt, again } = drop;
-  const isWaiting = checkAt !== null && now < checkAt;
-  // The button for the check goes once it is done.
-  const next = useFocusWhen<HTMLParagraphElement>(isWaiting);
+type LowDrop = Extract<Drop, { state: 'low' }>;
+
+/** Between two checks, when the button for them is gone. */
+const isWaiting = ({ checkAt, canFinish }: LowDrop, now: number) => canFinish && checkAt !== null && now < checkAt;
+
+function Low({ round, now, drop, next }: Props & { drop: LowDrop; next?: RefObject<HTMLParagraphElement | null> }) {
+  const { proven, checkAt, deadline, canFinish, until, nextAt, again } = drop;
   if (!canFinish) {
     return (
       <p>
@@ -154,14 +162,17 @@ function Low({ round, now, drop }: Props & { drop: Extract<Drop, { state: 'low' 
         <p>
           <strong>Check the price now.</strong> The first check starts the timer.
         </p>
-      ) : isWaiting ? (
+      ) : isWaiting(drop, now) ? (
         <p ref={next} tabIndex={-1}>
           <strong>Next check in {timeLeft(checkAt - now)}.</strong> Stay on this page. The button appears below.
         </p>
       ) : (
         <p>
-          <strong>Check the price now,</strong> within {timeLeft(deadline - now)}. After that, the timer starts again
-          from zero.
+          <strong>Check the price now.</strong> Your transaction must arrive within {timeLeft(deadline - now)}. After
+          that,{' '}
+          {deadline === until || deadline === round.expiry
+            ? 'this drop can no longer open the payout.'
+            : 'the timer starts again from zero.'}
         </p>
       )}
     </>

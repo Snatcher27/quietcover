@@ -25,7 +25,7 @@ export type Drop =
       until: number;
       /** For how many seconds in a row the price checks have shown it low. */
       proven: number;
-      /** When the next check is due, and the last moment at which it still counts. `null`: the timer is not running. */
+      /** When the next check is due, and until when it still counts. `null`: the timer is not running. */
       checkAt: number | null;
       deadline: number | null;
       /** Whether this drop leaves enough time for a payout. */
@@ -52,16 +52,19 @@ export function dropOf(round: Round, now: number): Drop | null {
   /** Lowering the price, the first check and the last one each take a transaction. */
   const isInTime = (start: number) => start + lowFor + 3 * TO_SEND < expiry;
   if (time < until) {
+    const end = Math.min(until, expiry);
     const isRunning = lowSince !== 0 && time - lastReading <= maxGap;
-    const paidAt = isRunning ? Math.max(time, lowSince + lowFor) + TO_SEND : time + lowFor + 2 * TO_SEND;
+    const full = lowSince + lowFor;
+    // A check a moment too early would prove nothing, and cost a fee.
+    const fullAt = readAt >= full ? readAt : full + CLOCK_ERROR;
     return {
       state: 'low',
       until,
       proven: isRunning ? lastReading - lowSince : 0,
-      // As in `nextStep`.
-      checkAt: isRunning ? Math.min(lowSince + lowFor + CLOCK_ERROR, lastReading + Math.floor(maxGap / 2)) : null,
-      deadline: isRunning ? lastReading + maxGap : null,
-      canFinish: paidAt < Math.min(until, expiry),
+      checkAt: isRunning ? Math.min(fullAt, lastReading + Math.floor(maxGap / 2)) : null,
+      deadline: isRunning ? Math.min(lastReading + maxGap, end) : null,
+      // Starting a timer takes two more transactions. One that runs is worth following to the last second.
+      canFinish: isRunning ? Math.max(time, fullAt) < end : time + lowFor + 2 * TO_SEND < end,
       nextAt,
       again: isInTime(nextAt),
     };

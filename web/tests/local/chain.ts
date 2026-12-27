@@ -204,7 +204,7 @@ export async function finishClosing(id: number) {
 
 /** From the end of joining until cover runs. */
 export async function startCover(id: number) {
-  await passTime(await timeLeft(id));
+  await passTime(Math.max(0, await timeLeft(id)));
   await send('closeJoining', id);
   await finishClosing(id);
 }

@@ -1,6 +1,6 @@
 // The one thing that moves a round forward now, by the same rules as `nextAction` in the repository's
 // scripts/keeper.ts, which does this by itself while it runs. Anyone may do it in its place.
-import { priceAt } from './drop';
+import { dropOf, priceAt } from './drop';
 import { CLOCK_ERROR, MAX_AHEAD, Phase, type PriceSource, type Round, TO_SEND } from './roundStatus';
 
 export const PUBLIC_KINDS = ['close', 'finish', 'observe', 'settle', 'cancel'] as const;
@@ -25,6 +25,9 @@ export function nextStep(round: Round, now: number): PublicKind | null {
       return 'settle';
     case Phase.Active: {
       if (readAt >= expiry) return 'settle';
+      // Where anyone can lower the price, a check is worth its fee only during a drop that can open the payout.
+      const drop = dropOf(round, now);
+      if (drop) return drop.state === 'low' && drop.canFinish && now >= (drop.checkAt ?? 0) ? 'observe' : null;
       const time = Math.max(now, readAt);
       return time + TO_SEND < expiry && isReadingDue(round, time) ? 'observe' : null;
     }

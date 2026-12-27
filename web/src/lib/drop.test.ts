@@ -114,21 +114,48 @@ test('a drop with too little time left says so', () => {
   // Without a timer: a check, the 120 seconds, and another check.
   expect(dropOf(round(T, until), until - 181)).toMatchObject({ canFinish: true });
   expect(dropOf(round(T, until), until - 180)).toMatchObject({ canFinish: false, again: true });
-  // With one that is nearly done, a single check is enough.
-  const running = { lowSince: until - 160, lastReading: until - 90 };
-  expect(dropOf(round(until - 90, until, running), until - 31)).toMatchObject({ canFinish: true });
-  expect(dropOf(round(until - 90, until, running), until - 30)).toMatchObject({ canFinish: false });
   // The end of the round counts like the end of the drop.
   const expiry = T + 300;
   expect(dropOf(round(T, until, { expiry }), T + 119)).toMatchObject({ canFinish: true, again: false });
   expect(dropOf(round(T, until, { expiry }), T + 120)).toMatchObject({ canFinish: false, again: false });
 });
 
+test('the check that opens the payout is offered for as long as the price is low', () => {
+  const at = (time: number, lowSince: number, lastReading: number, part: Partial<Round> = {}) => {
+    const one = round(lastReading, until, { lowSince, lastReading, ...part });
+    return { drop: dropOf(one, time), step: nextStep(one, time) };
+  };
+  const canFinish = { state: 'low', canFinish: true };
+  // First check 178 seconds before the end, another 78 seconds later.
+  const [first, second] = [until - 178, until - 100];
+  expect(at(until - 54, first, second)).toMatchObject({ drop: canFinish, step: null });
+  for (const time of [until - 53, until - 30, until - 1]) {
+    expect(at(time, first, second)).toMatchObject({ drop: { ...canFinish, deadline: until }, step: 'observe' });
+  }
+  expect(at(until, first, second)).toMatchObject({ drop: { state: 'rest' }, step: null });
+
+  // First check 153 seconds before the end, another 75 seconds later.
+  const [third, fourth] = [until - 153, until - 78];
+  for (const time of [until - 31, until - 30, until - 29]) {
+    expect(at(time, third, fourth)).toMatchObject({ drop: canFinish, step: null });
+  }
+  for (const time of [until - 28, until - 1]) {
+    expect(at(time, third, fourth)).toMatchObject({ drop: canFinish, step: 'observe' });
+  }
+  // The same up to the end of the round.
+  const expiry = until - 100;
+  const near = [expiry - 140, expiry - 60, { expiry }] as const;
+  expect(at(expiry - 1, ...near)).toMatchObject({ drop: { ...canFinish, deadline: expiry }, step: 'observe' });
+  // A timer that cannot be complete before the price is back.
+  expect(at(until - 60, until - 126, until - 80)).toMatchObject({ drop: canFinish });
+  expect(at(until - 60, until - 125, until - 80)).toMatchObject({ drop: { canFinish: false }, step: null });
+});
+
 test('price checks are due by the price at that moment, not by the one last read', () => {
-  // Read before the drop ended. The timer has nothing more to gain from a check right after it.
-  const before = round(until - 5, until, { lowSince: until - 20, lastReading: until - 5 });
-  expect(nextStep(before, until - 1)).toBeNull();
-  expect(nextStep(before, until)).toBe('observe');
+  // At the normal price, a check would prove nothing.
+  const before = round(until - 5, until, { lowSince: until - 130, lastReading: until - 60 });
+  expect(nextStep(before, until - 1)).toBe('observe');
+  expect(nextStep(before, until)).toBeNull();
   // The last check waits until the chain has surely got there: the page's clock may be 5 seconds ahead.
   const last = round(T + 70, until, { lowSince: T, lastReading: T + 90, maxGap: 110 });
   expect(nextStep(last, T + 124)).toBeNull();

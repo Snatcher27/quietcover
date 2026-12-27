@@ -13,6 +13,7 @@ import {
   openVisitorRound,
   passTime,
   prepare,
+  send,
   startCover,
   timeLeft,
 } from './local/chain.ts';
@@ -97,7 +98,7 @@ test('a visitor who comes alone joins as the seventh, opens the payout, and coll
 
   await passTime(60);
   await page.reload();
-  await expect(card(page, id)).toContainText(/Check the price now, within \d+ seconds\./);
+  await expect(card(page, id)).toContainText(/Check the price now\. Your transaction must arrive within \d+ seconds\./);
   await button(page, 'Check the price').click();
   await expect(card(page, id)).toContainText(/Shown low for 1 minute( \d+ seconds?)? of the 2 minutes needed\./);
   await passTime(65);
@@ -140,6 +141,55 @@ test('a drop by someone else is shown to all, with the time left, and none is of
   await page.reload();
   await expect(card(page, id)).toContainText('This lowers the demo price');
 });
+
+test('the check that opens the payout is there until the drop ends', async ({ page }) => {
+  const id = await running();
+  await drop();
+  await passTime(DROP_SECONDS - 153);
+  await send('observe', id);
+  await passTime(70);
+  await send('observe', id);
+  await passTime(60);
+  await addWallet(page, await newAccount());
+  await page.goto('/');
+  // About 20 seconds are left, and the price has been low for longer than it takes.
+  await expect(card(page, id)).toContainText(/Your transaction must arrive within \d+ seconds\./);
+  await expect(card(page, id)).toContainText('After that, this drop can no longer open the payout.');
+  await button(page, 'Check the price').click();
+  await expect(card(page, id)).toContainText('Payout triggered');
+});
+
+test('with two rounds under way, the focus stays with the one that was acted on', async ({ page }) => {
+  const ids = [await openVisitorRound(), await openVisitorRound()];
+  for (const id of ids) await fillRound(id);
+  for (const id of ids.reverse()) await startCover(id);
+  await addWallet(page, await newAccount());
+  await page.goto('/');
+  await expect(button(page, 'Drop the demo price')).toHaveCount(2);
+  const [upper, lower] = [page.getByRole('article').nth(0), page.getByRole('article').nth(1)];
+  await lower.getByRole('button', { name: 'Drop the demo price' }).click();
+  await expect(upper).toContainText('The demo price is $0.90');
+  await expect(lower.getByText(/^The demo price is \$0\.90/)).toBeFocused();
+  await lower.getByRole('button', { name: 'Check the price' }).click();
+  await expect(lower.getByText('Stay on this page. The button appears below.')).toBeFocused();
+});
+
+for (const connected of [true, false]) {
+  const who = connected ? 'a reader with a wallet' : 'a reader without a wallet';
+  test(`what a stranger does with the price leaves ${who} where they are`, async ({ page }) => {
+    const id = await running();
+    if (connected) await addWallet(page, await newAccount());
+    await page.goto('/');
+    await expect(card(page, id)).toContainText('This lowers the demo price');
+    const place = () => page.evaluate(() => [scrollY, document.activeElement === document.body]);
+    await drop();
+    await expect(card(page, id)).toContainText('The demo price is $0.90', { timeout: 20_000 });
+    expect(await place()).toEqual([0, true]);
+    await send('observe', id);
+    await expect(card(page, id)).toContainText('Next check in', { timeout: 20_000 });
+    expect(await place()).toEqual([0, true]);
+  });
+}
 
 test('two people dropping at once ends calmly, before sending and after', async ({ page }) => {
   const id = await running();
