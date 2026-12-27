@@ -204,15 +204,17 @@ without the key can compute them. Money is wrapped in fixed sums, as wrapping is
 
 **Further rounds.** `node scripts/deploy.ts chainlink-round <joining days> <term days>` opens another round on the
 Chainlink price with the live round's other terms, and lists it under `chainlinkRounds` in the deployment file. The
-site reads rounds from the contract, so it shows each of them, newest first and before the demo rounds.
+site reads rounds from the contract and groups them: joining now, under way and finished. Inside a group, rounds on the
+real price come before demo rounds, and newer before older. "Finished" shows 3, and the rest behind a button. A further
+round with the same term is not opened while the last one is still open to join, so a repeated run opens no second one.
 `node scripts/visitor.ts join <round> [--investor-first]` puts the same six test wallets into any open round whose
 terms fit them: a rate of at most 2%, amounts from 100 to 10,000 tokens allowed, and places for those not yet in.
 
 The contract needs no reading while the price is above the trigger: settling at expiry needs only the time. A reading
 is needed when the price is low, to start the timer, keep it running and trigger. The keeper does not wait for that:
 while it runs, it reads every half of the allowed gap, which is 24 readings a day and about 0.00013 tBNB at 0.1 gwei
-in a Chainlink round. `keeper.ts once` reads each active round at most once. Without a keeper, anyone can read on the
-site, but a fall of the price that nobody reads pays nothing.
+in a Chainlink round. `keeper.ts once` reads each active Chainlink round about once. Without a keeper, anyone can
+read on the site, but a fall of the price that nobody reads pays nothing.
 
 A wallet's permission for the contract to move its test money lasts 30 days from when the scripts give it, and is
 needed only to join. The scripts give it again once it has run out. Settling and collecting have no deadline.

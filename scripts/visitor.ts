@@ -97,9 +97,13 @@ export function visitorAmounts(secret: Hex, chainId: number, cover: Address, id:
 function setUp(options: VisitorOptions) {
   const { sender, publicClient, account, deployment, log, keysFile, secret } = options;
   const { quietCover: cover, token, underlying, publicDemoFeed } = deployment;
-  if (!publicDemoFeed) throw new Error('The deployment has no public demo feed: run node scripts/deploy.ts first');
   /** As the contract returns addresses, however the file writes it. */
-  const source = getAddress(publicDemoFeed);
+  const source = publicDemoFeed && getAddress(publicDemoFeed);
+  /** The feed of visitor rounds, which joining any other round does without. */
+  const demoSource = () => {
+    if (!source) throw new Error('The deployment has no public demo feed: run node scripts/deploy.ts first');
+    return source;
+  };
   const join = options.join ?? JOIN;
   const term = options.term ?? TERM;
   const daily = options.daily ?? DAILY;
@@ -203,7 +207,7 @@ function setUp(options: VisitorOptions) {
     // Money and approvals first: joining has a deadline once the round exists.
     await fund(seats());
     const plan = { ...DEMO, join, term, maxParticipants: PLACES };
-    const id = await createRound(context, cover, source, plan, `create ${idKey(n)}`);
+    const id = await createRound(context, cover, demoSource(), plan, `create ${idKey(n)}`);
     sender.note(openedKey, JSON.stringify([...opened, now]));
     sender.note(idKey(n), String(id));
     // An earlier run may have created it and stopped, long enough ago that joining has closed.
@@ -283,7 +287,17 @@ function setUp(options: VisitorOptions) {
       const first = participants.findIndex(({ role }) => role === 'investor');
       participants = [participants[first], ...participants.filter((_, i) => i !== first)];
     }
-    await wallets.joinRound(id, participants, { fund });
+    // Money and encryption take a while, so whether our investor is first is looked at again after them.
+    const [investor] = participants;
+    const beforeSend =
+      investorFirst && waiting === SEATS
+        ? async (who: Participant) => {
+            if (who === investor && (await readRound(context, id)).participants > 0) {
+              log(`somebody joined ${name} first, so our investor's is not its first join; going on`);
+            }
+          }
+        : undefined;
+    await wallets.joinRound(id, participants, { fund, beforeSend });
     if ((await wallets.missing(id, participants)).length > 0) {
       throw new Error(`${name} closed before all of our wallets had joined`);
     }
@@ -291,12 +305,13 @@ function setUp(options: VisitorOptions) {
     log(`${name} now has ${String(after.participants)} of ${String(after.maxParticipants)} places taken`);
   }
 
-  return { context, finishPending, createAndFill, openRounds, joinExisting };
+  return { context, demoSource, finishPending, createAndFill, openRounds, joinExisting };
 }
 
 /** Finishes the visitor round left unfinished, or else opens a new one. Returns its id. */
 export async function visitorRound(options: VisitorOptions): Promise<number> {
-  const { finishPending, createAndFill } = setUp(options);
+  const { demoSource, finishPending, createAndFill } = setUp(options);
+  demoSource();
   return (await finishPending()) ?? createAndFill();
 }
 
@@ -310,7 +325,8 @@ export async function joinOpenRound(options: VisitorOptions & { id: bigint; inve
  * open. A round that cannot be served does not stop the new one, but is reported at the end.
  */
 export async function maintain(options: VisitorOptions & { wanted: number }): Promise<void> {
-  const { context, finishPending, createAndFill, openRounds } = setUp(options);
+  const { context, demoSource, finishPending, createAndFill, openRounds } = setUp(options);
+  demoSource();
   let failure: unknown;
   await keepOnce(context).catch((error: unknown) => {
     if (error instanceof SpendCapError) throw error;

@@ -311,15 +311,31 @@ export async function createChainlinkRound(
   }
   const file = requireDeployment(path);
   const { quietCover, chainlinkSource, liveRound, chainlinkRounds = [] } = file;
-  const [live] = await context.sender.read((at) =>
-    context.publicClient.readContract({
-      address: quietCover,
-      abi: artifact('QuietCover').abi,
-      functionName: 'getRound',
-      args: [BigInt(liveRound)],
-      ...at,
-    }),
-  );
+  /** A round's terms and phase, as of no earlier than the last receipt. */
+  const round = (id: number) =>
+    context.sender.read((at) =>
+      context.publicClient.readContract({
+        address: quietCover,
+        abi: artifact('QuietCover').abi,
+        functionName: 'getRound',
+        args: [BigInt(id)],
+        ...at,
+      }),
+    );
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+  // Run again, as after an error, this must not open the same round twice.
+  const last = chainlinkRounds.at(-1);
+  if (last !== undefined) {
+    const [terms, phase] = await round(last);
+    if (phase === 0 && (await chainNow(context)) < terms.cutoff && terms.expiry - terms.cutoff === termDays * 86_400) {
+      throw new Error(
+        `round ${String(last)}, with the same term, is still open to join until ${iso(terms.cutoff)}: ` +
+          'no second one is opened (give another term to open one anyway)',
+      );
+    }
+  }
+  const [live] = await round(liveRound);
   const [maxAge] = live.maxAges;
   await checkSource(context, chainlinkSource, maxAge, 'The Chainlink price');
   const cutoff = (await chainNow(context)) + joinDays * 86_400;
@@ -328,6 +344,14 @@ export async function createChainlinkRound(
   const name = `create chainlink round ${String(chainlinkRounds.length)} of ${quietCover}`;
   const id = await sendRound(context, quietCover, terms, name);
   await writeCommittedJson(path, { ...file, chainlinkRounds: [...chainlinkRounds, id] });
+  // The round is open and recorded, so failing to read it back must not fail the run.
+  try {
+    // A run that finishes what a stopped one began gets that one's times, not those just asked for.
+    const [made] = await round(id);
+    context.log(`round ${String(id)}: joining until ${iso(made.cutoff)}, cover until ${iso(made.expiry)}`);
+  } catch (error) {
+    context.log(`round ${String(id)} is open and recorded, but could not be read back: ${describe(error)}`);
+  }
   return id;
 }
 
@@ -357,16 +381,7 @@ if (import.meta.main) {
         throw new Error('usage: node scripts/deploy.ts chainlink-round <joining days> <term days>');
       }
       await context.sender.recover();
-      const id = await createChainlinkRound(context, path, Number(value), Number(days));
-      const [terms] = await context.publicClient.readContract({
-        address: requireDeployment(path).quietCover,
-        abi: artifact('QuietCover').abi,
-        functionName: 'getRound',
-        args: [BigInt(id)],
-      });
-      // A run that finishes what a stopped one began gets that one's times, not those just asked for.
-      const at = (seconds: number) => new Date(seconds * 1000).toISOString();
-      context.log(`round ${String(id)}: joining until ${at(terms.cutoff)}, cover until ${at(terms.expiry)}`);
+      await createChainlinkRound(context, path, Number(value), Number(days));
     } else if (command === 'demo-price') {
       if (!/^\d+(\.\d{1,8})?$/.test(value)) throw new Error('usage: node scripts/deploy.ts demo-price <price>');
       await context.sender.recover();

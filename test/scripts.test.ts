@@ -99,6 +99,33 @@ void describe('scripts', async function () {
       assert.equal(await transactions(account.address), sent);
     });
 
+    void it('succeeds on a node that serves old state once, and a run repeated opens no second round', async () => {
+      const made = await setup();
+      const first = await deploy(made.context('deploy.json'), made.options);
+      const client = laggingClient();
+      const sender = createSender({
+        publicClient: client,
+        chainId: CHAIN,
+        cap: parseEther('5'),
+        journalPath: join(made.folder, 'deploy.json'),
+      });
+      const context = { ...made.context('deploy.json'), publicClient: client, sender };
+      const open = (joining: number, term: number) => createChainlinkRound(context, made.options.path, joining, term);
+
+      assert.equal(await open(3, 30), 2);
+      assert.match(made.lines.join('\n'), /round 2: joining until 2\d{3}-.*Z, cover until 2\d{3}-.*Z/);
+
+      const sent = await transactions(made.account.address);
+      await assert.rejects(open(3, 30), /round 2.*same term.*still open.*no second one/);
+      assert.equal(await transactions(made.account.address), sent);
+      assert.deepEqual(readDeployment(made.options.path), { ...first, chainlinkRounds: [2] });
+
+      // Once joining has closed, the same may be opened again.
+      await increaseTime(3 * 86_400);
+      await made.chainlink.write.set([99_920_000n, BigInt(await chainTime())]);
+      assert.equal(await open(3, 30), 3);
+    });
+
     void it('opens no further Chainlink round on a stale price or for a number of days out of range', async () => {
       const { context, options, chainlink, account } = await setup();
       await deploy(context('deploy.json'), options);

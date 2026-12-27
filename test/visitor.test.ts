@@ -454,6 +454,35 @@ void describe('visitor rounds', async function () {
     assert.deepEqual(await amounts(made, 0n), expected(made, 0n));
   });
 
+  void it('says so, and goes on, if somebody joined while the money was seen to', async () => {
+    const made = await prepared();
+    const token = await viem.getContractAt('TestWrapper', made.token.address);
+    let calls = 0;
+    // Encrypting comes after the wallets have their money, and before the first join is sent.
+    const overtaken: typeof zama = {
+      ...zama,
+      encryptJoin: async (...args) => {
+        if (++calls === 1) {
+          await token.write.setOperator([made.cover.address, 2 ** 48 - 1], { account: visitor });
+          await joinRound(made.cover, 0n, visitor, true, UNIT);
+        }
+        return zama.encryptJoin(...args);
+      },
+    };
+
+    await joinOpenRound({ ...made.options({ zama: overtaken }), id: 0n, investorFirst: true });
+    assert.equal((await readRound(made.keeper(), 0n)).participants, 7);
+    assert.match(made.lines.join('\n'), /somebody joined round 0 first, so our investor's is not its first join/);
+  });
+
+  void it('joins a round in a deployment that has no public demo feed', async () => {
+    const made = await prepared();
+    const { publicDemoFeed: _, ...deployment } = made.deployment;
+    await joinOpenRound({ ...made.options({ deployment }), id: 0n });
+    assert.equal((await readRound(made.keeper(), 0n)).participants, 6);
+    await assert.rejects(visitorRound(made.options({ deployment })), /no public demo feed/);
+  });
+
   void it('finishes joining that a stopped run left, even with little time left', async () => {
     const made = await prepared();
     const stopped = made.options({ zama: failingAt(3) });
