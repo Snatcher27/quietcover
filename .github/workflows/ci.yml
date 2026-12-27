@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.x
+          # package.json needs a recent Node 22, and the runner may hold an older one.
+          check-latest: true
       - run: npm ci
       # The type check and lint need the contract types that compiling generates.
       - run: npm run compile
@@ -43,6 +45,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.x
+          # package.json needs a recent Node 22, and the runner may hold an older one.
+          check-latest: true
       # The local chain of the browser tests is the repository root's Hardhat, with the compiled contracts.
       - run: npm ci && npm run compile
         working-directory: .
