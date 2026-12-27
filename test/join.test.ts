@@ -253,6 +253,20 @@ void describe('QuietCover rounds and joining', async function () {
       );
     });
 
+    void it('blocks the token from closing joining before the last position is counted', async () => {
+      const reentrant = await viem.deployContract('ReentrantClosingToken');
+      const target = await viem.deployContract('QuietCover', [reentrant.address]);
+      await target.write.createRound([{ ...(await roundTerms(source)), closeWhenFull: true }]);
+      const users = [alice, bob, carol, ...others].slice(0, 6);
+      for (const [i, user] of users.slice(0, 5).entries()) await join(target, 0n, user, i < 3, UNIT);
+
+      await viem.assertions.revertWithCustomError(
+        join(target, 0n, users[5], false, UNIT),
+        target,
+        'ReentrancyGuardReentrantCall',
+      );
+    });
+
     void it('leaves the same public trace for a buyer, an investor and a failed payment', async () => {
       const [dave] = others;
       await funded(alice, bob, carol);

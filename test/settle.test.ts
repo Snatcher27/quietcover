@@ -287,12 +287,45 @@ void describe('QuietCover settling and collecting', async function () {
         }
         const [stored] = await cover.read.getRound([1n]);
         assert.equal(stored.expiry, terms.expiry);
-        assert.equal(await collectChecked(1n, buyers[0]), triggered ? 500n * UNIT : 0n);
+
         // Capital 10,000 and premium 20, less 1,000 of cover if triggered.
-        const share = await collectChecked(1n, investors[0]);
-        assertPayout(share, [{ ideal: triggered ? 4_510n : 5_010n, base: 5_000n }]);
+        const held = await contractBalance(harness, token, owner);
+        assert.equal(held, 10_020n * UNIT);
+        let total = 0n;
+        for (const [i, asked] of [500n, 300n, 200n].entries()) {
+          const payout = await collectChecked(1n, buyers[i]);
+          assert.equal(payout, triggered ? asked * UNIT : 0n);
+          total += payout;
+        }
+        const invested = triggered ? [4_510n, 2_706n, 1_804n] : [5_010n, 3_006n, 2_004n];
+        for (const [i, base] of [5_000n, 3_000n, 2_000n].entries()) {
+          const payout = await collectChecked(1n, investors[i]);
+          assertPayout(payout, [{ ideal: invested[i], base }]);
+          total += payout;
+        }
+        assert.ok(total <= held, `paid out ${String(total)} of ${String(held)}`);
+        assert.equal(await contractBalance(harness, token, owner), held - total);
       });
     }
+
+    void it('returns what each participant paid when a round closed early is never finished', async () => {
+      const terms = { ...(await roundTerms(feed.address)), maxParticipants: 6, closeWhenFull: true };
+      await cover.write.createRound([terms]);
+      await fill(1n);
+      await cover.write.closeJoining([1n]);
+      assert.ok((await chainTime()) < terms.cutoff);
+
+      // The 7 days still count from the expiry, not from the early closing.
+      await setNextBlockTime(terms.expiry + WEEK - 1);
+      await viem.assertions.revertWithCustomError(cover.write.cancelStuck([1n]), cover, 'TooEarly');
+      await setNextBlockTime(terms.expiry + WEEK);
+      await cover.write.cancelStuck([1n]);
+      assert.equal(await phase(1n), CANCELLED);
+
+      const expected = [10n, 6n, 4n, 5_000n, 3_000n, 2_000n].map((amount) => amount * UNIT);
+      for (const [i, user] of everyone.entries()) assert.equal(await collectChecked(1n, user), expected[i]);
+      assert.equal(await contractBalance(harness, token, owner), 0n);
+    });
 
     for (const triggered of [true, false]) {
       void it(`pays a position with nothing paid zero, triggered = ${String(triggered)}`, async () => {

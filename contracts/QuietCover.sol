@@ -226,7 +226,9 @@ contract QuietCover is ZamaMultiChainConfig, Ownable, ReentrancyGuardTransient {
     /// @notice Ends joining, from the cutoff onward, or as soon as a round with `closeWhenFull` is
     /// full. Anyone may call it. It asks for the yes/no "are there enough of both sides" to be made
     /// public, and works out how much of the cover asked can be filled. The expiry does not move.
-    function closeJoining(uint256 id) external exists(id) {
+    /// @dev Not during a join: that has taken its place but is not in the totals until the token has
+    /// been paid.
+    function closeJoining(uint256 id) external nonReentrant exists(id) {
         Round storage round = _rounds[id];
         if (round.phase != Phase.Joining) revert WrongPhase();
         bool early = round.terms.closeWhenFull && round.participants == round.terms.maxParticipants;

@@ -145,7 +145,8 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on `PublicDemoFeed`,
   including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds
   on the owner's `DemoPriceFeed`. While a drop lasts, nobody can join a round on `PublicDemoFeed`, so by dropping the
-  price again and again a stranger can keep people out of demo rounds for 10 of every 12 minutes.
+  price again and again a stranger can keep people out of demo rounds for 10 of every 12 minutes. One drop lasts as
+  long as the 10 minutes of joining in a standard demo round, so it can block all of them.
 - The 6 pre-joined wallets of a visitor round are ours, so the round shows how the product works, not that
   strangers are in it.
 - **In a small round a lone visitor's cover can often be seen through.** A stranger who also joins and reads their
@@ -181,8 +182,10 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - A stale or broken source stops joining as well as readings.
 - In a round that may close when full, cover can last longer than the time from cutoff to expiry, by up to the whole
   joining time, and investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of
-  them can fill such a round for the network fees and start its cover early. Rounds without that term always start
-  their cover after the cutoff.
+  them can fill such a round for the network fees and start its cover early. When one place is free, a single unpaid
+  wallet is enough, and it shuts out the visitor the place was meant for. If fewer than 3 on either side have paid,
+  filling the round gets it cancelled at once, with refunds. Rounds without that term always start their cover after
+  the cutoff.
 
 ## Parts
 
