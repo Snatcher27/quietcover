@@ -1,6 +1,7 @@
 name: Rounds
 
 # Keeps demo rounds open and serves every round (scripts/runner.ts). Secret: RUNNER_SEED.
+# Only people with write access to the repository can start it by hand, give-back included.
 on:
   schedule:
     # Every 2 hours, to fit a private repository's free minutes. Public repository: '*/10 * * * *'.
@@ -8,10 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: 'addresses: show the runner wallets. run: one pass now.'
+        description: 'addresses: show the runner wallets. run: one pass now. give-back: return the contract.'
         type: choice
-        options: [addresses, run]
+        options: [addresses, run, give-back]
         default: addresses
+      to:
+        description: 'give-back only: the address to give the contract to'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -50,12 +55,14 @@ jobs:
       - name: Keep the rounds going
         env:
           RUNNER_SEED: ${{ secrets.RUNNER_SEED }}
-          # In BNB: over the journal's life, and in one day. The wallet's balance limits both.
-          MAX_SPEND_BNB: '0.3'
+          TO: ${{ inputs.to }}
+          # In BNB: over the journal's life, which lasts past 28 February at 5 visitor rounds a day,
+          # and in one day. What the wallet holds is the real limit.
+          MAX_SPEND_BNB: '1'
           DAILY_SPEND_BNB: '0.02'
-        run: node scripts/runner.ts "$COMMAND"
+        run: node scripts/runner.ts "$COMMAND" "$TO"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && env.COMMAND == 'run'
+        if: always() && env.COMMAND != 'addresses'
         with:
           path: ${{ runner.temp }}/quietcover-journal
           key: rounds-journal-${{ github.run_id }}-${{ github.run_attempt }}

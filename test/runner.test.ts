@@ -1,15 +1,28 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, rmSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { parseEther, type Address, type PublicClient } from 'viem';
+import { getAddress, parseEther, zeroAddress, type Address, type PublicClient } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
-import { createSender } from '../scripts/chain.ts';
-import { deploy } from '../scripts/deploy.ts';
+import { createSender, readJson } from '../scripts/chain.ts';
+import { deploy, type Deployment } from '../scripts/deploy.ts';
 import { PHASE, readRound } from '../scripts/keeper.ts';
-import { addressesOf, checkSeed, handOver, runnerKeys, runRounds, spendingCap, writeKeys } from '../scripts/runner.ts';
+import {
+  addressesOf,
+  checkSeed,
+  confirmationCode,
+  giveBack,
+  handOver,
+  runnerKeys,
+  runRounds,
+  spendingCap,
+  withKeys,
+  writeKeys,
+} from '../scripts/runner.ts';
 import { maintain, visitorAmounts, type VisitorOptions } from '../scripts/visitor.ts';
 import { increaseTime, join as joinRound, UNIT, viem, zama } from './helpers.js';
 import { CHAIN, localChain } from './local.js';
@@ -35,17 +48,43 @@ void describe('the runner on GitHub Actions', async function () {
     assert.equal(checkSeed(`  ${SEED}\n`), SEED);
   });
 
+  void it('refuses a seed made of runs along the keyboard, alphabet or digits, or of a block twice', () => {
+    const block = 'kq3v9Zr1tUaXw7Lm2Np5Sd8Fg0Hj4C';
+    const guessable = [
+      'qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGH',
+      'abcdefghijklmnopqrstuvwxyz0123456789ABCD',
+      '9876543210zyxwvutsrqponmlkjihgfedcba!@#$%^&*()',
+      '1qaz2wsx3edc4rfv5tgb6yhn7ujm!QAZ@WSX#EDC$RFV',
+      `${block}${block}`,
+      `${block.slice(0, 20)}-x-${block.slice(0, 20)}`,
+    ];
+    for (const seed of guessable) {
+      assert.throws(
+        () => checkSeed(seed),
+        (error: Error) => error.message.includes('RUNNER_SEED') && !error.message.includes(seed.slice(0, 8)),
+        seed,
+      );
+    }
+    // What a password manager makes is taken, every time.
+    for (let i = 0; i < 1000; i++) checkSeed(randomBytes(45).toString('base64'));
+  });
+
   void it('derives an owner and seven wallets from the seed, and shows seven addresses only', () => {
     const keys = runnerKeys(SEED);
     assert.deepEqual(runnerKeys(SEED), keys);
     assert.equal(new Set([keys.owner, ...keys.wallets]).size, 8);
     assert.ok(!runnerKeys(`${SEED}x`).wallets.includes(keys.wallets[0]));
+    // Slow on purpose, through scrypt: a guess costs far more than one HMAC.
+    const before = performance.now();
+    runnerKeys(SEED);
+    assert.ok(performance.now() - before > 200);
 
     const lines = addressesOf(keys);
     const address = (key: `0x${string}`) => privateKeyToAccount(key).address;
     assert.equal(lines.length, 7);
-    for (const [i, key] of [keys.owner, ...keys.wallets.slice(0, 6)].entries()) {
-      assert.ok(lines[i].endsWith(address(key)));
+    assert.ok(lines[0].includes(`${address(keys.owner)} (hand-over code ${confirmationCode(address(keys.owner))})`));
+    for (const [i, key] of keys.wallets.slice(0, 6).entries()) {
+      assert.ok(lines[i + 1].endsWith(address(key)));
     }
     const text = lines.join('\n');
     for (const key of [keys.owner, ...keys.wallets]) assert.ok(!text.includes(key.slice(2)));
@@ -70,6 +109,36 @@ void describe('the runner on GitHub Actions', async function () {
     assert.equal(cap(57n, 50n), 60n);
     assert.equal(cap(95n, 95n), 100n);
   });
+
+  void it('removes the keys file when the run ends, also after an error', async () => {
+    const path = join((await localChain()).folder, 'keys', 'keys.json');
+    const keys = runnerKeys(SEED);
+    const there = await withKeys(path, keys, () => Promise.resolve(existsSync(path)));
+    assert.ok(there);
+    assert.ok(!existsSync(path));
+    await assert.rejects(
+      withKeys(path, keys, () => Promise.reject(new Error('stopped'))),
+      /stopped/,
+    );
+    assert.ok(!existsSync(path));
+  });
+
+  /** Addresses that may never be given the contract, and why each is refused. */
+  function refused(deployment: Deployment, ...also: Address[]): [string, RegExp][] {
+    const rehearsal = readJson(fileURLToPath(new URL('../docs/rehearsal.json', import.meta.url))) as {
+      rounds: { participants: { address: Address }[] }[];
+    };
+    const known = rehearsal.rounds[0].participants[0].address;
+    return [
+      ['', /checksum/],
+      [known.toLowerCase(), /checksum/],
+      [zeroAddress, /refused/],
+      [known, /refused/],
+      [getAddress(deployment.quietCover), /refused/],
+      [getAddress(deployment.token), /has code/],
+      ...also.map((address): [string, RegExp] => [address, /refused/]),
+    ];
+  }
 
   /** A deployment with three rounds filled by the deployer's wallets, and a runner with nothing. */
   async function prepared() {
@@ -107,6 +176,7 @@ void describe('the runner on GitHub Actions', async function () {
     const phase = async (id: bigint) => (await readRound(reader(), id)).phase;
     return {
       ...made,
+      deployer: made.account,
       deployment,
       keys,
       account,
@@ -190,6 +260,46 @@ void describe('the runner on GitHub Actions', async function () {
     assert.match(made.lines.join('\n'), /::warning::1 visitor rounds in the last 24 hours/);
   });
 
+  void it('fails, once it has owned the contract, if it loses the contract or all its money', async () => {
+    const made = await prepared();
+    await made.own();
+    await made.fund();
+    await runRounds(made.options());
+    await made.fund(0n);
+    await assert.rejects(runRounds(made.options()), /has no money left/);
+
+    await made.fund();
+    const taker = wallets[0].account.address;
+    await testClient.impersonateAccount({ address: made.account.address });
+    await made.cover.write.transferOwnership([taker], { account: made.account.address });
+    await testClient.stopImpersonatingAccount({ address: made.account.address });
+    await assert.rejects(runRounds(made.options()), /no longer owns/);
+  });
+
+  void it('gives the contract back, and takes it again if handed over again', async () => {
+    const made = await prepared();
+    await made.own();
+    await made.fund();
+    await runRounds(made.options());
+    const deployer = getAddress(made.deployer.address);
+    const own = made.keys.wallets.map((key) => privateKeyToAccount(key).address);
+    const back = (to: string) => giveBack(made.options(), made.deployment, to, own);
+
+    for (const [to, why] of refused(made.deployment, own[0], made.account.address)) {
+      await assert.rejects(back(to), why, to);
+    }
+    await back(deployer);
+    assert.equal(getAddress(await made.cover.read.owner()), deployer);
+    // Given back on purpose, so the schedule is quiet again and does not fail.
+    await runRounds(made.options());
+    assert.match(made.lines.at(-1) ?? '', /nothing to do/);
+    await assert.rejects(back(deployer), /does not own/);
+    await made.own();
+    await runRounds(made.options());
+    await back(deployer);
+    assert.equal(getAddress(await made.cover.read.owner()), deployer);
+  });
+
   void it('goes on serving, and fails, when the balance cannot open another round', async () => {
     const made = await prepared();
     await made.own();
@@ -207,14 +317,22 @@ void describe('the runner on GitHub Actions', async function () {
     const made = await localChain();
     const deployment = await deploy(made.context('deploy.json'), made.options);
     const runner = privateKeyToAccount(runnerKeys(`${SEED}-hand-over`).owner).address;
-    const run = () => handOver(made.context('deploy.json'), deployment, runner, parseEther('0.1'));
+    const run = (to: string = runner, code = confirmationCode(runner)) =>
+      handOver(made.context('deploy.json'), deployment, to, parseEther('0.1'), code);
+
+    const before = await transactions(made.account.address);
+    for (const [to, why] of refused(deployment)) await assert.rejects(run(to, confirmationCode(to)), why, to);
+    // Another address than the one the run printed.
+    await assert.rejects(run(getAddress(stranger)), /code/);
+    await assert.rejects(run(runner, ''), /code/);
+    assert.equal(await transactions(made.account.address), before);
 
     await run();
     const sent = await transactions(made.account.address);
     await run();
     assert.equal(await transactions(made.account.address), sent);
     const cover = await viem.getContractAt('QuietCover', deployment.quietCover);
-    assert.equal((await cover.read.owner()).toLowerCase(), runner.toLowerCase());
+    assert.equal(getAddress(await cover.read.owner()), runner);
     assert.equal(await publicClient.getBalance({ address: runner }), parseEther('0.1'));
   });
 
@@ -224,6 +342,9 @@ void describe('the runner on GitHub Actions', async function () {
     assert.ok(!workflow.includes('pull_request'));
     assert.ok(!workflow.includes('push:'));
     assert.match(workflow, /contents: read/);
+    // The address to give the contract to is typed by hand: it reaches the script as data only.
+    assert.match(workflow, /TO: \$\{\{ inputs\.to \}\}/);
+    assert.ok(!/run:.*inputs/.test(workflow));
     assert.match(workflow, /cancel-in-progress: false/);
     assert.match(workflow, /github\.repository == 'Snatcher27\/quietcover' && github\.ref == 'refs\/heads\/main'/);
     // Every action by its commit, and only the journal is kept: the keys are written elsewhere.
