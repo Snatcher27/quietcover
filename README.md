@@ -4,12 +4,12 @@ Cover against a stablecoin losing its value. The blockchain shows that you joine
 sold it, or for how much. It runs on BNB Smart Chain testnet with free test money, on
 [Zama's FHEVM](https://docs.zama.org/protocol).
 
-**[Live demo](LIVE_DEMO_URL)** · **[Video](VIDEO_URL)** · [Contracts](#contracts) ·
+**[Live demo](https://quietcover.snatcher.workers.dev)** · **[Video](VIDEO_URL)** · [Contracts](#contracts) ·
 [Test run on BNB testnet](docs/measurements.md) · [Design](docs/design.md)
 
-![The public view page of round 2. On the left, what the world sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, side and amounts are marked as sealed.](docs/images/public-view.png)
+![The public view page of round 1. On the left, what the world sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, side and amounts are marked as sealed.](docs/images/public-view.png)
 
-_The site showing round 2, read from BNB testnet without a wallet. The wallet is one of our own test wallets. Its amounts
+_The site showing round 1, read from BNB testnet without a wallet. The wallet is one of our own test wallets. Its amounts
 appear only as references to encrypted numbers._
 
 ## Who it is for
@@ -23,23 +23,23 @@ nobody has to trust an operator's word that the cover is backed.
 
 ## Try it
 
-| Time            | You need                | What to do                                                                                                                           |
-| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 1 minute        | Nothing                 | Open **Public view** and pick round 2: a finished round as the world sees it.                                                        |
-| About 5 minutes | A wallet, a little tBNB | **Open the payout of a running round.** When the box "Here on your own? Try everything" names one, drop its demo price and check it. |
-| About 8 minutes | A wallet, 0.002 tBNB    | **Go from joining to a payout yourself.** The steps are below.                                                                       |
+| Time            | You need                | What to do                                                                                                                  |
+| --------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 1 minute        | Nothing                 | Open **Public view** and pick round 1: a finished round as the world sees it.                                               |
+| About 5 minutes | A wallet, a little tBNB | **Open the payout of a running round.** When the box "Try the whole thing in a few minutes" names one, drop its demo price. |
+| About 8 minutes | A wallet, 0.002 tBNB    | **Go from joining to a payout yourself.** The steps are below.                                                              |
 
 The box is on the first page and shows only what is possible right now. Without it, no such round is open.
 
-**Public view needs no wallet at all.** To join a round you need **tBNB**, which pays the network fees. The web faucets of
-[QuickNode](https://faucet.quicknode.com/binance-smart-chain/bnb-testnet) and
-[BNB Chain](https://www.bnbchain.org/en/testnet-faucet) both ask for a small mainnet balance in the wallet that claims
-(BNB Chain: 0.002 BNB). BNB Chain also has a Telegram bot, named in
-[its documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/), and
-[its blog](https://www.bnbchain.org/en/blog/bnb-agent-studio-v3-turnkey-joins-as-a-wallet-option) says that the bot needs
-no mainnet balance. On 27 December 2026 the bot, @bnbchain_official_bot, sent us 0.1 tBNB within a minute of a message
-with our address. The terms of the two web faucets come from search results, and we have not claimed from them. The test
-USDC is free, on the site.
+**Public view needs no wallet at all.** To join a round you need **tBNB**, which pays the network fees. The web faucets
+of [QuickNode](https://faucet.quicknode.com/binance-smart-chain/bnb-testnet) and [BNB
+Chain](https://www.bnbchain.org/en/testnet-faucet) both ask for a small mainnet balance in the wallet that claims (BNB
+Chain: 0.002 BNB). BNB Chain also has a Telegram bot, named in [its
+documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/), and [its
+blog](https://www.bnbchain.org/en/blog/bnb-agent-studio-v3-turnkey-joins-as-a-wallet-option) says that the bot needs no
+mainnet balance. On 27 December 2026 the bot, @bnbchain_official_bot, sent us 0.1 tBNB within a minute of a message with
+our address. The terms of the two web faucets come from search results, and we have not claimed from them. The test USDC
+is free, on the site.
 
 **The whole path**, at any hour, with nobody else needed:
 
@@ -47,15 +47,16 @@ USDC is free, on the site.
    last one is yours.
 2. **Join.** Get test USDC, make it private, choose to buy or invest, and enter an amount: five transactions the first
    time. Then open your own position with a signature.
-3. **Close joining**: two transactions. The round is full, so this need not wait. Cover starts if at least 3 buyers and
-   3 investors paid.
+3. **Start cover** by closing joining: two transactions. The round is full, so this need not wait. Cover starts if at
+   least 3 buyers and 3 investors paid.
 4. **Drop the demo price** to $0.90, then check the price when the page asks. After 120 seconds of low prices, usually
    three checks, the payout opens.
 5. **Settle**: one transaction works out the amounts for everyone.
 6. **Collect**: one transaction pays you.
 
 These rounds take joiners for five days, and cover ends a day after that, as the page shows. While anyone's drop lasts,
-10 minutes, nobody can join: wait for it to end. Anyone may take steps 3 to 5, so another visitor may be faster. Our script leaves each step of a full round to you for 10 minutes.
+10 minutes, nobody can join: wait for it to end. Anyone may take steps 3 to 5, so another visitor may be faster. Our
+script leaves each step of a full round to you for 10 minutes.
 
 ## How a round works
 
@@ -76,7 +77,7 @@ flowchart LR
 - **Payout.** If the price stays at or below $0.97 for the whole required time, buyers receive their cover and investors
   share what is left. Otherwise investors get their money back plus the premiums.
 
-In our [test round 2](docs/measurements.md#payouts-test-usdc), three buyers paid 20 in premiums for 1,000 of cover on
+In our [test round 1](docs/measurements.md#payouts-test-usdc), three buyers paid 20 in premiums for 1,000 of cover on
 10,000 of capital. The price fell, the buyers received 1,000, and the investors shared 9,019.78. The missing 0.22 is
 rounding, which stays in the contract.
 
@@ -99,8 +100,8 @@ A wallet that holds some private money, but too little, looks like any other: it
 any is visibly unpaid. The amounts a wallet made private are public, so they limit what it can have paid.
 
 The network fee is public too. Apart from the first wallet to join a round, which pays more, joining cost buyers and
-investors the same gas to within 60 units out of 1.4 million. Joining first cost an investor 1,436,151 and a
-buyer 1,436,175 gas in two later rounds ([figures](docs/measurements.md#does-gas-give-away-a-side)).
+investors the same gas to within 60 units out of 1.4 million. On version 1 of the contract, joining first cost an
+investor 1,436,151 and a buyer 1,436,175 gas ([figures](docs/measurements.md#does-gas-give-away-a-side)).
 
 "Only you" rests on Zama: its operators hold the decryption key in parts, and enough of them acting together could break
 the rule. Private balances are kept by Zama's test token, which Zama can upgrade.
@@ -112,8 +113,9 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 - **Your own result says something about the others.** An investor's return gives a precise ratio of premiums or payouts
   to all capital. With round amounts, that can be enough to estimate the totals. Someone who controls every other wallet
   in a round can estimate yours.
-- **In a demo round we can work out what you did**, because the six other wallets are ours and you are the only
-  unknown: your side for certain (unless you entered only a few tokens), and your amount to within a few tokens if you bought and a few hundred if you invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot.
+- **In a demo round we can work out what you did**, because the six other wallets are ours and you are the only unknown:
+  your side for certain (unless you entered only a few tokens), and your amount to within a few tokens if you bought and
+  a few hundred if you invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot.
 - **Small rounds hide little.** In a larger round, a stranger who also joins can often tell that a lone other person
   bought cover, and roughly how much. In our [simulation](docs/design.md#limits-that-remain) the stranger was over 90%
   sure in 11% of rounds at 1,000 of cover, 64% at 5,000 and 100% at 10,000. More people in a round make this harder.
@@ -143,7 +145,9 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 
 **Use**
 
-- A join that did not pay still takes one of the round's places, so someone could fill a round for the cost of fees. In a demo round one such wallet takes the free place. We keep several rounds open, but open at most 8 a day within a spending cap, so a few unpaid joins can leave up to a day without a free place.
+- A join that did not pay still takes one of the round's places, so someone could fill a round for the cost of fees. In
+  a demo round one such wallet takes the free place. We keep several rounds open, but open at most 8 a day within a
+  spending cap, so a few unpaid joins can leave up to a day without a free place.
 - One entry per address does not mean one per person.
 - Money is locked until the round ends. If closing never completes, anyone can cancel 7 days after the end of cover.
 - Buyers do not have to own USDT.
@@ -155,20 +159,28 @@ BNB Smart Chain testnet, chain 97. All four of ours are verified on Sourcify.
 
 | Contract                                                                                  | Address                                                                                                                      | Source                                                                                        |
 | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| [QuietCover](contracts/QuietCover.sol)                                                    | [0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5](https://testnet.bscscan.com/address/0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5) | [verified](https://sourcify.dev/server/repo-ui/97/0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5) |
+| [QuietCover](contracts/QuietCover.sol)                                                    | [0x57456c29F64E28b628460F5bC9815Ba51b2ed102](https://testnet.bscscan.com/address/0x57456c29F64E28b628460F5bC9815Ba51b2ed102) | [verified](https://sourcify.dev/server/repo-ui/97/0x57456c29F64E28b628460F5bC9815Ba51b2ed102) |
 | [PublicDemoFeed](contracts/prices/PublicDemoFeed.sol), anyone can lower it for 10 minutes | [0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974](https://testnet.bscscan.com/address/0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974) | [verified](https://sourcify.dev/server/repo-ui/97/0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974) |
 | [ChainlinkSource](contracts/prices/ChainlinkSource.sol)                                   | [0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE](https://testnet.bscscan.com/address/0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE) | [verified](https://sourcify.dev/server/repo-ui/97/0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE) |
 | [DemoPriceFeed](contracts/prices/DemoPriceFeed.sol), set by us, for the test run          | [0xF348b33b220E3c003405b800a239A6023Ad0765e](https://testnet.bscscan.com/address/0xF348b33b220E3c003405b800a239A6023Ad0765e) | [verified](https://sourcify.dev/server/repo-ui/97/0xF348b33b220E3c003405b800a239A6023Ad0765e) |
 | cUSDCMock, Zama's private test USDC                                                       | [0xbD875FBC6048461f703691793049Da082CeF9e78](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78) | not ours                                                                                      |
 | Chainlink USDT/USD                                                                        | [0xEca2605f0BCF2BA5966372C99837b1F182d3D620](https://testnet.bscscan.com/address/0xEca2605f0BCF2BA5966372C99837b1F182d3D620) | not ours                                                                                      |
 
-**Evidence.** Seven new wallets went through two full rounds on this contract, one with a payout and one without. Every
-payout was decrypted by its owner and matched a separate calculation. [measurements.md](docs/measurements.md) has the
-results, gas and times, and [rehearsal.json](docs/rehearsal.json) lists all 102 transactions.
+Rounds on this contract, on 28 December 2026: 0 and 3 take the Chainlink price, and round 3 takes joiners until
+11 February 2027. Rounds 4, 5 and 6 are demo rounds with one place free, and our script opens more. Rounds 1 and 2 were
+the test run. Version 1 of the contract, without the join price or the early close, ran at
+[0xFE1c4FcB...](https://testnet.bscscan.com/address/0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5).
 
-On 27 December 2026 a scripted Chromium browser with a new wallet also took the whole path above through the site, in
-round 4 on BNB testnet, from [joining](https://testnet.bscscan.com/tx/0x0812f5353211687648857b9c3cb11fb375a611579eec6287f408b10d4c470389)
-to [collecting](https://testnet.bscscan.com/tx/0x92b6370df972f3c90718d45c49e2186fcaca9a066cd30d259bf4232957c52f9b). It took
+**Evidence.** Seven test wallets went through two full rounds on this contract, one with a payout and one without. Every
+payout was decrypted by its owner and matched a separate calculation. [measurements.md](docs/measurements.md) has the
+results, gas and times, and [rehearsal.json](docs/rehearsal.json) lists all 83 transactions.
+
+<!-- Controller: replace with a run through the site on version 2 once one is made. -->
+
+On 27 December 2026, on version 1 of the contract, a scripted Chromium browser with a new wallet also took a whole demo
+round through the site, from
+[joining](https://testnet.bscscan.com/tx/0x0812f5353211687648857b9c3cb11fb375a611579eec6287f408b10d4c470389) to
+[collecting](https://testnet.bscscan.com/tx/0x92b6370df972f3c90718d45c49e2186fcaca9a066cd30d259bf4232957c52f9b). It took
 13 transactions and 0.0008 tBNB, and under three minutes from closing to collecting. A person will need longer.
 
 ## Run and test

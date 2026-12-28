@@ -167,10 +167,12 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   | buys 100 to 10,000 of cover | always | 3 tokens, 3 tokens |
   | invests 100 to 10,000 | always | 14 tokens, 240 tokens |
 
-  A visitor who invests only 10 tokens can be taken for a buyer in up to 2% of rounds. Amounts of a few tokens hide the side better: at 1 token, buying or investing, we are certain of it in 75% of rounds with a payout and 49% without; for an investment of 5, in 99% and 87%. The figures come from
-  `premium = cover x 2%`, the contract's rounding and our ranges. Nobody outside the round learns this: all 7 places
-  are taken, so no stranger has a return to read. They see the address, the times, and the public amounts the visitor
-  made private or turned back, which bound the amount (the site offers 100, 1,000 and 10,000).
+  A visitor who invests only 10 tokens can be taken for a buyer in up to 2% of rounds. Amounts of a few tokens hide the
+  side better: at 1 token, buying or investing, we are certain of it in 75% of rounds with a payout and 49% without; for
+  an investment of 5, in 99% and 87%. The figures come from `premium = cover x 2%`, the contract's rounding and our
+  ranges. Nobody outside the round learns this: all 7 places are taken, so no stranger has a return to read. They see
+  the address, the times, and the public amounts the visitor made private or turned back, which bound the amount (the
+  site offers 100, 1,000 and 10,000).
 - **In a larger round a stranger can learn much about one other.** Where our six are in a round with 20 places, as in
   our Chainlink rounds, a stranger who also joins and reads their own return learns the ratio of all cover asked to
   all capital. If only one other person joined, they can often tell that this person bought cover, and roughly how
@@ -202,9 +204,12 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - In a round that may close when full, cover can last longer than the time from cutoff to expiry, by up to the whole
   joining time, and investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of
   them can fill such a round for the network fees and start its cover early. When one place is free, as in a visitor
-  round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 3 such rounds open and replace a full one when our script next runs, but it opens at most 8 a day, and none once its spending cap or the wallet runs short. A few unpaid joins can therefore leave up to a day without a free place: after 8 rounds in 24 hours the script opens nothing until the oldest of them is a day old. If fewer than 3 on either side have paid,
-  filling the round gets it cancelled at once, with refunds. Rounds without that term always start their cover after
-  the cutoff.
+  round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 3 such rounds
+  open and replace a full one when our script next runs, but it opens at most 8 a day, and none once its spending cap or
+  the wallet runs short. A few unpaid joins can therefore leave up to a day without a free place: after 8 rounds in 24
+  hours the script opens nothing until the oldest of them is a day old. If fewer than 3 on either side have paid,
+  filling the round gets it cancelled at once, with refunds. Rounds without that term always start their cover after the
+  cutoff.
 
 ## Parts
 
@@ -223,11 +228,10 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - Get test money and wrap it, without leaving the site.
 - Every wait and failure has a plain message: wrong network, rejected signature, decryption delayed.
 
-**Price sources.** The live round uses Chainlink USDT/USD alone. The contract supports up to 3 sources per
-round, and all of them must agree. Pyth was dropped because its data service now needs an API key, so an update
-could not be verified on testnet. Chainlink's feed on testnet publishes about once a day, so a price
-may be up to 26 hours old before readings and joining stop. Demo rounds use a simulated price, labelled as a demo on-chain
-(`isDemo()`):
+**Price sources.** The live round uses Chainlink USDT/USD alone. The contract supports up to 3 sources per round, and
+all of them must agree. Pyth was dropped because its data service now needs an API key, so an update could not be
+verified on testnet. Chainlink's feed on testnet publishes about once a day, so a price may be up to 26 hours old before
+readings and joining stop. Demo rounds use a simulated price, labelled as a demo on-chain (`isDemo()`):
 
 - `PublicDemoFeed`, the only source of new demo rounds. It is $1.00, except for 10 minutes after anyone calls
   `drop()`, when it is $0.90. It has no owner and no way to set any other price. A drop is refused while one is
@@ -244,12 +248,14 @@ ours. Joining stays open for 5 days, and cover ends a day after that: whoever jo
 
 `node scripts/visitor.ts maintain 3`, run from time to time, keeps 3 such rounds with a free place and at least a day
 left to join, so each serves for 4 days or until somebody takes its place. It also serves every other round: it closes,
-finishes and settles, and reads a price only while it is low, or once to clear a running timer when the price is back up, as no other reading changes anything. A full round with a stranger in it is theirs first: the script takes a step there only once it has seen that step waiting for 10 minutes. While the demo price
-is dropped it opens no round and tries again the next time. It opens at most 8 a day.
+finishes and settles, and reads a price only while it is low, or once to clear a running timer when the price is back
+up, as no other reading changes anything. A full round with a stranger in it is theirs first: the script takes a step
+there only once it has seen that step waiting for 10 minutes. While the demo price is dropped it opens no round and
+tries again the next time. It opens at most 8 a day.
 
-A round costs about 0.0015 tBNB at 0.1 gwei to open, fill and see to its end, going by the gas measured for version 1.
-With no visitor that is 24 rounds, about 0.035 tBNB, in 30 days. With 5 visitors a day it is about 150 rounds, 0.15 to
-0.22 tBNB, depending on who closes and settles them.
+Opening and filling a visitor round cost 0.00093 tBNB on BNB testnet (three rounds, 0.0028 tBNB at 0.1 gwei), and
+closing, finishing and settling one is about 0.0005 tBNB more. With no visitor that is 24 rounds, about 0.035 tBNB, in
+30 days. With 5 visitors a day it is about 150 rounds, 0.14 to 0.22 tBNB, depending on who closes and settles them.
 
 Each pre-joined buyer asks 100 to 4,600 and each investor gives 8,000 to 10,000, so a lone visitor is covered in
 full (at most 23,800 asked against at least 24,000). The amounts are drawn with HMAC-SHA256 over chain, contract,
@@ -264,11 +270,12 @@ round with the same term is not opened while the last one is still open to join,
 `node scripts/visitor.ts join <round> [--investor-first]` puts the same six test wallets into any open round whose
 terms fit them: a rate of at most 2%, amounts from 100 to 10,000 tokens allowed, and places for those not yet in.
 
-The contract needs no reading while the price is above the trigger: settling at expiry needs only the time. A reading
-is needed when the price is low, to start the timer, keep it running and trigger. The keeper does not wait for that:
-while it runs, it reads every half of the allowed gap, which is 24 readings a day and about 0.00013 tBNB at 0.1 gwei
-in a Chainlink round. `keeper.ts once` reads each active Chainlink round about once. `visitor.ts maintain` reads only while a price is low, and once to clear a running timer when it is back up. Without either, anyone can read on the site, but a fall of the price that nobody reads pays
-nothing.
+The contract needs no reading while the price is above the trigger: settling at expiry needs only the time. A reading is
+needed when the price is low, to start the timer, keep it running and trigger. The keeper does not wait for that: while
+it runs, it reads every half of the allowed gap, which is 24 readings a day and about 0.00013 tBNB at 0.1 gwei in a
+Chainlink round. `keeper.ts once` reads each active Chainlink round about once. `visitor.ts maintain` reads only while a
+price is low, and once to clear a running timer when it is back up. Without either, anyone can read on the site, but a
+fall of the price that nobody reads pays nothing.
 
 A wallet's permission for the contract to move its test money lasts 30 days from when the scripts give it, and is
 needed only to join. The scripts give it again once it has run out. Settling and collecting have no deadline.
@@ -286,16 +293,20 @@ counts again at every reading.
 
 - The limits per transaction, 20,000,000 computation units in total and 5,000,000 in sequence, were read from Zama's
   contract on chain 97.
-- Two full rounds with seven wallets, one with a payout and one without: see [measurements.md](measurements.md).
+- Two full rounds with seven wallets on version 2 of the contract, one with a payout and one without: see
+  [measurements.md](measurements.md).
 - cUSDCMock moves nothing, and does not revert, when a wallet has too little money.
-- Chainlink's USDT/USD feed on testnet: over the last 200 publications, 19 July to 26 December 2026, the longest wait was 86,487 seconds.
+- Chainlink's USDT/USD feed on testnet: over the last 200 publications, 19 July to 26 December 2026, the longest wait
+  was 86,487 seconds.
 - Pyth's contract on testnet held a price from July 2026, and fetching a fresh one needed an API key (27 December 2026).
 
 ## Testing
 
-- Contract tests: both outcomes, cancellation, partial fill, encrypted against ordinary division, equal public traces for
-  buyers and investors, zero, smallest, largest and oversized amounts, too little money, collecting twice, calls that come
-  early or late, joining at a low or stale price, full rounds that may close early and that may not, and forged decryption proofs.
+- Contract tests: both outcomes, cancellation, partial fill, encrypted against ordinary division, equal public traces
+  for buyers and investors, zero, smallest, largest and oversized amounts, too little money, collecting twice, calls
+  that come early or late, joining at a low or stale price, full rounds that may close early and that may not, and
+  forged decryption proofs.
 - Ten random rounds that share the contract: every payout equals a calculation in the clear, and none pays out more than
   it took in.
-- Browser tests of joining, following and collecting, against a mock of the chain and a local one, at desktop and phone width.
+- Browser tests of joining, following and collecting, against a mock of the chain and a local one, at desktop and phone
+  width.

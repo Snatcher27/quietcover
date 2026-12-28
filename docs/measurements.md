@@ -1,16 +1,18 @@
 # Live measurements
 
-Full rehearsal on BNB Smart Chain testnet (chain 97), 27 December 2026, with `scripts/rehearsal.ts` against
-[QuietCover](https://testnet.bscscan.com/address/0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5) ([verified source](https://sourcify.dev/server/repo-ui/97/0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5)).
-Every step, with its transaction, is in [rehearsal.json](rehearsal.json).
+Full rehearsal on BNB Smart Chain testnet (chain 97), 28 December 2026, with `scripts/rehearsal.ts` against
+[QuietCover](https://testnet.bscscan.com/address/0x57456c29F64E28b628460F5bC9815Ba51b2ed102) ([verified source](https://sourcify.dev/server/repo-ui/97/0x57456c29F64E28b628460F5bC9815Ba51b2ed102)).
+Every step, with its transaction, is in [rehearsal.json](rehearsal.json). Version 1 of the contract ran at
+[0xFE1c4FcB...](https://testnet.bscscan.com/address/0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5).
 
-Seven new wallets joined two demo rounds: 3 buyers, 3 investors, and one wallet with too little money, which was charged
-nothing. Each payout was decrypted by its owner and compared with a separate calculation and with the real balance change.
-All matched. The roles and amounts below are public only because these are our own test wallets.
+Seven test wallets joined two demo rounds: 3 buyers, 3 investors, and one wallet with too little money, which was
+charged nothing. Each payout was decrypted by its owner and compared with a separate calculation and with the real
+balance change. All matched. Round 1 was closed as soon as all seven had joined, before its cutoff. The roles and
+amounts below are public only because these are our own test wallets.
 
 ## Payouts (test USDC)
 
-| Wallet | Paid in | Round 2, payout triggered | Round 3, no payout |
+| Wallet | Paid in | Round 1, payout triggered | Round 2, no payout |
 |---|---|---|---|
 | buyer | 10 | 500 | 0 |
 | buyer | 6 | 300 | 0 |
@@ -27,26 +29,27 @@ The small remainder is rounding, always in the contract's favour, so a round can
 
 | Step | Highest gas | Seconds, sending to receipt |
 |---|---|---|
-| Make test money private | 386,561 | 0.8 to 1.3 |
-| Allow QuietCover to take the payment | 51,210 | 2.1 to 6.2 |
-| Join | 1,461,576 | 2.0 to 5.3 |
-| Close joining | 2,255,711 | 0.8 to 1.3 |
+| Make test money private | 351,560 | 1.3 |
+| Allow QuietCover to take the payment | 51,210 | 0.8 to 2.9 |
+| Join | 1,478,449 | 2.3 to 5.0 |
+| Close joining | 2,257,048 | 0.8 to 1.5 |
 | Finish closing | 602,551 | 1.5 to 1.5 |
-| Read the price | 54,549 | 0.8 to 1.3 |
-| Settle | 2,108,854 | 1.3 to 1.3 |
-| Collect | 634,094 | 1.6 to 3.2 |
+| Read the price | 54,707 | 0.8 to 1.5 |
+| Settle | 2,109,314 | 1.3 to 1.3 |
+| Collect | 634,142 | 2.4 to 8.5 |
 
-Join, operator and collect times include first sending the test wallet its network fee. The network charged 0.1 gwei, so a
-join cost about 0.00015 tBNB. The whole rehearsal spent 0.0046 tBNB.
+Join and collect times include first sending the test wallet its network fee. The one wrap was made while opening the
+demo rounds. The network charged 0.1 gwei, so a join cost about 0.00015 tBNB. The whole rehearsal spent 0.0040 tBNB, and
+opening and filling three demo rounds 0.0028 tBNB.
 
-Working out one's own filled cover (`revealMyCover`) was not part of the rehearsal. It is estimated at 188,724 gas: the
-highest of 14 read-only estimates by a BNB testnet node, for each of the 7 wallets in both rounds. That is an estimate,
-not a measured transaction.
+Working out one's own filled cover (`revealMyCover`) was not part of the rehearsal. It is estimated at 188,736 gas by
+read-only estimates from a BNB testnet node, the same for each of the 7 wallets in both rounds. That is an estimate, not
+a measured transaction.
 
 | Off-chain step | Seconds |
 |---|---|
-| Encrypting a join | 4.6 to 6.5 |
-| Public decryption of the one yes/no | 7.1 to 9.2 |
+| Encrypting a join | 4.6 to 5.5 |
+| Public decryption of the one yes/no | 9.2 to 11.4 |
 
 ## Does gas give away a side?
 
@@ -54,33 +57,35 @@ Gas is public, so a buyer and an investor should cost the same.
 
 | Step | Buyers | Investors | Charged nothing |
 |---|---|---|---|
-| Join, round 2 | 1,427,063 (first to join: 1,461,576) | 1,427,051 to 1,427,075 | 1,427,063 |
-| Join, round 3 | 1,427,039 to 1,427,063 (first to join: 1,436,163) | 1,427,015 to 1,427,075 | 1,427,051 |
-| Collect, round 2 | 634,094 | 634,094 | 634,094 |
-| Collect, round 3 | 600,078 | 600,074 to 600,078 | 600,078 |
+| Join, round 1 | 1,443,936 to 1,443,948 (first to join: 1,478,449) | 1,443,924 to 1,443,948 | 1,443,948 |
+| Join, round 2 | 1,443,924 to 1,443,936 (first to join: 1,453,036) | 1,443,924 to 1,443,948 | 1,443,924 |
+| Collect, round 1 | 634,142 | 634,142 | 634,142 |
+| Collect, round 2 | 600,110 | 600,110 | 600,110 |
 
-The first wallet to join a round pays more: 34,500 gas in round 2 and 9,100 in round 3. The others differ by at most 60
-gas out of 1.4 million when joining and 4 out of 600,000 when collecting.
+In each round all seven wallets paid the same to collect. The first wallet to join a round pays more to join: 34,500 gas
+in round 1 and 9,100 in round 2. The same holds over all 44 joins made on version 2 up to 28 December, in rounds 0 to 6:
+within a round, apart from the first, they differ by at most 60 gas out of 1.4 million.
 
-In both rounds the first to join was a buyer, so these figures alone do not show that an investor would pay the same. A
-local test does (`costs the first to join a round the same extra gas` in [join.test.ts](../test/join.test.ts)). It lets a
-buyer join one new round first, and an investor another. QuietCover runs the same instructions for both, and being first
-adds the same one cost inside it, 17,100 gas for writing the round's count of wallets for the first time. What being first
-costs in the token's and Zama's contracts on testnet was not traced.
+In every round of version 2 the first to join was a buyer, so these figures alone do not show that an investor would pay
+the same to join first. A local test does (`costs the first to join a round the same extra gas` in
+[join.test.ts](../test/join.test.ts)). It lets a buyer join one new round first, and an investor another. QuietCover runs
+the same instructions for both, and being first adds the same one cost inside it, 17,100 gas for writing the round's
+count of wallets for the first time. What being first costs in the token's and Zama's contracts on testnet was not
+traced.
 
-Two later rounds on testnet agree. An investor joined
-[round 0 first](https://testnet.bscscan.com/tx/0x8d09548971000a8c770e88be080ffecf357d9e49c6b58821ebcbb250c608e095) for
-1,436,151 gas, and a buyer
-[round 5 first](https://testnet.bscscan.com/tx/0xf20672d502fd28060d04f1f69a6ca1ff350d1d9c08be82a34564c4d62827c599) for
-1,436,175. The ten joins that followed cost 1,427,015 to 1,427,075.
+Two rounds of version 1 on testnet agree. An investor joined
+[first](https://testnet.bscscan.com/tx/0x8d09548971000a8c770e88be080ffecf357d9e49c6b58821ebcbb250c608e095) for 1,436,151
+gas, and a buyer
+[first](https://testnet.bscscan.com/tx/0xf20672d502fd28060d04f1f69a6ca1ff350d1d9c08be82a34564c4d62827c599) for 1,436,175
+in another. The ten joins that followed cost 1,427,015 to 1,427,075.
 
 ## Key transactions
 
-| Step | Round 2 | Round 3 |
+| Step | Round 1 | Round 2 |
 |---|---|---|
-| First buyer joins | [open](https://testnet.bscscan.com/tx/0x426b4c067684e0b5330adb1b9c73cf48145faf203ddf5bb13e377e2b36abdb65) | [open](https://testnet.bscscan.com/tx/0xb01a6d7cc74bd6880b4d8f6783187396a4d44ac38bd57deac39dc1b9b9ddb6ce) |
-| Close joining | [open](https://testnet.bscscan.com/tx/0xe04e4093e029e1dbd73e8f105c19e17c1835aa7ec43a1fc1b6cedd8ccbfa3662) | [open](https://testnet.bscscan.com/tx/0xfdfa6ec5689ad9c4a2edeb423ad99665f45e64589dc9058c1bdff657eb9d8693) |
-| Finish closing | [open](https://testnet.bscscan.com/tx/0xdfadf73da8aa2c28973ea8b556001848ebd481cb956a62724f32ccb718eb30c5) | [open](https://testnet.bscscan.com/tx/0x9d5d3f31dcb3ceff2b1779c02640b1db427897454d3c25b485b20abcc05a167b) |
-| Last price reading | [open](https://testnet.bscscan.com/tx/0xcb5b06a5f5c72d7f28bb78de1e0b5ed168e163dc33c3147b7b919e3ea4c32fc6) | [open](https://testnet.bscscan.com/tx/0x208f61f9614888db3f56020aebc65b53af9bd11468039b2fdce273f8c51ff63d) |
-| Settle | [open](https://testnet.bscscan.com/tx/0x9e1f942693b91c4d3214c6f6d56511346cfa63bdb49a19418635dee9fedcbd08) | [open](https://testnet.bscscan.com/tx/0xe56e4cddd923a83f0ee99dd36fbc69d57252a4b6b0866269be6494131d9a07e2) |
-| First buyer collects | [open](https://testnet.bscscan.com/tx/0xf0ff3cec1ccd03f9b4df9a3845101cacbe59618d4cfc079ccda2e581d3de8bd6) | [open](https://testnet.bscscan.com/tx/0x3406e861382ce86c4b42ce3a5cc03bcdd2312223183027e0cbff9a30dbbd4c0d) |
+| First buyer joins | [open](https://testnet.bscscan.com/tx/0x9b7a28aa1aab365dfc12c4210830c129a4d15a501f561739ff9ce4e54dba12f4) | [open](https://testnet.bscscan.com/tx/0xb3af5fa4e95cbda4601bd20fae6927a2c7eda0958a3d4849ef43e2ef7da96f2b) |
+| Close joining | [open](https://testnet.bscscan.com/tx/0x39d20b5f253159fdc28abaa4b0cbeb37ed7e006876c54f9c3d2cda7a853523ca) | [open](https://testnet.bscscan.com/tx/0x8ae509f71237cc013925d9a6ff749ab6f9556b91b7406d178099ce9ce8dea769) |
+| Finish closing | [open](https://testnet.bscscan.com/tx/0xd60283e45d7fd8b4ac4fdb179f523ac28ec5ed427b7fd5506e88c066eebee220) | [open](https://testnet.bscscan.com/tx/0x397db8b646a9d35e801c3100157fed870edc6031be30a4bd47d94b7ec8d2267f) |
+| Last price reading | [open](https://testnet.bscscan.com/tx/0xef246930704f752b0187eb362f356bde4c63dab44456320c5461439182226487) | [open](https://testnet.bscscan.com/tx/0x47e17730b530ca5d9fe9f5855bdee90d2999382686b90bbf44c4e9c4a58074da) |
+| Settle | [open](https://testnet.bscscan.com/tx/0xd709d51773d3bc336b02944208a11b138076a55054da969b37d2713e6a46575a) | [open](https://testnet.bscscan.com/tx/0x237e5cce973cb7fdba07e9a2307ebcee495be0cdbeb4d1f13fbc58487cbb0b4f) |
+| First buyer collects | [open](https://testnet.bscscan.com/tx/0xb8eb9469324f53c8b228c0266212cabcaf4c61f8ab5d61a3ee2a8da4424f7e6b) | [open](https://testnet.bscscan.com/tx/0x4cca21077c902cc5ffe820dd0fb680c4750d68c580336b3e9c4559e8a0e82cc8) |
