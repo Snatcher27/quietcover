@@ -7,7 +7,7 @@ import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { Button, DemoBadge, Loading, Notice, Sealed } from '../components/ui';
 import { ZamaRoot } from '../components/ZamaRoot';
-import { ADDRESSES, explorerUrl, transactionUrl } from '../lib/config';
+import { ADDRESSES, explorerUrl, OWN_WALLETS, transactionUrl } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import type { Join } from '../lib/findJoins';
 import { formatAmount, formatTime } from '../lib/format';
@@ -15,6 +15,7 @@ import { useRoundPositions, type Position } from '../lib/positions';
 import { NOT_CHARGED } from '../lib/result';
 import { currentStep, isDemo, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
 import { useFocusWhen } from '../lib/useFocusWhen';
+import { recordedJoins } from '../lib/recordedJoins';
 import { useJoins } from '../lib/useJoins';
 import { useOpen } from '../lib/useOpen';
 import { shortAddress } from '../lib/wallet';
@@ -95,7 +96,9 @@ function OneRound({
   const joins = useJoins(round);
   const found = joins.data?.joins ?? [];
   // The connected wallet is asked about too, so that it is found even if the node has no history.
-  const others = found.map(({ who }) => who).filter((who) => who !== account);
+  // Our own test wallets are asked about until the log has told of everyone, as that may take long or fail.
+  const candidates = new Set([...found.map(({ who }) => who), ...(joins.data?.complete ? [] : OWN_WALLETS)]);
+  const others = [...candidates].filter((who) => who !== account);
   const positions = useRoundPositions(round.id, account ? [account, ...others] : others);
   const all = positions.data?.positions ?? [];
   const mine = all.find(({ who }) => who === account);
@@ -122,12 +125,6 @@ function OneRound({
           setPicked({ who, below: false });
         }}
       />
-      {joins.data?.recorded && (
-        <p role="status">
-          The public node did not list who joined, so the list, with its times, comes from a copy kept on this site.
-          What the contract stores for each wallet is read from BNB testnet now.
-        </p>
-      )}
       {round.participants === 0 ? (
         <Nobody round={round} better={better} />
       ) : shown ? (
@@ -136,7 +133,8 @@ function OneRound({
           ref={record}
           position={shown}
           join={join}
-          isCopy={joins.data?.recorded === true}
+          isCopy={recordedJoins(round.id).some(({ who }) => who === shown.who)}
+          isSearching={joins.isFetching}
           account={account}
           hasMine={mine !== undefined}
           round={round}
@@ -144,9 +142,9 @@ function OneRound({
             setPicked(null);
           }}
         />
-      ) : failed ? null : (
-        isLoading && <Loading what="who joined" />
-      )}
+      ) : failed ? null : isLoading ? (
+        <Loading what="who joined" />
+      ) : null}
       {failed && (
         <Notice
           title={joins.error ? 'The list of wallets could not be loaded' : 'The sealed values could not be loaded'}
@@ -162,12 +160,28 @@ function OneRound({
             </Button>
           }
         >
-          The public node did not answer. The same list is on{' '}
+          The public node did not answer.{' '}
+          {joins.error && all.length > 0 && 'Some wallets and all times are missing here. '}
+          The same list is on <a href={`${explorerUrl(ADDRESSES.quietCover)}#events`}>BscScan</a>.
+        </Notice>
+      )}
+      {joins.data?.complete === false && !joins.error && (
+        <Notice
+          title="Not everyone who joined was found"
+          action={
+            <Button busy={joins.isFetching} onClick={() => void joins.refetch()}>
+              {joins.isFetching ? 'Searching' : 'Search further'}
+            </Button>
+          }
+        >
+          The contract counts {wallets(round.participants)}. The public log had {found.length} of them in the part
+          searched so far. It is long, so the search stops after a while. The whole log is on{' '}
           <a href={`${explorerUrl(ADDRESSES.quietCover)}#events`}>BscScan</a>.
         </Notice>
       )}
       {all.length > 0 && (
         <Everyone
+          isSearching={joins.isFetching}
           round={round}
           joins={found}
           positions={all}
@@ -272,13 +286,14 @@ interface LetterProps {
   join: Join | undefined;
   /** Whether `join` is from the site's own copy. */
   isCopy: boolean;
+  isSearching: boolean;
   account: Address | undefined;
   hasMine: boolean;
   pickMine: () => void;
 }
 
 /** The scene of this page: the closed envelope as it lies on the chain, beside the letter inside it. */
-function Letter({ ref, round, position, join, isCopy, account, hasMine, pickMine }: LetterProps) {
+function Letter({ ref, round, position, join, isCopy, isSearching, account, hasMine, pickMine }: LetterProps) {
   const { who, paid, cover, deposit, filled, payout, collected } = position;
   const opener = useOpen();
   const { opened, opening, open } = opener;
@@ -323,7 +338,7 @@ function Letter({ ref, round, position, join, isCopy, account, hasMine, pickMine
             {formatTime(join.time)}, in <a href={transactionUrl(join.hash)}>this transaction</a>
           </>
         ) : (
-          'Yes. The node did not give the time.'
+          `Yes. ${isSearching ? 'Looking up when.' : 'The time was not found.'}`
         ),
       },
       you: join ? formatTime(join.time) : 'Yes',
@@ -469,22 +484,25 @@ function Nobody({ round, better }: { round: Round; better: Round | undefined }) 
 }
 
 function Everyone({
+  isSearching,
   round,
   joins,
   positions,
   shown,
   pick,
 }: {
+  isSearching: boolean;
   round: Round;
   joins: readonly Join[];
   positions: readonly Position[];
   shown: Position | undefined;
   pick: (who: Address) => void;
 }) {
-  const missing = round.participants - joins.length;
   const joinOf = (who: Address) => joins.find((join) => join.who === who);
   // In the order of joining, and never with one wallet singled out by its place.
-  const sorted = [...positions].sort((a, b) => (joinOf(a.who)?.block ?? 0) - (joinOf(b.who)?.block ?? 0));
+  const sorted = [...positions].sort(
+    (a, b) => (joinOf(a.who)?.block ?? Infinity) - (joinOf(b.who)?.block ?? Infinity) || 0,
+  );
   return (
     <section className="everyone" aria-labelledby="everyone">
       <h2 id="everyone">
@@ -494,12 +512,9 @@ function Everyone({
         Buyers, investors, and any wallet whose payment did not go through: they send the same transaction and leave the
         same kind of record.
       </p>
-      {missing > 0 && (
-        <p role="status">
-          The contract counts {wallets(round.participants)}, but the public node listed {joins.length}. This page keeps
-          asking for the rest.
-        </p>
-      )}
+      <div role="status" className="progress-note">
+        {isSearching && <p>Looking through the public log for who else joined, and when.</p>}
+      </div>
       <table className="everyone__table">
         <thead>
           <tr>

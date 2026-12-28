@@ -571,6 +571,31 @@ test('the public view tells what the contract makes public about both sides', as
   await expect(limits).toContainText('Whether a round paid out, did not, or was cancelled is public');
 });
 
+test('a search that did not find everyone says so, does not repeat by itself, and can go on', async ({ page }) => {
+  const id = await openRound();
+  await fillRound(id);
+  let searches = 0;
+  let isHiding = true;
+  await page.route(RPC_URLS[0], async (route) => {
+    if (!route.request().postData()?.includes('eth_getLogs')) return route.continue();
+    searches++;
+    if (!isHiding) return route.continue();
+    const { id: call } = route.request().postDataJSON() as { id: number };
+    return route.fulfill({ json: { jsonrpc: '2.0', id: call, result: [] } });
+  });
+  await page.goto(`/#/public/${String(id)}`);
+  const notice = main(page).getByRole('alert');
+  await expect(notice).toContainText('The contract counts 6 wallets. The public log had 0 of them');
+  await expect(page.locator('.everyone__table tbody tr')).toHaveCount(3);
+  const before = searches;
+  await page.waitForTimeout(17_000);
+  expect(searches).toBe(before);
+  isHiding = false;
+  await notice.getByRole('button', { name: 'Search further' }).click();
+  await expect(page.locator('.everyone__table tbody tr')).toHaveCount(6);
+  await expect(notice).toHaveCount(0);
+});
+
 test('the public view explains a round that nobody joined, and a list that cannot be loaded', async ({ page }) => {
   const full = await openRound();
   await fillRound(full);
@@ -585,6 +610,11 @@ test('the public view explains a round that nobody joined, and a list that canno
   await page.getByRole('link', { name: `See round ${String(full)}` }).click();
   const notice = main(page).getByRole('alert');
   await expect(notice).toContainText('The list of wallets could not be loaded', { timeout: 15_000 });
+  // The contract itself still tells about our own test wallets, so the page is not empty.
+  const rows = page.locator('.everyone__table tbody tr');
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator('.reference').first()).toBeVisible();
+  await expect(rows.first()).toContainText('Not known');
   refusing = false;
   await notice.getByRole('button', { name: 'Try again' }).click();
   await expect(page.locator('.everyone__table tbody tr')).toHaveCount(6);

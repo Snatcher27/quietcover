@@ -3,7 +3,7 @@ import { createConfig, fallback, http, injected } from 'wagmi';
 
 import { CHAIN, DEPLOYMENT, LOGS_RPC_URL, RPC_URLS } from './network';
 
-export { CHAIN, GAS, GAS_PRICE, RPC_URLS } from './network';
+export { CHAIN, GAS, GAS_PRICE, OWN_WALLETS, RPC_URLS } from './network';
 
 export const ADDRESSES = {
   quietCover: DEPLOYMENT.quietCover as Address,
@@ -29,10 +29,11 @@ export const wagmiConfig = createConfig({
   chains: [CHAIN],
   // Wallets that announce themselves (EIP-6963) are found on their own. This is for older ones.
   connectors: [injected()],
-  // Each node gets one try: a visitor waits 12 seconds at most before the site says neither answers.
+  // Each node gets one try. The first load takes three reads in a row, so a first node that hangs must be given up
+  // on soon. The last one has more time, for a slow connection.
   transports: {
     [CHAIN.id]: fallback(
-      RPC_URLS.map((url) => http(url, { timeout: 6_000, retryCount: 0 })),
+      RPC_URLS.map((url, i) => http(url, { timeout: i < RPC_URLS.length - 1 ? 2_500 : 6_000, retryCount: 0 })),
       { retryCount: 0 },
     ),
   },

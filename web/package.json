@@ -9,6 +9,7 @@
   },
   "scripts": {
     "abi": "node scripts/abi.ts",
+    "joins": "node scripts/joins.ts",
     "build": "npm run typecheck && vite build",
     "build:check": "vite build --mode check",
     "dev": "vite",

@@ -1,5 +1,6 @@
 // The one network the site runs on. The browser tests build the site with tests/local/network.ts in
 // place of this file, so nothing but constants belongs here.
+import type { Address } from 'viem';
 import { bscTestnet } from 'wagmi/chains';
 
 import deployment from '../../../deployments/97.json';
@@ -33,3 +34,17 @@ export const GAS = {
 } as const;
 /** In wei for each unit of gas: 0.1 gwei. The network's own price is used if it is higher. */
 export const GAS_PRICE = 100_000_000n;
+
+/**
+ * The test wallets that we join rounds with. The contract can be asked about them without searching its log.
+ * Strangers are never listed here.
+ */
+export const OWN_WALLETS: readonly Address[] = [
+  '0x4947d416aA1a3F3d1691334597CA19577D988258',
+  '0x91BCFe1BED3746ec9048b08d8D5A7a9AAe338bd1',
+  '0xb09086AA68b100a02A558600990F738a1C4D676b',
+  '0xe2fD5783CF7e377b789D4cd69fA5A0071Ed45487',
+  '0xf0249d3C244218CA85118531726ad84fe161C4CE',
+  '0xF9f0Ec7f79B99F5a5DEfcC0896101d4F0273bd60',
+  '0xFB03292237679725d96029eF48e5067d33c0a586',
+];

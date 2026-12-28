@@ -1,10 +1,9 @@
 import { Link } from 'react-router';
 
-import { FAUCET_BOT_URL } from '../lib/config';
+import { FAUCET_BOT_URL, GAS_PRICE } from '../lib/config';
 import { dropOf, visitorRounds, wholeWay } from '../lib/drop';
 import { DROP_SECONDS } from '../lib/feed';
 import { formatDuration, formatTbnb, formatTime } from '../lib/format';
-import { GAS_PRICE } from '../lib/network';
 import { joinPause, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
 import { feesFor } from '../lib/walletState';
 import { Window } from './ui';
