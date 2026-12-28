@@ -282,7 +282,10 @@ void describe('visitor rounds', async function () {
     await visit(made, 2n, 100n * UNIT);
     await run();
     assert.equal(await count(), 6n);
-    // The full round is closed at once.
+    // Closing it is the visitor's to do for a while.
+    assert.equal(await phase(2n), PHASE.joining);
+    await increaseTime(600);
+    await run();
     assert.equal(await phase(2n), PHASE.active);
 
     // With less than a day left to join, a round no longer counts.
@@ -300,13 +303,80 @@ void describe('visitor rounds', async function () {
     assert.equal(await phase(3n), PHASE.settled);
   });
 
+  void it('leaves a visitor ten minutes for each step of their round before taking it', async () => {
+    const made = await prepared();
+    const run = () => maintain({ ...made.options(), wanted: 1 });
+    const phase = async () => (await readRound(made.keeper(), 2n)).phase;
+    const reading = async () => (await readRound(made.keeper(), 2n)).lastReading;
+    /** Runs maintain nine minutes apart from the last step, then again after the tenth. */
+    const takenOverAfterTenMinutes = async (before: number, after: number) => {
+      await run();
+      await increaseTime(540);
+      await run();
+      assert.equal(await phase(), before);
+      await increaseTime(60);
+      await run();
+      assert.equal(await phase(), after);
+    };
+    await run();
+    await visit(made, 2n, 100n * UNIT);
+
+    await run();
+    // Another round is open to the next visitor at once.
+    assert.equal(await made.cover.read.roundCount(), 4n);
+    // Closing and finishing.
+    await takenOverAfterTenMinutes(PHASE.joining, PHASE.active);
+
+    // Reading a low price.
+    await drop(made);
+    await run();
+    assert.equal(await reading(), 0);
+    await increaseTime(800);
+    await drop(made);
+    await run();
+    assert.ok((await reading()) > 0);
+
+    // Settling a round that the visitor triggered.
+    for (const wait of [90, 40]) {
+      await increaseTime(wait);
+      await made.cover.write.observe([2n], { account: visitor });
+    }
+    if ((await phase()) !== PHASE.triggered) {
+      await increaseTime(90);
+      await made.cover.write.observe([2n], { account: visitor });
+    }
+    await takenOverAfterTenMinutes(PHASE.triggered, PHASE.settled);
+  });
+
+  void it('gives each new step its own ten minutes', async () => {
+    const made = await prepared();
+    const run = () => maintain({ ...made.options(), wanted: 1 });
+    const phase = async () => (await readRound(made.keeper(), 2n)).phase;
+    await run();
+    await visit(made, 2n, 100n * UNIT);
+    await run();
+    await increaseTime(600);
+    // The visitor closes it late: finishing is still theirs for a while.
+    await made.cover.write.closeJoining([2n], { account: visitor });
+    await run();
+    assert.equal(await phase(), PHASE.closing);
+    await increaseTime(600);
+    await run();
+    assert.equal(await phase(), PHASE.active);
+  });
+
   void it('takes no reading that the contract does not need', async () => {
     const made = await prepared();
     const run = () => maintain({ ...made.options(), wanted: 1 });
     await run();
     await visit(made, 2n, 100n * UNIT);
     await run();
+    await increaseTime(600);
+    await run();
     await increaseTime(3600);
+    await run();
+    // Past the time left to its visitor, the round is served as any other.
+    await increaseTime(600);
     await run();
     assert.ok(!made.names().some((name) => name.startsWith('observe')));
     // A low price is read.

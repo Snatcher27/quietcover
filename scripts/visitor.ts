@@ -50,6 +50,8 @@ import { loadParticipants, testWallets, type Participant } from './rehearsal.ts'
 import { bscTestnetZama, type Zama } from './zama.ts';
 
 const DAY = 24 * 60 * 60;
+/** How long a visitor has for each step of their full round before maintain takes it, in seconds. */
+const VISITORS_OWN = 10 * 60;
 /**
  * How long a visitor round is open for joining, and how long after that its cover ends, in seconds.
  * A full one may be closed at once, so a visitor's cover runs from when they close it until a day
@@ -259,6 +261,48 @@ function setUp(options: VisitorOptions) {
     return rounds;
   }
 
+  /**
+   * The rounds maintain leaves alone for now. A visitor round that a stranger has filled is theirs
+   * to close, finish, check and settle, so each step waits until it has been due for VISITORS_OWN,
+   * counted from when a run first saw the round in that phase. One still waiting for its visitor has
+   * nothing due, and is left alone too, so that filling it during this run changes nothing.
+   */
+  async function leftToVisitors(): Promise<Set<string>> {
+    const finished = finishedRounds(context);
+    const count = await roundCount(context);
+    const now = await chainNow(context);
+    const left = new Set<string>();
+    for (let id = 0n; id < count; id++) {
+      if (finished.has(id)) continue;
+      const round = await readRound(context, id);
+      if (round.sources[0] !== source || !round.closeWhenFull) continue;
+      if (round.participants < round.maxParticipants) {
+        if (round.phase === PHASE.joining && now < round.cutoff) left.add(String(id));
+      } else if (round.participants > SEATS) {
+        // More than our six, so somebody else is in it.
+        const key = `round ${String(id)} of ${cover} seen in phase ${String(round.phase)}`;
+        const since = Number(sender.note(key) ?? now);
+        sender.note(key, String(since));
+        if (now - since < VISITORS_OWN) left.add(String(id));
+      }
+    }
+    return left;
+  }
+
+  /**
+   * The keeper's pass over every round but those in `left`, which it is told are finished. They are
+   * never recorded as finished, so a run that stops leaves nothing behind.
+   */
+  async function serveAllBut(left: ReadonlySet<string>): Promise<void> {
+    const note = (key: string, value?: string) => {
+      if (key !== `finished rounds of ${cover}`) return sender.note(key, value);
+      const list = (text = '[]') => JSON.parse(text) as string[];
+      if (value === undefined) return JSON.stringify([...list(sender.note(key)), ...left]);
+      return sender.note(key, JSON.stringify(list(value).filter((id) => !left.has(id))));
+    };
+    await keepOnce({ ...context, sender: { ...sender, note } });
+  }
+
   /** How many filled rounds a visitor can still join. */
   async function openRounds(): Promise<number> {
     const now = await chainNow(context);
@@ -340,7 +384,7 @@ function setUp(options: VisitorOptions) {
     log(`${name} now has ${String(after.participants)} of ${String(after.maxParticipants)} places taken`);
   }
 
-  return { context, demoSource, finishPending, createAndFill, openRounds, joinExisting };
+  return { context, demoSource, finishPending, createAndFill, leftToVisitors, serveAllBut, openRounds, joinExisting };
 }
 
 /** Finishes the visitor round left unfinished, or else opens a new one. Returns its id. */
@@ -356,15 +400,15 @@ export async function joinOpenRound(options: VisitorOptions & { id: bigint; inve
 }
 
 /**
- * Does what is due in every round, and opens visitor rounds until `wanted` have a free place and at
+ * Does what is due in every round, once a visitor has had their time for it, and opens visitor rounds until `wanted` have a free place and at
  * least a day left to join. A round that cannot be served does not stop the new ones, but is reported
  * at the end. While the demo price is dropped, the new ones wait for a later run.
  */
 export async function maintain(options: VisitorOptions & { wanted: number }): Promise<void> {
-  const { context, demoSource, finishPending, createAndFill, openRounds } = setUp(options);
+  const { demoSource, finishPending, createAndFill, leftToVisitors, serveAllBut, openRounds } = setUp(options);
   demoSource();
   let failure: unknown;
-  await keepOnce(context).catch((error: unknown) => {
+  await serveAllBut(await leftToVisitors()).catch((error: unknown) => {
     if (error instanceof SpendCapError) throw error;
     failure = error;
   });

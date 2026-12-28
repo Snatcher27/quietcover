@@ -167,7 +167,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   | buys 100 to 10,000 of cover | always | 3 tokens, 3 tokens |
   | invests 100 to 10,000 | always | 14 tokens, 240 tokens |
 
-  A visitor who invests only 10 tokens can be taken for a buyer in up to 2% of rounds. The figures come from
+  A visitor who invests only 10 tokens can be taken for a buyer in up to 2% of rounds. Amounts of a few tokens hide the side better: at 1 token, buying or investing, we are certain of it in 75% of rounds with a payout and 49% without; for an investment of 5, in 99% and 87%. The figures come from
   `premium = cover x 2%`, the contract's rounding and our ranges. Nobody outside the round learns this: all 7 places
   are taken, so no stranger has a return to read. They see the address, the times, and the public amounts the visitor
   made private or turned back, which bound the amount (the site offers 100, 1,000 and 10,000).
@@ -202,8 +202,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - In a round that may close when full, cover can last longer than the time from cutoff to expiry, by up to the whole
   joining time, and investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of
   them can fill such a round for the network fees and start its cover early. When one place is free, as in a visitor
-  round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 3 such rounds
-  open and replace a full one when our script next runs; someone who takes all of them leaves no free place until then. If fewer than 3 on either side have paid,
+  round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 3 such rounds open and replace a full one when our script next runs, but it opens at most 8 a day, and none once its spending cap or the wallet runs short. A few unpaid joins can therefore leave up to a day without a free place: after 8 rounds in 24 hours the script opens nothing until the oldest of them is a day old. If fewer than 3 on either side have paid,
   filling the round gets it cancelled at once, with refunds. Rounds without that term always start their cover after
   the cutoff.
 
@@ -245,7 +244,7 @@ ours. Joining stays open for 5 days, and cover ends a day after that: whoever jo
 
 `node scripts/visitor.ts maintain 3`, run from time to time, keeps 3 such rounds with a free place and at least a day
 left to join, so each serves for 4 days or until somebody takes its place. It also serves every other round: it closes,
-finishes and settles, and reads a price only while it is low, as no other reading changes anything. While the demo price
+finishes and settles, and reads a price only while it is low, or once to clear a running timer when the price is back up, as no other reading changes anything. A full round with a stranger in it is theirs first: the script takes a step there only once it has seen that step waiting for 10 minutes. While the demo price
 is dropped it opens no round and tries again the next time. It opens at most 8 a day.
 
 A round costs about 0.0015 tBNB at 0.1 gwei to open, fill and see to its end, going by the gas measured for version 1.
@@ -268,8 +267,7 @@ terms fit them: a rate of at most 2%, amounts from 100 to 10,000 tokens allowed,
 The contract needs no reading while the price is above the trigger: settling at expiry needs only the time. A reading
 is needed when the price is low, to start the timer, keep it running and trigger. The keeper does not wait for that:
 while it runs, it reads every half of the allowed gap, which is 24 readings a day and about 0.00013 tBNB at 0.1 gwei
-in a Chainlink round. `keeper.ts once` reads each active Chainlink round about once. `visitor.ts maintain` reads only
-while a price is low. Without either, anyone can read on the site, but a fall of the price that nobody reads pays
+in a Chainlink round. `keeper.ts once` reads each active Chainlink round about once. `visitor.ts maintain` reads only while a price is low, and once to clear a running timer when it is back up. Without either, anyone can read on the site, but a fall of the price that nobody reads pays
 nothing.
 
 A wallet's permission for the contract to move its test money lasts 30 days from when the scripts give it, and is

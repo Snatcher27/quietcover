@@ -55,8 +55,7 @@ USDC is free, on the site.
 6. **Collect**: one transaction pays you.
 
 These rounds take joiners for five days, and cover ends a day after that, as the page shows. While anyone's drop lasts,
-10 minutes, nobody can join: wait for it to end. Anyone may take steps 3 to 5, so another visitor or our script may be
-faster.
+10 minutes, nobody can join: wait for it to end. Anyone may take steps 3 to 5, so another visitor may be faster. Our script leaves each step of a full round to you for 10 minutes.
 
 ## How a round works
 
@@ -114,8 +113,7 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
   to all capital. With round amounts, that can be enough to estimate the totals. Someone who controls every other wallet
   in a round can estimate yours.
 - **In a demo round we can work out what you did**, because the six other wallets are ours and you are the only
-  unknown: your side for certain, and your amount to within a few tokens if you bought and a few hundred if you
-  invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot.
+  unknown: your side for certain (unless you entered only a few tokens), and your amount to within a few tokens if you bought and a few hundred if you invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot.
 - **Small rounds hide little.** In a larger round, a stranger who also joins can often tell that a lone other person
   bought cover, and roughly how much. In our [simulation](docs/design.md#limits-that-remain) the stranger was over 90%
   sure in 11% of rounds at 1,000 of cover, 64% at 5,000 and 100% at 10,000. More people in a round make this harder.
@@ -145,8 +143,7 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 
 **Use**
 
-- A join that did not pay still takes one of the round's places, so someone could fill a round for the cost of fees. In
-  a demo round one such wallet takes the free place; we keep several rounds open.
+- A join that did not pay still takes one of the round's places, so someone could fill a round for the cost of fees. In a demo round one such wallet takes the free place. We keep several rounds open, but open at most 8 a day within a spending cap, so a few unpaid joins can leave up to a day without a free place.
 - One entry per address does not mean one per person.
 - Money is locked until the round ends. If closing never completes, anyone can cancel 7 days after the end of cover.
 - Buyers do not have to own USDT.
