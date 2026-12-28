@@ -144,7 +144,7 @@ function Hero() {
           <h1>Cover for the day a stablecoin slips. Your amounts stay sealed.</h1>
           <p>
             Buy cover, and get paid if USDT stays low for long enough. Or invest, and earn the premiums for putting up
-            the money that pays those buyers. Nobody can see which one you chose, or for how much.
+            the money that pays those buyers. Which one you chose, and for how much, is sealed on the chain.
           </p>
           <p className="hero__test">
             <strong>This is a test version.</strong> It runs on BNB testnet with free test tokens. No real money is

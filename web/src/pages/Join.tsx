@@ -855,7 +855,7 @@ function Joined({
               {bought
                 ? `You asked for ${formatAmount(coverValue)} of cover and paid ${formatAmount(paidValue)}.`
                 : `You invested ${formatAmount(depositValue)}.`}{' '}
-              Nobody else can see this.
+              Nobody else can open these amounts.
             </p>
             {bought && (
               <p>

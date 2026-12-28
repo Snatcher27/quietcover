@@ -167,7 +167,7 @@ BNB Smart Chain testnet, chain 97. All four of ours are verified on Sourcify.
 | Chainlink USDT/USD                                                                        | [0xEca2605f0BCF2BA5966372C99837b1F182d3D620](https://testnet.bscscan.com/address/0xEca2605f0BCF2BA5966372C99837b1F182d3D620) | not ours                                                                                      |
 
 Rounds on this contract, on 28 December 2026: 0 and 3 take the Chainlink price, and round 3 takes joiners until
-11 February 2027. Rounds 4, 5 and 6 are demo rounds with one place free, and our script opens more. Rounds 1 and 2 were
+11 February 2027. Rounds from 4 on are demo rounds: our script opens each with one place free. Rounds 1 and 2 were
 the test run. Version 1 of the contract, without the join price or the early close, ran at
 [0xFE1c4FcB...](https://testnet.bscscan.com/address/0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5).
 
@@ -175,13 +175,11 @@ the test run. Version 1 of the contract, without the join price or the early clo
 payout was decrypted by its owner and matched a separate calculation. [measurements.md](docs/measurements.md) has the
 results, gas and times, and [rehearsal.json](docs/rehearsal.json) lists all 83 transactions.
 
-<!-- Controller: replace with a run through the site on version 2 once one is made. -->
-
-On 27 December 2026, on version 1 of the contract, a scripted Chromium browser with a new wallet also took a whole demo
-round through the site, from
-[joining](https://testnet.bscscan.com/tx/0x0812f5353211687648857b9c3cb11fb375a611579eec6287f408b10d4c470389) to
-[collecting](https://testnet.bscscan.com/tx/0x92b6370df972f3c90718d45c49e2186fcaca9a066cd30d259bf4232957c52f9b). It took
-13 transactions and 0.0008 tBNB, and under three minutes from closing to collecting. A person will need longer.
+On 28 December 2026 a scripted Chromium browser with a new wallet also took demo round 4 through the site alone, from
+[joining](https://testnet.bscscan.com/tx/0xbb8921d821ed75e8a8052967488cd1f2d55e845e4216a36876078baa1b779966) to
+[collecting](https://testnet.bscscan.com/tx/0x7b0736bd8b242b88e5be9bad0cc24331d41f82c4ba5478733f3049f117c0fae3). It paid 20 and
+received 1,000 test USDC, with 13 transactions and 0.0008 tBNB. From the first page to the finished round took under four
+minutes; collecting was a second visit to the page. A person will need longer.
 
 ## Run and test
 
