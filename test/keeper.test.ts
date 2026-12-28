@@ -16,6 +16,9 @@ const round = (phase: number, change: Partial<RoundState> = {}): RoundState => (
   lowFor: 600,
   maxGap: 300,
   triggerPrice8: TRIGGER,
+  participants: 6,
+  maxParticipants: 7,
+  closeWhenFull: false,
   lowSince: 0,
   lastReading: 0,
   ...change,
@@ -47,6 +50,26 @@ void describe('nextAction', () => {
 
   const now = 2_000;
   const active = (change: Partial<RoundState>) => round(PHASE.active, change);
+
+  void it('closes a full round at once, but only if its terms say so', () => {
+    const joining = (change: Partial<RoundState>) =>
+      nextAction(round(PHASE.joining, change), CUTOFF - 1, price(HIGH, CUTOFF - 1));
+    assert.equal(joining({ closeWhenFull: true, participants: 7 }), 'close');
+    assert.equal(joining({ closeWhenFull: true, participants: 6 }), null);
+    assert.equal(joining({ closeWhenFull: false, participants: 7 }), null);
+  });
+
+  void it('can leave out the readings the contract does not need', () => {
+    const frugal = (change: Partial<RoundState>, price8: bigint) =>
+      nextAction(active(change), now, price(price8, now), { idleReadings: false });
+    // A high price and no timer running: nothing a reading would change.
+    assert.equal(frugal({}, HIGH), null);
+    assert.equal(frugal({ lastReading: now - 4_000 }, HIGH), null);
+    // Low, or a timer to clear, is read as usual.
+    assert.equal(frugal({}, LOW), 'observe');
+    assert.equal(frugal({ lastReading: now - 1, lowSince: now - 100 }, HIGH), 'observe');
+    assert.equal(frugal({ lastReading: now - 150, lowSince: now - 300 }, LOW), 'observe');
+  });
 
   void it('reads again once half the allowed gap has passed', () => {
     const state = active({ lastReading: now - 149 });

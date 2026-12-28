@@ -13,6 +13,7 @@ import {
   chainTime,
   collect,
   decryptFilledCover,
+  finishClosing,
   increaseTime,
   join as joinRound,
   UNIT,
@@ -81,36 +82,43 @@ void describe('visitor rounds', async function () {
     await joinRound(made.cover, id, visitor, true, amount);
   }
 
-  void it('lets one visitor see a whole round, as the seventh to join', async () => {
+  const DAY = 24 * 3600;
+  const feedOf = async (made: Awaited<ReturnType<typeof prepared>>) =>
+    viem.getContractAt('PublicDemoFeed', made.deployment.publicDemoFeed ?? '0x');
+  const drop = async (made: Awaited<ReturnType<typeof prepared>>) =>
+    (await feedOf(made)).write.drop({ account: visitor });
+
+  void it('lets one visitor go from joining to a payout in minutes', async () => {
     const made = await prepared();
     const id = BigInt(await visitorRound(made.options()));
 
     const round = await readRound(made.keeper(), id);
-    assert.deepEqual([round.phase, round.participants, round.maxParticipants], [PHASE.joining, 6, 12]);
+    assert.deepEqual([round.phase, round.participants, round.maxParticipants], [PHASE.joining, 6, 7]);
+    assert.equal(round.closeWhenFull, true);
     assert.deepEqual(round.sources, [made.deployment.publicDemoFeed]);
     assert.deepEqual([round.lowFor, round.maxGap], [120, 100]);
-    assert.equal(round.expiry - round.cutoff, 2 * 3600);
+    assert.equal(round.expiry - round.cutoff, DAY);
     const left = round.cutoff - (await chainTime());
-    assert.ok(left > 3000 && left <= 3600, `${String(left)} s left to join`);
+    assert.ok(left > 5 * DAY - 600 && left <= 5 * DAY, `${String(left)} s left to join`);
 
-    // The most one entry may ask: the others' capital always covers it.
+    // Days later, with no script running. The most one entry may ask: the others' capital covers it.
+    await increaseTime(3 * DAY);
+    const start = await chainTime();
     await visit(made, id, 10_000n * UNIT);
-    await increaseTime(3600);
-    await keepOnce(made.keeper());
+    await made.cover.write.closeJoining([id]);
+    await finishClosing(made.cover, id);
     assert.equal((await readRound(made.keeper(), id)).phase, PHASE.active);
     await made.cover.write.revealMyCover([id], { account: visitor });
     assert.equal(await decryptFilledCover(made.cover, id, visitor), 10_000n * UNIT);
 
-    const feed = await viem.getContractAt('PublicDemoFeed', round.sources[0]);
-    await feed.write.drop({ account: visitor });
+    await drop(made);
     for (const wait of [5, 90, 40]) {
       await increaseTime(wait);
       await made.cover.write.observe([id], { account: visitor });
     }
-    await keepOnce(made.keeper());
-
-    assert.equal((await readRound(made.keeper(), id)).phase, PHASE.settled);
+    await made.cover.write.settle([id]);
     assert.equal((await collect(made.cover, id, visitor)).payout, 10_000n * UNIT);
+    assert.ok((await chainTime()) - start < 600);
   });
 
   void it('keeps a round within its own limits, and can cover in full whatever a lone visitor asks', async () => {
@@ -135,16 +143,16 @@ void describe('visitor rounds', async function () {
 
   void it('takes the times to join and run from the options', async () => {
     const made = await prepared();
-    const id = BigInt(await visitorRound(made.options({ join: 900, term: 1800 })));
+    const id = BigInt(await visitorRound(made.options({ join: 2 * DAY, term: 1800 })));
     const round = await readRound(made.keeper(), id);
     assert.equal(round.expiry - round.cutoff, 1800);
-    assert.ok(round.cutoff - (await chainTime()) <= 900);
+    assert.ok(round.cutoff - (await chainTime()) <= 2 * DAY);
   });
 
   void it('refuses too short a joining time before spending anything', async () => {
     const made = await prepared();
     const sent = await transactions(made.account.address);
-    await assert.rejects(visitorRound(made.options({ join: 899 })), /at least 900 s/);
+    await assert.rejects(visitorRound(made.options({ join: 2 * DAY - 1 })), /at least 172800 s/);
     await assert.rejects(visitorRound(made.options({ term: 400 })), /at least 420 s/);
     assert.equal(await transactions(made.account.address), sent);
   });
@@ -250,36 +258,100 @@ void describe('visitor rounds', async function () {
   void it('leaves a round whose joining closed before it was filled, and opens another', async () => {
     const made = await prepared();
     await assert.rejects(visitorRound(made.options({ zama: failingAt(3) })), /connection lost/);
-    await increaseTime(3600);
+    await increaseTime(5 * DAY);
 
     const id = await visitorRound(made.options());
     assert.equal(id, 3);
     assert.equal((await readRound(made.keeper(), 3n)).participants, 6);
   });
 
-  void it('keeps as many visitor rounds open for joining as asked, serving all rounds', async () => {
+  void it('keeps three rounds open with a free place and a day to join, replacing used and expiring ones', async () => {
     const made = await prepared();
     const count = () => made.cover.read.roundCount();
-    const run = (wanted = 1) => maintain({ ...made.options(), wanted });
+    const run = (wanted = 3) => maintain({ ...made.options(), wanted });
+    const phase = async (id: bigint) => (await readRound(made.keeper(), id)).phase;
 
-    // The deployment's demo round has nobody in it, so it does not count.
+    // Rounds 2, 3 and 4. The deployment's demo round has nobody in it, so it does not count.
     await run();
-    assert.equal(await count(), 3n);
+    assert.equal(await count(), 5n);
     const sent = await transactions(made.account.address);
     await run();
     assert.equal(await transactions(made.account.address), sent);
-    await run(2);
-    assert.equal(await count(), 4n);
 
-    // With less than five minutes left to join, a round no longer counts.
-    const { cutoff } = await readRound(made.keeper(), 3n);
-    await increaseTime(cutoff - 200 - (await chainTime()));
+    // A visitor, or one wallet that pays nothing, takes the free place of round 2.
+    await visit(made, 2n, 100n * UNIT);
     await run();
-    assert.equal(await count(), 5n);
-    // The keeper's work is done in the same run.
-    await increaseTime(300);
+    assert.equal(await count(), 6n);
+    // The full round is closed at once.
+    assert.equal(await phase(2n), PHASE.active);
+
+    // With less than a day left to join, a round no longer counts.
+    const { cutoff } = await readRound(made.keeper(), 5n);
+    await increaseTime(cutoff - DAY + 100 - (await chainTime()));
     await run();
-    assert.equal((await readRound(made.keeper(), 2n)).phase, PHASE.active);
+    assert.equal(await count(), 9n);
+    // The unused ones are closed at their cutoff, and settled when their cover ends.
+    await increaseTime(DAY);
+    await run();
+    assert.equal(await phase(3n), PHASE.active);
+    assert.equal(await phase(2n), PHASE.active);
+    await increaseTime(DAY);
+    await run();
+    assert.equal(await phase(3n), PHASE.settled);
+  });
+
+  void it('takes no reading that the contract does not need', async () => {
+    const made = await prepared();
+    const run = () => maintain({ ...made.options(), wanted: 1 });
+    await run();
+    await visit(made, 2n, 100n * UNIT);
+    await run();
+    await increaseTime(3600);
+    await run();
+    assert.ok(!made.names().some((name) => name.startsWith('observe')));
+    // A low price is read.
+    await drop(made);
+    await assert.doesNotReject(run());
+    assert.ok(made.names().some((name) => name.startsWith('observe round 2')));
+  });
+
+  void it('waits out a drop of the demo price, sending nothing it would lose', async () => {
+    const made = await prepared();
+    // A round on the demo price that our wallets were not put into.
+    const feeds = { sources: [made.deployment.publicDemoFeed ?? '0x'], maxAges: [86_400] };
+    const other = await further(made, feeds);
+    await drop(made);
+    const sent = await transactions(made.account.address);
+
+    await assert.rejects(visitorRound(made.options()), /nobody can join.*\$0\.90.*drop.*ends at 2\d{3}-.*run again/);
+    await assert.rejects(joinOpenRound({ ...made.options(), id: other }), /nobody can join.*\$0\.90/);
+    // A scheduled run is not a failure for it.
+    await maintain({ ...made.options(), wanted: 1 });
+    assert.match(made.lines.join('\n'), /nobody can join.*ends at.*no new visitor round/);
+    assert.equal(await transactions(made.account.address), sent);
+    assert.equal(await made.cover.read.roundCount(), 3n);
+
+    await increaseTime(600);
+    await maintain({ ...made.options(), wanted: 1 });
+    assert.equal((await readRound(made.keeper(), 3n)).participants, 6);
+  });
+
+  void it('stops before joining if a drop starts while the round is being filled, and finishes later', async () => {
+    const made = await prepared();
+    let calls = 0;
+    const dropping: typeof zama = {
+      ...zama,
+      encryptJoin: async (...args) => {
+        if (++calls === 3) await drop(made);
+        return zama.encryptJoin(...args);
+      },
+    };
+    await assert.rejects(visitorRound(made.options({ zama: dropping })), /nobody can join/);
+    assert.equal((await readRound(made.keeper(), 2n)).participants, 2);
+
+    await increaseTime(600);
+    assert.equal(await visitorRound(made.options()), 2);
+    assert.equal((await readRound(made.keeper(), 2n)).participants, 6);
   });
 
   void it('finishes an unfinished round first when maintaining', async () => {
@@ -302,17 +374,17 @@ void describe('visitor rounds', async function () {
   void it('opens no round it could not see through, but goes on serving those there are', async () => {
     const made = await prepared();
     const id = BigInt(await visitorRound(made.options()));
-    await increaseTime(3600);
+    await increaseTime(5 * DAY);
     const sent = await transactions(made.account.address);
     const spent = made.context('visitor.json').sender.spent();
     // Enough to close and finish what there is, far from enough for a new round and its upkeep.
-    const short = made.context('visitor.json', spent + 20_000_000n * price, steady);
+    const short = made.context('visitor.json', spent + 30_000_000n * price, steady);
 
     await assert.rejects(maintain({ ...made.options(short), wanted: 1 }), /MAX_SPEND_BNB.*no new visitor round/);
     assert.equal((await readRound(made.keeper(), id)).phase, PHASE.active);
     assert.equal(await made.cover.read.roundCount(), 3n);
-    // Only the keeper's: close 1 and 2, finish 1 and 2, one reading.
-    assert.equal((await transactions(made.account.address)) - sent, 5);
+    // Only the keeper's: rounds 0, 1 and 2 are closed and finished.
+    assert.equal((await transactions(made.account.address)) - sent, 6);
     await assert.rejects(visitorRound(made.options(short)), /no new visitor round/);
     assert.equal(await made.cover.read.roundCount(), 3n);
   });
@@ -330,16 +402,11 @@ void describe('visitor rounds', async function () {
 
   void it('opens no more rounds in a day than its limit', async () => {
     const made = await prepared();
-    const run = () => maintain({ ...made.options({ daily: 2 }), wanted: 1 });
-    await run();
-    await increaseTime(3600);
-    await run();
-    await increaseTime(3600);
+    const run = () => maintain({ ...made.options({ daily: 2 }), wanted: 3 });
 
     await assert.rejects(run(), /2 visitor rounds in the last 24 hours/);
     assert.equal(await made.cover.read.roundCount(), 4n);
-    assert.equal((await readRound(made.keeper(), 3n)).phase, PHASE.active);
-    await increaseTime(24 * 3600);
+    await increaseTime(DAY);
     await run();
     assert.equal(await made.cover.read.roundCount(), 5n);
   });
@@ -389,7 +456,7 @@ void describe('visitor rounds', async function () {
       Object.entries(journal.notes).filter(([key]) => !key.startsWith('visitor round 0 ')),
     );
     writeFileSync(path, JSON.stringify(journal));
-    await increaseTime(3600);
+    await increaseTime(5 * DAY);
 
     assert.equal(await visitorRound(made.options()), 3);
   });
@@ -397,13 +464,13 @@ void describe('visitor rounds', async function () {
   void it('leaves a round that strangers filled, and opens another', async () => {
     const made = await prepared();
     await assert.rejects(visitorRound(made.options({ zama: failingAt(3) })), /connection lost/);
-    const strangers = (await viem.getWalletClients()).slice(2, 12).map((wallet) => wallet.account.address);
+    const strangers = (await viem.getWalletClients()).slice(2, 7).map((wallet) => wallet.account.address);
     const token = await viem.getContractAt('TestWrapper', made.token.address);
     for (const stranger of strangers) {
       await token.write.setOperator([made.cover.address, 2 ** 48 - 1], { account: stranger });
       await joinRound(made.cover, 2n, stranger, true, UNIT);
     }
-    assert.equal((await readRound(made.keeper(), 2n)).participants, 12);
+    assert.equal((await readRound(made.keeper(), 2n)).participants, 7);
 
     assert.equal(await visitorRound(made.options()), 3);
   });
@@ -412,7 +479,7 @@ void describe('visitor rounds', async function () {
   const joins = (made: Awaited<ReturnType<typeof prepared>>) => made.names().filter((name) => name.startsWith('join'));
 
   /** A further round like the live one, with `change` to its terms. */
-  async function further(made: Awaited<ReturnType<typeof prepared>>, change: Record<string, number | bigint>) {
+  async function further(made: Awaited<ReturnType<typeof prepared>>, change: Record<string, unknown>) {
     const [live] = await made.cover.read.getRound([0n]);
     const cutoff = (await chainTime()) + 3600;
     const terms = { ...live, cutoff, expiry: cutoff + 24 * 3600, ...change };

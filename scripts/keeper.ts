@@ -2,7 +2,7 @@
 // Run: node scripts/keeper.ts            (keeps running)
 //      node scripts/keeper.ts once       does what is due and exits, with 1 if any of it failed
 //      node scripts/keeper.ts cancel-stuck <round id>
-import { encodeFunctionData, type Address, type ContractFunctionArgs, type Hex } from 'viem';
+import { encodeFunctionData, parseAbi, type Address, type ContractFunctionArgs, type Hex } from 'viem';
 
 import { artifact, chainNow, cli, describe, liveContext, sourceAbi, SpendCapError, type Context } from './chain.ts';
 import { deploymentPath, requireDeployment } from './deploy.ts';
@@ -19,6 +19,9 @@ export interface RoundState {
   lowFor: number;
   maxGap: number;
   triggerPrice8: bigint;
+  participants: number;
+  maxParticipants: number;
+  closeWhenFull: boolean;
   lowSince: number;
   lastReading: number;
 }
@@ -35,18 +38,26 @@ const MAX_AHEAD = 60;
 
 /**
  * What a round needs now, at chain time `now`, with `price` from each of its sources. Cancelling a
- * stuck round is never chosen here: it is a separate command.
+ * stuck round is never chosen here: it is a separate command. Without `idleReadings`, no reading is
+ * taken that would change nothing: a price above the trigger with no timer running.
  */
-export function nextAction(round: RoundState, now: number, price: readonly SourcePrice[]): Action | null {
+export function nextAction(
+  round: RoundState,
+  now: number,
+  price: readonly SourcePrice[],
+  { idleReadings = true }: { idleReadings?: boolean } = {},
+): Action | null {
   switch (round.phase) {
-    case PHASE.joining:
-      return now >= round.cutoff ? 'close' : null;
+    case PHASE.joining: {
+      const full = round.closeWhenFull && round.participants === round.maxParticipants;
+      return now >= round.cutoff || full ? 'close' : null;
+    }
     case PHASE.closing:
       return 'finish';
     case PHASE.triggered:
       return 'settle';
     case PHASE.active:
-      return now >= round.expiry ? 'settle' : readingDue(round, now, price) ? 'observe' : null;
+      return now >= round.expiry ? 'settle' : readingDue(round, now, price, idleReadings) ? 'observe' : null;
     default:
       return null;
   }
@@ -62,10 +73,11 @@ function readable(price: readonly SourcePrice[], now: number): boolean {
   );
 }
 
-function readingDue(round: RoundState, now: number, price: readonly SourcePrice[]): boolean {
+function readingDue(round: RoundState, now: number, price: readonly SourcePrice[], idle: boolean): boolean {
   if (!readable(price, now)) return false;
-  if (round.lastReading === 0) return true;
   const low = price.every((p) => p.price8 <= round.triggerPrice8);
+  if (!idle && !low && round.lowSince === 0) return false;
+  if (round.lastReading === 0) return true;
   // Start the timer, or clear it, as soon as the price crosses the trigger.
   if (low !== (round.lowSince !== 0)) return true;
   if (low && now >= round.lowSince + round.lowFor) return true;
@@ -78,6 +90,8 @@ export interface KeeperContext extends Context {
   zama: Zama;
   /** How long to wait for a public decryption, which took 7.4 s when measured live. */
   decryptSeconds?: number;
+  /** Whether to read the price of an active round when nothing hangs on it. True if not given. */
+  idleReadings?: boolean;
 }
 
 export async function readRound(context: Pick<KeeperContext, 'publicClient' | 'sender' | 'cover'>, id: bigint) {
@@ -96,7 +110,7 @@ export async function readRound(context: Pick<KeeperContext, 'publicClient' | 's
 /** The price of each source. One that cannot be read counts as having none. */
 export async function readPrice(
   { publicClient, sender }: Pick<Context, 'publicClient' | 'sender'>,
-  round: Awaited<ReturnType<typeof readRound>>,
+  round: Pick<Awaited<ReturnType<typeof readRound>>, 'sources' | 'maxAges'>,
 ): Promise<SourcePrice[]> {
   return Promise.all(
     round.sources.map(async (address, i) => {
@@ -111,6 +125,44 @@ export async function readPrice(
       }
     }),
   );
+}
+
+export class JoinPriceError extends Error {
+  override name = 'JoinPriceError';
+}
+
+const dollars = (price8: bigint) => `$${(Number(price8) / 1e8).toFixed(2)}`;
+const dropAbi = parseAbi(['function droppedUntil() view returns (uint256)']);
+
+/**
+ * Stops, saying why, while QuietCover would refuse every join of a round with these sources: the
+ * price of one is at or below the join price, or cannot be used.
+ */
+export async function checkJoinPrice(
+  context: Pick<Context, 'publicClient' | 'sender'>,
+  round: Pick<Awaited<ReturnType<typeof readRound>>, 'sources' | 'maxAges' | 'joinPrice8'>,
+  what: string,
+): Promise<void> {
+  const prices = await readPrice(context, round);
+  const now = await chainNow(context);
+  for (const [i, price] of prices.entries()) {
+    const source = round.sources[i];
+    if (!readable([price], now)) {
+      throw new JoinPriceError(`${what}: nobody can join, as the price of ${source} is stale or unreadable`);
+    }
+    if (price.price8 > round.joinPrice8) continue;
+    // Only the demo feed that anyone can lower says when its drop ends.
+    const until = await context.sender
+      .read((at) =>
+        context.publicClient.readContract({ address: source, abi: dropAbi, functionName: 'droppedUntil', ...at }),
+      )
+      .then(Number, () => 0);
+    const ends = until > now ? `. A drop of the demo price ends at ${new Date(until * 1000).toISOString()}` : '';
+    throw new JoinPriceError(
+      `${what}: nobody can join while the price is at or below ${dollars(round.joinPrice8)}, and it is ` +
+        `${dollars(price.price8)}${ends}: run again ${ends ? 'after that' : 'once it has recovered'}`,
+    );
+  }
 }
 
 type CoverCall = ContractFunctionArgs<ReturnType<typeof artifact<'QuietCover'>>['abi'], 'nonpayable'>;
@@ -221,7 +273,7 @@ export async function keeperTick(context: KeeperContext, memory = newMemory()) {
           context.log(`round ${String(id)}: price is usable again`);
         }
       }
-      const action = nextAction(round, now, price);
+      const action = nextAction(round, now, price, context);
       if (action === 'finish') closing.push(id);
       else if (action) {
         await performAction(context, id, action);

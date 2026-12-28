@@ -1,12 +1,14 @@
-// Demo rounds for a visitor who comes alone: each is joined beforehand by 3 buyers and 3 investors
-// from our test wallets, so that the visitor is the seventh. The same six can join any other open
-// round that fits them. Safe to run again after a failure.
+// Demo rounds for a visitor who comes alone, at any hour: each has 7 places, 6 of them taken
+// beforehand by 3 buyers and 3 investors from our test wallets, and may be closed as soon as the
+// visitor takes the last one. The same six can join any other open round that fits them. Safe to run
+// again after a failure.
 // Their amounts are drawn from the signing key, so a second run finds the same ones, and are never
 // written down here.
 // Run: node scripts/visitor.ts visitor-round                 finish the unfinished round, or open one
-//      node scripts/visitor.ts maintain [rounds to keep open, 1]   also do what the keeper would
+//      node scripts/visitor.ts maintain [rounds to keep open, 1]   also serve every round
 //      node scripts/visitor.ts join <round> [--investor-first]     join an open round with our six
-// The first two take --join <minutes> (60), --term <minutes> (120) and --daily <rounds a day> (8).
+// The first two take --join <minutes> (7200: 5 days), --term <minutes> (1440: a day) and
+// --daily <rounds a day> (8).
 // All need REHEARSAL_KEYS_FILE, outside the repository. The exit code is 1 if anything could not be
 // done, and 75 if another run holds the account's lock.
 import { createHmac } from 'node:crypto';
@@ -24,24 +26,52 @@ import {
   SpendCapError,
   type Context,
 } from './chain.ts';
-import { createRound, DEMO, deploymentPath, RATE_BPS, requireDeployment, UNIT, type Deployment } from './deploy.ts';
-import { finishedRounds, keepOnce, PHASE, readRound, roundCount, sleep } from './keeper.ts';
+import {
+  createRound,
+  DEMO,
+  deploymentPath,
+  JOIN_PRICE,
+  RATE_BPS,
+  requireDeployment,
+  UNIT,
+  type Deployment,
+} from './deploy.ts';
+import {
+  checkJoinPrice,
+  finishedRounds,
+  JoinPriceError,
+  keepOnce,
+  PHASE,
+  readRound,
+  roundCount,
+  sleep,
+} from './keeper.ts';
 import { loadParticipants, testWallets, type Participant } from './rehearsal.ts';
 import { bscTestnetZama, type Zama } from './zama.ts';
 
-/** How long a visitor round is open for joining, and then runs, in seconds. */
-const JOIN = 60 * 60;
-const TERM = 2 * 60 * 60;
+const DAY = 24 * 60 * 60;
+/**
+ * How long a visitor round is open for joining, and how long after that its cover ends, in seconds.
+ * A full one may be closed at once, so a visitor's cover runs from when they close it until a day
+ * after the cutoff: at least a day to lower the price and check it. Longer would only keep our own
+ * money, and an unvisited round, waiting.
+ */
+const JOIN = 5 * DAY;
+const TERM = DAY;
+/**
+ * A visitor round with less than this left to join is replaced. Joining must last at least twice as
+ * long, or every run would replace every round.
+ */
+const TIME_LEFT = DAY;
+const SHORTEST_JOIN = 2 * TIME_LEFT;
 /**
  * Filling a round takes a few minutes, and longer when an encryption or decryption has to be asked
  * again: with less time to join than this it could close first.
  */
 const MIN_JOIN = 15 * 60;
-/** A round with less time than this left to join is no longer one a visitor can count on. */
-const TIME_TO_VISIT = 300;
 /** QuietCover's CLOSING_TIME: a term must leave this on top of the time the price must stay low. */
 const CLOSING_TIME = 300;
-const PLACES = 12;
+const PLACES = 7;
 /**
  * The wallets that take part, the first 3 buyers and the next 3 investors, and the least and most
  * each may ask or give, in whole tokens. The investors' least, 24,000 together, covers the buyers'
@@ -55,7 +85,6 @@ const RANGES = [BUYER, BUYER, BUYER, INVESTOR, INVESTOR, INVESTOR];
 const SEATS = RANGES.length;
 /** A wallet short of private money is given enough for this many rounds, to send fewer transactions. */
 const TOP_UP_ROUNDS = 10n;
-const DAY = 24 * 60 * 60;
 /** How many visitor rounds may be opened in any 24 hours, unless told otherwise. */
 const DAILY = 8;
 
@@ -107,11 +136,12 @@ function setUp(options: VisitorOptions) {
   const join = options.join ?? JOIN;
   const term = options.term ?? TERM;
   const daily = options.daily ?? DAILY;
-  if (join < MIN_JOIN) throw new Error(`joining must last at least ${String(MIN_JOIN)} s`);
+  if (join < SHORTEST_JOIN) throw new Error(`joining must last at least ${String(SHORTEST_JOIN)} s`);
   const shortest = DEMO.lowFor + CLOSING_TIME;
   if (term < shortest) throw new Error(`the term must be at least ${String(shortest)} s`);
   const wallets = testWallets({ ...options, cover, token, underlying, sleep });
-  const context = { ...options, cover };
+  // Nothing hangs on a reading while the price is up, and each one costs.
+  const context = { ...options, cover, idleReadings: false };
 
   /** The number of the round being made, and under which its id is noted. */
   const nextKey = `next visitor round of ${cover}`;
@@ -189,12 +219,13 @@ function setUp(options: VisitorOptions) {
     if (opened.length >= daily) {
       throw new Error(`${String(opened.length)} visitor rounds in the last 24 hours: no new visitor round`);
     }
-    const readings = (from: number, until: number, maxGap: number) =>
-      BigInt(Math.ceil(Math.max(0, until - from) / Math.floor(maxGap / 2 || 1))) * READING_GAS;
-    let gas = OPEN_GAS + END_GAS + readings(0, term, DEMO.maxGap);
+    // Readings are taken only while the price is low: enough to trigger once, and two to spare.
+    const readings = (lowFor: number, maxGap: number) =>
+      BigInt(Math.ceil(lowFor / Math.floor(maxGap / 2 || 1)) + 2) * READING_GAS;
+    let gas = OPEN_GAS + END_GAS + readings(DEMO.lowFor, DEMO.maxGap);
     for (const round of await unfinishedRounds()) {
       if (round.phase === PHASE.cancelled || round.phase === PHASE.settled) continue;
-      gas += END_GAS + readings(Math.max(now, round.cutoff), round.expiry, round.maxGap);
+      gas += END_GAS + readings(round.lowFor, round.maxGap);
     }
     await checkAfford(gas, 'a new round with those unfinished', 'no new visitor round');
     return opened;
@@ -202,6 +233,9 @@ function setUp(options: VisitorOptions) {
 
   async function createAndFill(): Promise<number> {
     const n = current();
+    // Not while nobody could join: filling it would have to wait.
+    const priced = { sources: [demoSource()], maxAges: [DEMO.maxAge], joinPrice8: JOIN_PRICE };
+    await checkJoinPrice(context, priced, 'a new visitor round');
     const now = await chainNow(context);
     const opened = await checkMayOpen(now);
     // Money and approvals first: joining has a deadline once the round exists.
@@ -232,7 +266,8 @@ function setUp(options: VisitorOptions) {
       (round) =>
         round.phase === PHASE.joining &&
         round.sources[0] === source &&
-        round.cutoff - now >= TIME_TO_VISIT &&
+        round.closeWhenFull &&
+        round.cutoff - now >= TIME_LEFT &&
         round.participants >= SEATS &&
         round.participants < round.maxParticipants,
     ).length;
@@ -321,8 +356,9 @@ export async function joinOpenRound(options: VisitorOptions & { id: bigint; inve
 }
 
 /**
- * Does what is due in every round, and opens one more visitor round if fewer than `wanted` are
- * open. A round that cannot be served does not stop the new one, but is reported at the end.
+ * Does what is due in every round, and opens visitor rounds until `wanted` have a free place and at
+ * least a day left to join. A round that cannot be served does not stop the new ones, but is reported
+ * at the end. While the demo price is dropped, the new ones wait for a later run.
  */
 export async function maintain(options: VisitorOptions & { wanted: number }): Promise<void> {
   const { context, demoSource, finishPending, createAndFill, openRounds } = setUp(options);
@@ -332,8 +368,13 @@ export async function maintain(options: VisitorOptions & { wanted: number }): Pr
     if (error instanceof SpendCapError) throw error;
     failure = error;
   });
-  await finishPending();
-  if ((await openRounds()) < options.wanted) await createAndFill();
+  try {
+    await finishPending();
+    for (let open = await openRounds(); open < options.wanted; open++) await createAndFill();
+  } catch (error) {
+    if (!(error instanceof JoinPriceError)) throw error;
+    options.log(`${error.message}: no new visitor round for now`);
+  }
   if (failure !== undefined) throw new Error(describe(failure));
 }
 

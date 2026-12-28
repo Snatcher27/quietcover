@@ -1,5 +1,5 @@
 // Deploys the contracts and creates rounds, recording them in the deployment file.
-// Run: node scripts/deploy.ts                      deploy, one live round and one demo round
+// Run: node scripts/deploy.ts                      deploy what is new, and one live round
 //      node scripts/deploy.ts demo-round           another short demo round
 //      node scripts/deploy.ts chainlink-round <joining days> <term days>
 //                                                  another round on the Chainlink price only
@@ -13,6 +13,8 @@ import {
   parseAbi,
   parseEventLogs,
   parseUnits,
+  toFunctionSelector,
+  type AbiFunction,
   type Address,
   type Hex,
 } from 'viem';
@@ -42,6 +44,17 @@ export interface Deployment {
   liveRound: number;
   /** Further rounds on the Chainlink price, opened after the live one. */
   chainlinkRounds?: number[];
+  /** The QuietCover replaced, with its rounds. Nothing reads it: a record only. */
+  previous?: Previous;
+}
+
+/** A replaced QuietCover and whichever of its rounds were recorded. */
+export interface Previous {
+  quietCover: Address;
+  liveRound?: number;
+  demoRounds?: number[];
+  chainlinkRounds?: number[];
+  previous?: Previous;
 }
 
 /** How long joining and the rest of a round last, in seconds, and its limits. */
@@ -90,7 +103,7 @@ export const UNIT = 1_000_000n;
 export const PEG = 100_000_000n;
 const TRIGGER = 97_000_000n;
 /** Nobody can join at or below this price. */
-const JOIN_PRICE = 99_000_000n;
+export const JOIN_PRICE = 99_000_000n;
 export const RATE_BPS = 200;
 
 export function deploymentPath(env = process.env): string {
@@ -137,29 +150,43 @@ async function checkRecorded(
   if (!same) throw wrong(`${getter}() is ${found}, not ${value}`);
 }
 
-/** Deploys the contract called `key`, unless the file already has one with code on the chain. */
+/** Whether `code` answers the current `createRound`, which an older version's terms do not fit. */
+function isCurrentCover(code: Hex): boolean {
+  const { abi } = artifact('QuietCover');
+  const create = (abi as readonly AbiFunction[]).find(({ name }) => name === 'createRound');
+  return create !== undefined && code.includes(toFunctionSelector(create).slice(2));
+}
+
+/**
+ * Deploys the contract called `key`, unless the file already has one with code on the chain that
+ * `current` accepts. `replaced` is the one it did not accept.
+ */
 async function ensureContract(
   context: Context,
   file: Partial<Deployment>,
   key: ContractKey,
   data: Hex,
   holds?: Identity,
-): Promise<{ address: Address; deployed: boolean }> {
+  current: (code: Hex) => boolean = () => true,
+): Promise<{ address: Address; deployed: boolean; replaced?: Address }> {
   const { sender, account, publicClient } = context;
-  const hasCode = async (address: Address) =>
-    (await sender.read((at) => publicClient.getCode({ address, ...at }))) !== undefined;
+  const codeAt = (address: Address) => sender.read((at) => publicClient.getCode({ address, ...at }));
   const recorded = file[key];
-  if (recorded && (await hasCode(recorded))) {
+  const code = recorded && (await codeAt(recorded));
+  let replaced: Address | undefined;
+  if (recorded && code) {
     if (holds) await checkRecorded(context, key, recorded, holds);
-    return { address: recorded, deployed: false };
+    if (current(code)) return { address: recorded, deployed: false };
+    replaced = recorded;
   }
 
-  const name = `deploy ${key}`;
+  // Named after what it replaces, so that a run that stops before recording it finds the same step.
+  const name = replaced ? `deploy ${key} replacing ${replaced}` : `deploy ${key}`;
   // A step confirmed earlier counts only if its contract is on this chain.
-  if (recorded) sender.forget(name);
+  if (recorded && !replaced) sender.forget(name);
   const { contractAddress } = await sender.send(name, account, { data });
-  if (!contractAddress || !(await hasCode(contractAddress))) throw new Error(`${name} left no contract`);
-  return { address: getAddress(contractAddress), deployed: true };
+  if (!contractAddress || !(await codeAt(contractAddress))) throw new Error(`${name} left no contract`);
+  return { address: getAddress(contractAddress), deployed: true, replaced };
 }
 
 /** Sets the demo price, unless it already is `price8` and fresh. */
@@ -229,12 +256,14 @@ export interface DeployOptions {
   underlying: Address;
   chainlinkFeed: Address;
   live?: RoundPlan;
-  demo?: RoundPlan;
+  /** `null` for no demo round: visitor rounds are opened by scripts/visitor.ts. */
+  demo?: RoundPlan | null;
 }
 
 /**
- * Deploys what is not yet deployed and creates the live round and the first demo round. Every
- * address is saved as soon as it exists, so a run that stops can be started again.
+ * Deploys what is not yet deployed, or is an older QuietCover, and creates the live round and, unless
+ * told not to, the first demo round. Every address is saved as soon as it exists, so a run that stops
+ * can be started again.
  */
 export async function deploy(context: Context, options: DeployOptions): Promise<Deployment> {
   const { path, token, underlying, chainlinkFeed, live = LIVE, demo = DEMO } = options;
@@ -279,23 +308,31 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     'quietCover',
     encodeDeployData({ abi: cover.abi, bytecode: cover.bytecode, args: [token] }),
     { getter: 'token', value: token },
+    isCurrentCover,
   );
   if (quietCover.deployed) {
+    const { liveRound, demoRounds = [], chainlinkRounds, previous } = file;
     // Rounds recorded for an earlier contract do not exist in this one.
     delete file.liveRound;
     delete file.chainlinkRounds;
-    await save({ demoRounds: [] });
+    // In one write: the old rounds are never recorded as the new contract's, nor lost.
+    await save({
+      quietCover: quietCover.address,
+      demoRounds: [],
+      ...(quietCover.replaced && {
+        previous: { quietCover: quietCover.replaced, liveRound, demoRounds, chainlinkRounds, previous },
+      }),
+    });
   }
-  await save({ quietCover: quietCover.address });
 
   await checkSource(context, chainlinkSource.address, live.maxAge, 'The Chainlink price');
-  await checkSource(context, publicDemoFeed.address, demo.maxAge, 'The demo price');
+  if (demo) await checkSource(context, publicDemoFeed.address, demo.maxAge, 'The demo price');
 
   if (file.liveRound === undefined) {
     const name = `create live round of ${quietCover.address}`;
     await save({ liveRound: await createRound(context, quietCover.address, chainlinkSource.address, live, name) });
   }
-  if (!file.demoRounds?.length) await createDemoRound(context, path, demo);
+  if (demo && !file.demoRounds?.length) await createDemoRound(context, path, demo);
   return requireDeployment(path);
 }
 
@@ -398,7 +435,7 @@ if (import.meta.main) {
       throw new Error(`unknown command ${command}`);
     } else {
       const { token, underlying, chainlinkFeed } = BSC_TESTNET;
-      const deployment = await deploy(context, { path, token, underlying, chainlinkFeed });
+      const deployment = await deploy(context, { path, token, underlying, chainlinkFeed, demo: null });
       context.log(JSON.stringify(deployment));
     }
     context.log(`spent so far: ${String(context.sender.spent())} wei`);

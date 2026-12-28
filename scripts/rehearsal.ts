@@ -31,7 +31,17 @@ import {
   type Deployment,
   type RoundPlan,
 } from './deploy.ts';
-import { nextAction, performAction, PHASE, readPrice, readRound, sleep, within, type KeeperContext } from './keeper.ts';
+import {
+  checkJoinPrice,
+  nextAction,
+  performAction,
+  PHASE,
+  readPrice,
+  readRound,
+  sleep,
+  within,
+  type KeeperContext,
+} from './keeper.ts';
 import { bscTestnetZama, type Zama } from './zama.ts';
 
 type Role = 'buyer' | 'investor' | 'short';
@@ -61,7 +71,10 @@ const GAIN_BITS = 5n;
 const LOW_PRICE = 90_000_000n;
 const POLL = 10;
 
-/** Round 0 triggers. Round 1 runs to expiry, with a long timer so that few readings are needed. */
+/**
+ * Round 0 triggers, and is closed as soon as all seven fill it. Round 1 runs to expiry, with a long
+ * timer so that few readings are needed.
+ */
 const ROUNDS: readonly (RoundPlan & { triggers: boolean })[] = [
   {
     triggers: true,
@@ -70,7 +83,7 @@ const ROUNDS: readonly (RoundPlan & { triggers: boolean })[] = [
     lowFor: 90,
     maxGap: 75,
     maxAge: 86_400,
-    maxParticipants: 8,
+    maxParticipants: CAST.length,
     closeWhenFull: true,
   },
   {
@@ -361,7 +374,8 @@ export function testWallets(options: WalletOptions) {
 
   /**
    * Joins whoever of `participants` has not, if the round is still open. `fund` sees to their money
-   * first, and `beforeSend` is called just before each of them joins.
+   * first, and `beforeSend` is called just before each of them joins. Stops with a JoinPriceError,
+   * sending nothing more, while the price lets nobody join.
    */
   async function joinRound(
     id: bigint,
@@ -370,7 +384,10 @@ export function testWallets(options: WalletOptions) {
   ) {
     const waiting = await missing(id, participants);
     if (waiting.length === 0) return;
-    if ((await readRound(options, id)).phase !== PHASE.joining) return;
+    const round = await readRound(options, id);
+    if (round.phase !== PHASE.joining) return;
+    const checkPrice = () => checkJoinPrice(options, round, `round ${String(id)}`);
+    await checkPrice();
     await fund(waiting);
     for (const who of waiting) {
       const { address } = who.account;
@@ -379,6 +396,8 @@ export function testWallets(options: WalletOptions) {
         return within(options.encryptSeconds ?? ENCRYPT_SECONDS, encrypted, 'encryption');
       });
       await beforeSend?.(who);
+      // A drop can begin at any time, and a join sent into one is paid for and refused.
+      await checkPrice();
       const args = [id, input.side, input.amount, input.proof] as const;
       const data = encodeFunctionData({ abi: coverAbi, functionName: 'join', args });
       await send(`join round ${String(id)} as ${address}`, who.account, cover, data);
@@ -543,6 +562,8 @@ export async function rehearse(options: RehearsalOptions): Promise<Report> {
     let result = sender.note(key);
     if (result === undefined) {
       const id = await roundFor(index);
+      // A run that stopped may have left the demo price low, or old, and then nobody could join.
+      if ((await readRound(context, id)).phase === PHASE.joining) await setDemoPrice(context, demoFeed, PEG);
       // Noted now, so that the charge can be checked against the wallet itself.
       await joinRound(id, participants, {
         beforeSend: async (who) => {

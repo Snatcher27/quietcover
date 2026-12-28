@@ -3,11 +3,11 @@ import { chmodSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { check } from 'prettier';
-import { parseEther, type Address } from 'viem';
+import { getAddress, parseEther, type Address, type Hex } from 'viem';
 import { generatePrivateKey } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
-import { createChainlinkRound, createDemoRound, deploy, readDeployment } from '../scripts/deploy.ts';
+import { createChainlinkRound, createDemoRound, deploy, readDeployment, type Deployment } from '../scripts/deploy.ts';
 import {
   cancelStuck,
   keeperTick,
@@ -60,6 +60,80 @@ void describe('scripts', async function () {
       // Nor without the journal: the file and the chain are enough.
       assert.deepEqual(await deploy(context('other.json'), options), first);
       assert.equal(await transactions(account.address), sent);
+    });
+
+    /** Puts at `address` a contract that answers every call with `token`: an older QuietCover has
+     * `token()` too, but not the current `createRound`. */
+    async function olderCover(token: Address): Promise<Address> {
+      const address: Address = `0x${Date.now().toString(16).padStart(40, '0')}`;
+      const bytecode: Hex = `0x7f${'0'.repeat(24)}${token.slice(2)}5f5260205ff3`;
+      await (await viem.getTestClient()).setCode({ address, bytecode });
+      return getAddress(address);
+    }
+
+    /** A deployment file of an older QuietCover, with its rounds, and the price contracts to keep. */
+    async function upgrading() {
+      const made = await setup();
+      const first = await deploy(made.context('deploy.json'), made.options);
+      const old = await olderCover(made.token.address);
+      const earlier = { ...first, quietCover: old, liveRound: 0, demoRounds: [1], chainlinkRounds: [5] };
+      writeFileSync(made.options.path, JSON.stringify(earlier));
+      const previous = { quietCover: old, liveRound: 0, demoRounds: [1], chainlinkRounds: [5] };
+      return { ...made, first, old, previous };
+    }
+
+    function checkUpgraded(after: Deployment, { first, previous }: Awaited<ReturnType<typeof upgrading>>): Deployment {
+      const { quietCover, liveRound, demoRounds, ...rest } = after;
+      assert.ok(quietCover !== first.quietCover && quietCover !== previous.quietCover);
+      assert.deepEqual([liveRound, demoRounds], [0, []]);
+      const { quietCover: _, liveRound: __, demoRounds: ___, ...kept } = first;
+      assert.deepEqual(rest, { ...kept, previous });
+      return after;
+    }
+
+    void it('replaces an older QuietCover, keeping the price contracts, with a new live round only', async () => {
+      const made = await upgrading();
+      const { context, options, account } = made;
+      const sent = await transactions(account.address);
+
+      const after = checkUpgraded(await deploy(context('deploy.json'), { ...options, demo: null }), made);
+      // The contract and the live round.
+      assert.equal((await transactions(account.address)) - sent, 2);
+      const cover = await viem.getContractAt('QuietCover', after.quietCover);
+      assert.equal(await cover.read.roundCount(), 1n);
+      assert.equal(await check(readFileSync(options.path, 'utf8'), { parser: 'json', printWidth: 120 }), true);
+
+      assert.deepEqual(await deploy(context('deploy.json'), { ...options, demo: null }), after);
+      assert.equal((await transactions(account.address)) - sent, 2);
+    });
+
+    void it('finishes a replacement that stopped, without deploying a second contract', async () => {
+      const made = await upgrading();
+      const { context, options, account, chainlink } = made;
+      const sent = await transactions(account.address);
+      // Stops once the contract is mined, before it is recorded: its code cannot be read.
+      const dying = {
+        ...publicClient,
+        getCode: async (args: Parameters<typeof publicClient.getCode>[0]) => {
+          const code = await publicClient.getCode(args);
+          if ((await transactions(account.address)) > sent && code && code.length > 1_000) {
+            const known = [made.first.demoFeed, made.first.publicDemoFeed, made.first.chainlinkSource];
+            if (!known.includes(getAddress(args.address))) throw new Error('connection lost');
+          }
+          return code;
+        },
+      };
+      const run = (client = publicClient) =>
+        deploy(context('deploy.json', undefined, client), { ...options, demo: null });
+      await assert.rejects(run(dying), /connection lost/);
+      assert.equal(readDeployment(options.path).quietCover, made.old);
+
+      // Then stops after recording it, before the live round.
+      await chainlink.write.set([99_920_000n, BigInt((await chainTime()) - 27 * 3600)]);
+      await assert.rejects(run(), /Chainlink price is not usable/);
+      await chainlink.write.set([99_920_000n, BigInt(await chainTime())]);
+      checkUpgraded(await run(), made);
+      assert.equal((await transactions(account.address)) - sent, 2);
     });
 
     void it('creates further demo rounds, on the public demo feed', async () => {
@@ -327,6 +401,22 @@ void describe('scripts', async function () {
       assert.equal(await phase(0n), PHASE.joining);
     });
 
+    void it('closes a full round at once if its terms say so, long before the cutoff', async () => {
+      const { keeper, phase, account } = await keeping();
+      const cover = await viem.getContractAt('QuietCover', keeper.cover);
+      const [terms] = await cover.read.getRound([1n]);
+      const now = await chainTime();
+      const later = { ...terms, cutoff: now + 86_400, expiry: now + 2 * 86_400, maxParticipants: 6 };
+      await cover.write.createRound([later], { account });
+      await cover.write.createRound([{ ...later, closeWhenFull: false }], { account });
+      for (const id of [2n, 3n]) {
+        for (const user of users) await joinRound(cover, id, user, users.indexOf(user) < 3, 100n * UNIT);
+      }
+
+      await keepOnce(keeper);
+      assert.deepEqual([await phase(2n), await phase(3n)], [PHASE.active, PHASE.joining]);
+    });
+
     void it('serves other rounds while a decryption hangs', { timeout: 20_000 }, async () => {
       const { keeper, context, options, lines, phase } = await keeping();
       await createDemoRound(context('deploy.json'), options.path);
@@ -583,6 +673,36 @@ void describe('scripts', async function () {
       assert.equal(failures, failAt.size);
       // The same number of paid steps as a run that never failed.
       assert.equal(names(broken.confirmed()), names(clean.confirmed()));
+    });
+
+    void it('closes its triggered round early, as soon as it is full', async () => {
+      const { run, deployment } = await prepared();
+      const report = await run();
+      const cover = await viem.getContractAt('QuietCover', deployment.quietCover);
+      const id = BigInt(report.rounds[0].id);
+      const [terms] = await cover.read.getRound([id]);
+      assert.deepEqual([terms.closeWhenFull, terms.maxParticipants], [true, 7]);
+      const close = report.steps.find((step) => step.name === `close round ${String(id)} of ${cover.address}`);
+      const receipt = await publicClient.getTransactionReceipt({ hash: close?.hash ?? '0x' });
+      const { timestamp } = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+      assert.ok(Number(timestamp) < terms.cutoff - 60, `${String(timestamp)} against ${String(terms.cutoff)}`);
+    });
+
+    void it('joins at the peg again after a run that stopped with the demo price low', async () => {
+      const { run, deployment, account } = await prepared();
+      let calls = 0;
+      await assert.rejects(
+        run({
+          ...zama,
+          encryptJoin: (...args) =>
+            ++calls === 3 ? Promise.reject(new Error('connection lost')) : zama.encryptJoin(...args),
+        }),
+        /connection lost/,
+      );
+      const feed = await viem.getContractAt('DemoPriceFeed', deployment.demoFeed);
+      await feed.write.setPrice([90_000_000n], { account });
+
+      checkReport(await run());
     });
 
     void it('opens a new round when joining closed before everyone had joined', async () => {

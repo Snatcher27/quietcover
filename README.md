@@ -23,11 +23,11 @@ nobody has to trust an operator's word that the cover is backed.
 
 ## Try it
 
-| Time                                          | You need                | What to do                                                                                                                                                              |
-| --------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 minute                                      | Nothing                 | Open **Public view** and pick round 2: a finished round as the world sees it.                                                                                           |
-| About 5 minutes                               | A wallet, a little tBNB | **Open the payout of a running round.** When the box "Here on your own? Try everything" names a round where cover is already running, drop its demo price and check it. |
-| About 10 minutes, and a wait of up to an hour | A wallet, 0.002 tBNB    | **Join a round yourself**, and collect. The steps are below.                                                                                                            |
+| Time            | You need                | What to do                                                                                                                           |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 minute        | Nothing                 | Open **Public view** and pick round 2: a finished round as the world sees it.                                                        |
+| About 5 minutes | A wallet, a little tBNB | **Open the payout of a running round.** When the box "Here on your own? Try everything" names one, drop its demo price and check it. |
+| About 8 minutes | A wallet, 0.002 tBNB    | **Go from joining to a payout yourself.** The steps are below.                                                                       |
 
 The box is on the first page and shows only what is possible right now. Without it, no such round is open.
 
@@ -41,21 +41,22 @@ no mainnet balance. On 27 December 2026 the bot, @bnbchain_official_bot, sent us
 with our address. The terms of the two web faucets come from search results, and we have not claimed from them. The test
 USDC is free, on the site.
 
-**The whole path:**
+**The whole path**, at any hour, with nobody else needed:
 
-1. **Take the round that the box names for joining.** Six of our test wallets are already in it.
+1. **Take the round that the box names for joining.** It has 7 places and six of our test wallets are already in it: the
+   last one is yours.
 2. **Join.** Get test USDC, make it private, choose to buy or invest, and enter an amount: five transactions the first
    time. Then open your own position with a signature.
-3. **Wait until joining closes.** Our script opens these rounds for 60 minutes unless told otherwise, and the page shows
-   the time left. Come back soon after: cover ends at a fixed time, which the page also shows. After that the payout can
-   no longer open, and a round closed too late is cancelled, with everything paid returned.
-4. **Close joining**: two transactions. Cover starts if at least 3 buyers and 3 investors paid.
-5. **Drop the demo price** to $0.90, then check the price when the page asks. After 120 seconds of low prices, usually
+3. **Close joining**: two transactions. The round is full, so this need not wait. Cover starts if at least 3 buyers and
+   3 investors paid.
+4. **Drop the demo price** to $0.90, then check the price when the page asks. After 120 seconds of low prices, usually
    three checks, the payout opens.
-6. **Collect.** One transaction works out the amounts for everyone, and one pays you.
+5. **Settle**: one transaction works out the amounts for everyone.
+6. **Collect**: one transaction pays you.
 
-Anyone may take steps 4 and 5 and the first half of 6, so another visitor or our script may be faster. The site then moves
-on to the next step.
+These rounds take joiners for five days, and cover ends a day after that, as the page shows. While anyone's drop lasts,
+10 minutes, nobody can join: wait for it to end. Anyone may take steps 3 to 5, so another visitor or our script may be
+faster.
 
 ## How a round works
 
@@ -95,7 +96,8 @@ transaction.
 | Your address, when you joined and collected, round terms, price readings, outcome | Public                                             |
 | Amounts of test USDC made private or turned back                                  | Public                                             |
 
-A wallet without enough money joins like any other: it is charged nothing, and only its owner can see that.
+A wallet that holds some private money, but too little, looks like any other: it is charged nothing. One that never held
+any is visibly unpaid. The amounts a wallet made private are public, so they limit what it can have paid.
 
 The network fee is public too. Apart from the first wallet to join a round, which pays more, joining cost buyers and
 investors the same gas to within 60 units out of 1.4 million. Joining first cost an investor 1,436,151 and a
@@ -111,12 +113,16 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 - **Your own result says something about the others.** An investor's return gives a precise ratio of premiums or payouts
   to all capital. With round amounts, that can be enough to estimate the totals. Someone who controls every other wallet
   in a round can estimate yours.
-- **Small rounds hide little.** A stranger who also joins can often tell that a lone visitor bought cover, and roughly
-  how much. In our [simulation](docs/design.md#limits-that-remain) of demo
-  rounds, the stranger was over 90% sure in 11% of rounds at 1,000 of cover, 64% at 5,000 and 100% at 10,000. More
-  people in a round make this harder.
-- **We can work out what a lone visitor did**, because the six wallets already in the round are ours.
-- **In a round of six, the public "yes" means exactly three of each side.**
+- **In a demo round we can work out what you did**, because the six other wallets are ours and you are the only
+  unknown: your side for certain, and your amount to within a few tokens if you bought and a few hundred if you
+  invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot.
+- **Small rounds hide little.** In a larger round, a stranger who also joins can often tell that a lone other person
+  bought cover, and roughly how much. In our [simulation](docs/design.md#limits-that-remain) the stranger was over 90%
+  sure in 11% of rounds at 1,000 of cover, 64% at 5,000 and 100% at 10,000. More people in a round make this harder.
+- **In a round of six, the public "yes" means exactly three of each side.** And someone who controls all other wallets
+  can set them to 2 buyers and 3 investors, so that the answer says whether the last one is a paying buyer.
+- **Not collecting can show a side.** Where nothing was paid out and all cover was filled, buyers are owed exactly
+  nothing, so a wallet that never collects is probably a buyer. Collect even to receive zero.
 - **Making money private shows the amount**, and so does turning it back into ordinary USDC, which the token allows but
   the site has no button for. The site offers 100, 1,000 and 10,000, so that these look alike. Asking for your filled
   cover is also visible, and buyers have more reason to ask.
@@ -128,11 +134,19 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 - **The timer counts readings, not continuous time.** Someone must send readings, at most a set time apart. A recovery
   between two of them goes unseen, and the same Chainlink update counts again until it is too old.
 - **Anyone can trigger demo rounds.** One drop lowers the price for all rounds on the public demo feed, including yours
-  if you wanted to see one end without a payout.
+  if you wanted to see one end without a payout. It also keeps everyone from joining them while it lasts.
+- **No late buying once the price slips, but only then.** Nobody can join while a source is at or below $0.99, or while
+  it is stale. News that the price does not show yet still favours a buyer who waits, and Chainlink's testnet feed
+  publishes only about once a day.
+- **The end of cover is strict.** A fall that starts less than the required low time before it (6 hours in the Chainlink
+  rounds) can never pay.
+- **The owner chooses each new round's price sources**, and sets the price of the owner's demo feed outright. It cannot
+  change a round that exists: check a round's source before you join.
 
 **Use**
 
-- A join that did not pay still takes one of the round's places, so someone could fill a round for the cost of fees.
+- A join that did not pay still takes one of the round's places, so someone could fill a round for the cost of fees. In
+  a demo round one such wallet takes the free place; we keep several rounds open.
 - One entry per address does not mean one per person.
 - Money is locked until the round ends. If closing never completes, anyone can cancel 7 days after the end of cover.
 - Buyers do not have to own USDT.
@@ -192,7 +206,7 @@ npm run test:browser
 npm run test:join
 ```
 
-There are 297 contract and script tests, 118 unit tests and 75 browser tests. They cover, among others, failed payments,
+The tests cover, among others, failed payments,
 forged decryption proofs, equal public traces for both sides, Zama's computation limits, and ten random rounds whose
 payouts are compared exactly with a calculation in the clear. [CI](.github/workflows/ci.yml) runs the same commands. The
 browser tests use Chromium and a scripted wallet, not every wallet on the market.

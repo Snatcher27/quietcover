@@ -50,8 +50,8 @@ price sources, and whether joining may close once the round is full. The insured
 2. **Closing.** From the cutoff, anyone can close joining. In a round whose terms say so (`closeWhenFull`), anyone can
    also close it as soon as every place is taken. The expiry does not move, so cover then starts earlier and lasts
    longer. Whoever joins such a round accepts that cover may start at any time from then on, for the same premium. Our
-   demo rounds are of this kind, so that a visitor need not wait; Chainlink rounds are not. Computed once, under
-   encryption:
+   demo rounds are of this kind, so that a visitor who takes the last place can go on at once; Chainlink rounds are
+   not. Computed once, under encryption:
    - Are there at least 3 funded investors and 3 paid buyers? Only this yes/no is made public. If no, the round
      is cancelled and everyone takes back what they paid.
    - If cover asked exceeds capital, every buyer is filled in the same proportion and the unused premium is
@@ -63,7 +63,8 @@ price sources, and whether joining may close once the round is full. The insured
    If the yes/no result never arrives, anyone can cancel the round 7 days after expiry and all get refunds.
 3. **Active.** Anyone can call `observe()`. A reading counts as low only if every price source is fresh and at or
    below the trigger. The first low reading starts a timer. A fresh reading above the trigger, or a gap between
-   readings longer than allowed, restarts it. Low for the full required time triggers the round. Our script sends readings, and so can anyone.
+   readings longer than allowed, restarts it. Low for the full required time triggers the round. Our script sends
+   readings, and so can anyone.
 4. **Settle.** On trigger or expiry, the contract computes the investors' payout rate under encryption. No total is
    ever published.
 5. **Collect.** Everyone uses the same `collect()` and receives one encrypted payment: cover, returned premium,
@@ -137,43 +138,61 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   about 1/2^14. When amounts are round numbers, that alone can be enough to work out likely totals. A partly filled
   buyer learns the share filled. Someone controlling every other address could estimate the last person's amount.
 - Address minimums do not prove different people.
-- Money is locked until settlement. The first Chainlink round runs 7 days from opening to the end of cover, and demo
-  rounds a few hours at most. A further Chainlink round runs as long as it is opened for.
+- Someone who controls all other wallets of a round can set them to 2 buyers and 3 investors. The public yes/no then
+  says whether the last wallet is a paying buyer.
+- **Not collecting can show a side.** In a round without a payout where all cover was filled, buyers are owed exactly
+  nothing, so a wallet that never collects is probably a buyer. Everyone should collect, even to receive zero.
+- A fall that starts less than the required low time before the end of cover (6 hours in the Chainlink rounds) can
+  never pay.
+- The owner picks the price sources of every new round, and sets the price of `DemoPriceFeed` outright. It cannot
+  change a round that exists, but whoever joins one has to check its sources.
+- Money is locked until settlement. The first Chainlink round runs 7 days from opening to the end of cover. A further
+  Chainlink round runs as long as it is opened for. In a visitor round cover ends a day after the 5 days of joining, so
+  someone who joins on the first day and never lowers the price waits 6 days for their money.
 - Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
   shows source health.
 - The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
 - Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on `PublicDemoFeed`,
   including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds
-  on the owner's `DemoPriceFeed`. While a drop lasts, nobody can join a round on `PublicDemoFeed`, so by dropping the
-  price again and again a stranger can keep people out of demo rounds for 10 of every 12 minutes. One drop lasts as
-  long as the 10 minutes of joining in a standard demo round, so it can block all of them.
+  on the owner's `DemoPriceFeed`. While a drop lasts, nobody can join a round on `PublicDemoFeed`, so one visitor's
+  drop keeps others from joining for 10 minutes, and by dropping the price again and again a stranger can keep people
+  out of demo rounds for 10 of every 12 minutes.
 - The 6 pre-joined wallets of a visitor round are ours, so the round shows how the product works, not that
   strangers are in it.
-- **In a small round a lone visitor's cover can often be seen through.** A stranger who also joins and reads their
-  own return learns the ratio of all cover asked to all capital. Knowing the ranges our amounts are drawn from, they
-  can then often tell that a lone visitor bought cover, and roughly how much, more surely the larger the amount.
-  This comes from there being few participants, not from broken encryption, and shrinks as more people join.
-  In our simulation, with one stranger investing:
+- **We can work out what a lone visitor did.** We know our six amounts and read our own returns, and the visitor is
+  the only unknown. In a simulation of 200,000 rounds for each case, with a payout or without one:
 
-  | Visitor's cover | Certain they bought | Over 90% sure they bought |
+  | Visitor | We are certain of the side | We know the amount to within (median, at most) |
+  |---|---|---|
+  | buys 100 to 10,000 of cover | always | 3 tokens, 3 tokens |
+  | invests 100 to 10,000 | always | 14 tokens, 240 tokens |
+
+  A visitor who invests only 10 tokens can be taken for a buyer in up to 2% of rounds. The figures come from
+  `premium = cover x 2%`, the contract's rounding and our ranges. Nobody outside the round learns this: all 7 places
+  are taken, so no stranger has a return to read. They see the address, the times, and the public amounts the visitor
+  made private or turned back, which bound the amount (the site offers 100, 1,000 and 10,000).
+- **In a larger round a stranger can learn much about one other.** Where our six are in a round with 20 places, as in
+  our Chainlink rounds, a stranger who also joins and reads their own return learns the ratio of all cover asked to
+  all capital. If only one other person joined, they can often tell that this person bought cover, and roughly how
+  much, more surely the larger the amount. This comes from there being few participants, not from broken encryption.
+  In our simulation of a round with a payout, with one stranger investing:
+
+  | Other person's cover | Certain they bought | Over 90% sure they bought |
   |---|---|---|
   | 1,000 | 0% of rounds | 11% of rounds |
   | 2,000 | 0% | 17% |
   | 5,000 | 11% | 64% |
   | 10,000 | 81% | 100% |
 
-  At 5,000 the stranger places the amount within about 1,400 to 8,600 (90% range). A stranger who takes all 5 free
-  places does somewhat better at being certain (17% of rounds at 5,000, 88% at 10,000). With other people in the
-  round whose amounts the stranger does not know, being over 90% sure at 10,000 falls to 12% of rounds with 2 of
-  them and under 1% with 5. These figures with unknown others cover only rounds where all cover was filled. A larger
-  investment is harder to place than the same amount of cover: over 90% sure in 33% of rounds at 5,000 and 48% at
-  10,000. A small one is not: 21% at 1,000, against 11% for cover.
-- **We can work out a lone visitor's side and, closely, their amount**: we know our six amounts and read our own
-  returns.
-  <br>Simulation assumptions: a triggered round (a stranger can trigger it) at a 2% rate with the contract's
-  rounding; our amounts even over their ranges; the stranger knows the ranges and their own entries; "over 90%
-  sure" supposes that beforehand buying and investing, and every amount from 1 to 10,000, seem equally likely to
-  them; other people are as likely to buy as to invest, any amount up to 10,000.
+  At 5,000 the stranger places the amount within about 1,400 to 8,600 (90% range). With more people whose amounts the
+  stranger does not know, being over 90% sure at 10,000 falls to 12% of rounds with 2 of them and under 1% with 5.
+  These figures with unknown others cover only rounds where all cover was filled. A larger investment is harder to
+  place than the same amount of cover: over 90% sure in 33% of rounds at 5,000 and 48% at 10,000. A small one is not:
+  21% at 1,000, against 11% for cover.
+  <br>Simulation assumptions: a 2% rate with the contract's rounding; our amounts even over their ranges; the stranger
+  knows the ranges and their own entries; "over 90% sure" supposes that beforehand buying and investing, and every
+  amount from 1 to 10,000, seem equally likely to them; other people are as likely to buy as to invest, any amount up
+  to 10,000.
 - A buyer need not own the insured coin.
 - **The join price stops only what the price already shows.** News known before the price moves still favours a buyer
   who waits, and so does a price just above the join price. A source that publishes rarely makes this worse:
@@ -182,8 +201,9 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - A stale or broken source stops joining as well as readings.
 - In a round that may close when full, cover can last longer than the time from cutoff to expiry, by up to the whole
   joining time, and investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of
-  them can fill such a round for the network fees and start its cover early. When one place is free, a single unpaid
-  wallet is enough, and it shuts out the visitor the place was meant for. If fewer than 3 on either side have paid,
+  them can fill such a round for the network fees and start its cover early. When one place is free, as in a visitor
+  round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 3 such rounds
+  open and replace a full one when our script next runs; someone who takes all of them leaves no free place until then. If fewer than 3 on either side have paid,
   filling the round gets it cancelled at once, with refunds. Rounds without that term always start their cover after
   the cutoff.
 
@@ -191,7 +211,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 
 **Contracts** (Solidity 0.8.27, `@fhevm/solidity` 0.14.9, Hardhat 3, from Zama's template)
 - `QuietCover`: rounds, funding, buying, settlement, collection.
-- `DemoPriceFeed`: Chainlink-style interface with a settable price, named as a demo on-chain.
+- `DemoPriceFeed`: a price its owner sets, read the same way as the other sources and named as a demo on-chain.
 - `PublicDemoFeed`: the demo price anyone can lower for a short time (see Price sources).
 - Local test token for tests only.
 
@@ -215,11 +235,22 @@ may be up to 26 hours old before readings and joining stop. Demo rounds use a si
   running and for 2 minutes after it ends, so nobody can move the end of a drop or hold the price low for good,
   and a timer cannot run on from one drop into the next (the rest is longer than a demo round's 100 second gap).
   It reports the time of the reading as the publication time, because the price is worked out then.
-- `DemoPriceFeed`, set by its owner, for the scripted rehearsal and the first demo round.
+- `DemoPriceFeed`, set by its owner, for the scripted rehearsal.
 
-A visitor can therefore see a payout alone: `scripts/visitor.ts` opens a demo round already joined by 3 buyers
-and 3 investors from our test wallets, the visitor joins as the seventh, and after closing drops the price and
-takes readings until the round triggers (120 seconds low, readings at most 100 seconds apart).
+A visitor can therefore go from joining to a payout alone, at any hour. `scripts/visitor.ts` opens demo rounds with 7
+places, 6 of them taken by 3 buyers and 3 investors from our test wallets, and with `closeWhenFull`. The visitor joins
+as the seventh, closes joining at once, lowers the price, takes readings until the round triggers (120 seconds low,
+readings at most 100 seconds apart), settles and collects. All of this has a button on the site and needs no script of
+ours. Joining stays open for 5 days, and cover ends a day after that: whoever joins at the last moment still has a day.
+
+`node scripts/visitor.ts maintain 3`, run from time to time, keeps 3 such rounds with a free place and at least a day
+left to join, so each serves for 4 days or until somebody takes its place. It also serves every other round: it closes,
+finishes and settles, and reads a price only while it is low, as no other reading changes anything. While the demo price
+is dropped it opens no round and tries again the next time. It opens at most 8 a day.
+
+A round costs about 0.0015 tBNB at 0.1 gwei to open, fill and see to its end, going by the gas measured for version 1.
+With no visitor that is 24 rounds, about 0.035 tBNB, in 30 days. With 5 visitors a day it is about 150 rounds, 0.15 to
+0.22 tBNB, depending on who closes and settles them.
 
 Each pre-joined buyer asks 100 to 4,600 and each investor gives 8,000 to 10,000, so a lone visitor is covered in
 full (at most 23,800 asked against at least 24,000). The amounts are drawn with HMAC-SHA256 over chain, contract,
@@ -237,16 +268,18 @@ terms fit them: a rate of at most 2%, amounts from 100 to 10,000 tokens allowed,
 The contract needs no reading while the price is above the trigger: settling at expiry needs only the time. A reading
 is needed when the price is low, to start the timer, keep it running and trigger. The keeper does not wait for that:
 while it runs, it reads every half of the allowed gap, which is 24 readings a day and about 0.00013 tBNB at 0.1 gwei
-in a Chainlink round. `keeper.ts once` reads each active Chainlink round about once. Without a keeper, anyone can
-read on the site, but a fall of the price that nobody reads pays nothing.
+in a Chainlink round. `keeper.ts once` reads each active Chainlink round about once. `visitor.ts maintain` reads only
+while a price is low. Without either, anyone can read on the site, but a fall of the price that nobody reads pays
+nothing.
 
 A wallet's permission for the contract to move its test money lasts 30 days from when the scripts give it, and is
 needed only to join. The scripts give it again once it has run out. Settling and collecting have no deadline.
 
 The scripts that send from the deployer account take one lock per account and chain, kept in the user's home,
 so only one of a user's runs on a machine goes at a time (a second exits with code 75). `maintain` always serves
-existing rounds, and opens a new one only within a daily limit (8) and if the spending cap and the wallet cover it
-and all unfinished rounds. `MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each keep their own.
+existing rounds, and opens a new one only within the daily limit and if the spending cap and the wallet cover it and
+all unfinished rounds. `MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each
+keep their own.
 
 The timer counts readings, not new publications: while a price is within its stale limit, the same publication
 counts again at every reading.
