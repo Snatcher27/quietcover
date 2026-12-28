@@ -152,6 +152,8 @@ export function answerRpc(state: MockState, method: string, params: unknown): He
     const { mined = 0, all = 0 } = state.wallet?.sent ?? {};
     return `0x${(tag === 'pending' ? all : mined).toString(16)}`;
   }
+  // It keeps no history.
+  if (method === 'eth_getBlockByNumber') return null as never;
   if (method !== 'eth_call') throw new Error(`unexpected ${method}`);
   const [{ data }, , , override] = params as [{ data: Hex }, string, unknown, { time?: Hex } | undefined];
   if (override?.time) {

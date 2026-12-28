@@ -74,8 +74,8 @@ test('timeLeft keeps the two largest units and never goes below zero', () => {
   expect(timeLeft(-5)).toBe('0 seconds');
 });
 
-test('formatTime names the time zone', () => {
-  expect(formatTime(1_798_616_152, 'UTC')).toBe('30 Dec, 07:35 UTC');
+test('formatTime names the year and the time zone', () => {
+  expect(formatTime(1_798_616_152, 'UTC')).toBe('30 Dec 2026, 07:35 UTC');
 });
 
 test('approximate amounts have at most 2 decimals', () => {

@@ -143,9 +143,9 @@ test('a slow or failing opening shows progress and a way to try again', async ({
   await expect(button(page, 'Open my amounts')).toBeVisible();
   await hold(page, 'opening');
   await button(page, 'Open my amounts').click();
-  await expect(page.getByText('This usually takes less than 10 seconds.')).toBeVisible();
+  await expect(page.getByText('This usually takes 15 to 25 seconds.')).toBeVisible();
   await expect(page.getByText('This is taking longer than usual')).toHaveCount(0);
-  await page.clock.runFor(16_000);
+  await page.clock.runFor(41_000);
   const notice = main(page).getByRole('alert');
   await expect(notice).toContainText('This is taking longer than usual');
   // The first request never answers. The second one does.
@@ -510,7 +510,7 @@ test('the public view shows the real record of a round without a wallet', async 
   const rows = page.locator('.everyone__table tbody tr');
   await expect(rows).toHaveCount(7);
   const looks = (await rows.allTextContents()).map((row) =>
-    row.replace(/0x.{9}/, '').replace(/\d+ \w+, [\d:]+ UTC/, ''),
+    row.replace(/0x.{9}/, '').replace(/\d+ \w+ \d+, [\d:]+ UTC/, ''),
   );
   expect(new Set(looks).size).toBe(1);
   await expect(rows.last().getByRole('link')).toHaveAttribute('href', new RegExp(receipt.transactionHash));
@@ -571,6 +571,30 @@ test('the public view tells what the contract makes public about both sides', as
   await expect(limits).toContainText('Whether a round paid out, did not, or was cancelled is public');
 });
 
+test('a finished round shows what the owner of one of our wallets sees, clearly labelled', async ({ page }) => {
+  // The example in tests/local/network.ts is about this round.
+  for (let i = 0; i < 3; i++) await openRound();
+  const id = await openRound();
+  const [ours, other] = await fillRound(id);
+  await startCover(id);
+  await endCover(id, { payout: true });
+  await send('collect', id, ours);
+  await page.goto('/#/public');
+  const letter = page.getByRole('table').first();
+  await expect(letter).toContainText(ours);
+  await expect(letter).toContainText('We own this wallet: here is what its owner sees');
+  await expect(letter).toContainText('We opened these for you and wrote them down.');
+  for (const text of ['Buyer', '500 test USDC', '10 test USDC']) await expect(letter).toContainText(text);
+  await expect(letter.locator('.reference')).toHaveCount(4);
+  await expect(letter.getByText('Sealed', { exact: true })).toHaveCount(0);
+  await page.getByLabel('Wallet', { exact: true }).selectOption(other);
+  await expect(letter).not.toContainText('We own this wallet');
+  await expect(letter.getByText('Sealed', { exact: true })).not.toHaveCount(0);
+  // Nor in any other round.
+  await page.goto('/#/public/0');
+  await expect(main(page)).not.toContainText('We own this wallet');
+});
+
 test('a search that did not find everyone says so, does not repeat by itself, and can go on', async ({ page }) => {
   const id = await openRound();
   await fillRound(id);
@@ -620,7 +644,7 @@ test('the public view explains a round that nobody joined, and a list that canno
   await expect(page.locator('.everyone__table tbody tr')).toHaveCount(6);
 });
 
-for (const width of [1280, 390]) {
+for (const width of [1280, 390, 320]) {
   test(`both pages fit ${String(width)} px and work with the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     const id = await openRound();

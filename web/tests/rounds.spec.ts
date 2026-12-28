@@ -108,7 +108,7 @@ for (const width of [1280, 390]) {
     await expect(live).not.toContainText('Demo price');
     await expect(live.getByRole('link', { name: 'Join round 0' })).toHaveAttribute('href', '#/join/0');
 
-    await expect(live).toContainText('A drop that starts after 19 Jan, 07:50 UTC is too late to pay out.');
+    await expect(live).toContainText('A drop that starts after 19 Jan 2027, 07:50 UTC is too late to pay out.');
 
     const demo = round(page, 1);
     await expect(demo).toContainText('Cover is running');
@@ -246,7 +246,7 @@ test('while cover runs on Chainlink, or on the owner’s demo price, no drop is 
   await page.goto('/');
   await expect(page.getByRole('article')).toHaveCount(2);
   await expect(page.getByRole('article', { name: /^Round 0 / })).toContainText('Cover is running');
-  await expect(page.getByRole('main')).not.toContainText(/drop the demo price|on your own/i);
+  await expect(page.getByRole('main')).not.toContainText(/drop the demo price|has one place left/i);
 });
 
 test('a stale and a broken price say so, and older finished rounds wait behind a button', async ({ page }) => {
@@ -340,6 +340,8 @@ test('a declined connection says so', async ({ page }) => {
 test('the keyboard reaches the content first, and an unknown route survives a reload', async ({ page }) => {
   await mock(page, chain());
   await page.goto('/');
+  // A key pressed before anything is drawn goes nowhere.
+  await expect(page.getByRole('main')).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Skip to content' })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -347,4 +349,84 @@ test('the keyboard reaches the content first, and an unknown route survives a re
   await page.goto('/#/nowhere');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'This page does not exist' })).toBeVisible();
+});
+
+test('a main node that hangs does not hold up the first load for long', async ({ page }) => {
+  await mock(page, chain());
+  await page.route(/bsc-testnet\.bnbchain/, () => undefined);
+  await page.goto('/');
+  await expect(round(page, 0)).toBeVisible({ timeout: 10_000 });
+});
+
+test('a link to another page starts it at its top, with the focus and a title of its own', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(page).toHaveTitle(/^QuietCover: private cover against/);
+  await round(page, 1).getByRole('link', { name: 'See what the world sees of round 1' }).click();
+  await expect(page.getByRole('heading', { name: 'What the world sees, and what you see' })).toBeVisible();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page).toHaveTitle('What the world sees - QuietCover');
+  // Choosing another round on the same page moves nothing.
+  await page.getByLabel('Round', { exact: true }).focus();
+  await page.getByLabel('Round', { exact: true }).selectOption('0');
+  await expect(page).toHaveURL(/public\/0$/);
+  await expect(page.getByLabel('Round', { exact: true })).toBeFocused();
+});
+
+test('without a round for a lone visitor, the box says so and leads to a finished one', async ({ page }) => {
+  const state = chain();
+  state.rounds = [liveRound, { ...demoRound, phase: 5, triggered: true }];
+  await mock(page, state);
+  await page.goto('/');
+  const box = page.getByRole('region', { name: 'Try the whole thing in a few minutes' });
+  await expect(box).toContainText('No round is ready for one person right now.');
+  await expect(box.getByRole('link', { name: 'See finished round 1' })).toHaveAttribute('href', '#/public/1');
+  await expect(box).not.toContainText(/soon|minutes? from now|hours?/);
+});
+
+test('an unexpected error leaves a page that explains and offers a way on', async ({ page }) => {
+  await mock(page, chain());
+  await page.addInitScript(() => {
+    Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', {
+      get() {
+        throw new Error('broken');
+      },
+    });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Something went wrong on this page' })).toBeVisible();
+  await expect(page.getByRole('main')).toContainText('Nothing you own is affected');
+  await expect(page.getByRole('link', { name: 'Your positions' })).toBeVisible();
+  await page.getByRole('link', { name: 'Public view' }).click();
+  await expect(page.getByRole('button', { name: 'Reload the page' })).toBeVisible();
+});
+
+test('the explanation comes right after the first lines, before the rounds', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(round(page, 0)).toBeVisible();
+  const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
+  expect(headings.slice(0, 3)).toEqual(['How a round works', 'Try the whole thing in a few minutes', 'Joining now']);
+});
+
+test('the first thing on offer leads to the box for lone visitors', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(round(page, 0)).toBeVisible();
+  await page.getByRole('button', { name: 'Try it in a few minutes' }).click();
+  const title = page.getByRole('heading', { name: 'Try the whole thing in a few minutes' });
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport();
+});
+
+test('of several rounds of one kind that are open, only the first is shown in full', async ({ page }) => {
+  const state = chain();
+  state.rounds = [liveRound, liveRound];
+  await mock(page, state);
+  await page.goto('/');
+  await expect(round(page, 1).getByText('This round relies on one source')).toBeVisible();
+  await expect(round(page, 0)).toContainText('Joining closes in');
+  await expect(round(page, 0).getByRole('link', { name: 'Join round 0' })).toBeVisible();
+  await expect(round(page, 0).getByText('Premium', { exact: true })).toBeHidden();
 });

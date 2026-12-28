@@ -282,7 +282,11 @@ export function useTransactions(account: Address) {
       change(account, { asking: kind, subject: { kind, round }, ended: null, failed: null });
       const mined = getTransactionCount(client, { address: account }).catch(() => undefined);
       try {
-        const hash = await writeContract(config, { ...call, account, chainId: CHAIN.id, gas: GAS[kind] });
+        // The price that the page has worked out the fees with. Left to the wallet, it could be another.
+        const known = queryClient.getQueriesData<{ gasPrice?: bigint }>({ queryKey: [...WALLET_KEY, account] });
+        const gasPrice = known.findLast(([, state]) => state?.gasPrice !== undefined)?.[1]?.gasPrice;
+        const fees = gasPrice === undefined ? {} : { gasPrice };
+        const hash = await writeContract(config, { ...call, ...fees, account, chainId: CHAIN.id, gas: GAS[kind] });
         change(account, { asking: null, pending: { kind, round, hash, sentAt: Date.now() } });
       } catch (error) {
         const failed = {

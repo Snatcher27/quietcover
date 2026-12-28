@@ -3,6 +3,7 @@
 import type { Address } from 'viem';
 import { bscTestnet } from 'wagmi/chains';
 
+import type { OwnExample } from './example';
 import deployment from '../../../deployments/97.json';
 
 export const CHAIN = bscTestnet;
@@ -34,6 +35,20 @@ export const GAS = {
 } as const;
 /** In wei for each unit of gas: 0.1 gwei. The network's own price is used if it is higher. */
 export const GAS_PRICE = 100_000_000n;
+
+/**
+ * What the owner of one of those wallets sees in one finished round, in the token's smallest units, as we opened it: docs/rehearsal.json.
+ * Shown on the public view, and nowhere if this is `null` or about another contract.
+ */
+export const OWN_EXAMPLE: OwnExample | null = {
+  quietCover: '0x57456c29F64E28b628460F5bC9815Ba51b2ed102',
+  round: 1,
+  who: '0x91BCFe1BED3746ec9048b08d8D5A7a9AAe338bd1',
+  cover: 500_000_000n,
+  deposit: 0n,
+  paid: 10_000_000n,
+  received: 500_000_000n,
+};
 
 /**
  * The test wallets that we join rounds with. The contract can be asked about them without searching its log.

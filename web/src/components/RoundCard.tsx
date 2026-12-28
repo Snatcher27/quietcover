@@ -213,14 +213,16 @@ interface RoundCardProps {
   now: number;
   /** What the visitor can do. Always in view, also on a finished round. */
   actions?: ReactNode;
+  /** For another round like one shown in full. */
+  short?: boolean;
 }
 
 /**
- * Everything public about a round, and what is sealed. A finished round is short, with the rest behind
+ * Everything public about a round, and what is sealed. A finished round is always short, with the rest behind
  * "Details", and without a price: the one there is now no longer concerns it.
  */
-export function RoundCard({ round, now, actions }: RoundCardProps) {
-  if (currentStep(round, now) === 'collect') {
+export function RoundCard({ round, now, actions, short }: RoundCardProps) {
+  if (short || currentStep(round, now) === 'collect') {
     return (
       <Envelope tint={round.id} className="envelope--finished" role="article" aria-labelledby={titleId(round)}>
         <Window className="terms">
@@ -246,7 +248,7 @@ export function RoundCard({ round, now, actions }: RoundCardProps) {
       <Window className="terms">
         <Heading round={round} now={now} />
         {!over && (
-          <p>
+          <p className="terms__late">
             The full {formatDuration(round.lowFor)} must pass before cover ends. A drop that starts after{' '}
             {formatTime(round.expiry - round.lowFor)} is too late to pay out.
           </p>

@@ -1,10 +1,12 @@
 import { lazy, Suspense, useRef } from 'react';
-import { HashRouter, Link, NavLink, Route, Routes } from 'react-router';
+import { HashRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router';
 
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { NetworkNotice } from './components/NetworkNotice';
 import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
 import { ADDRESSES, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
+import { usePageChange } from './lib/usePageChange';
 import { Rounds } from './pages/Rounds';
 
 /** Add a page here and to the routes below. */
@@ -48,9 +50,19 @@ function NotFound() {
 
 // Routes live after the `#`, so that reloading any of them works on every static host.
 export function App() {
-  const main = useRef<HTMLElement>(null);
   return (
     <HashRouter>
+      <Site />
+    </HashRouter>
+  );
+}
+
+function Site() {
+  const main = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  usePageChange(main);
+  return (
+    <>
       {/* A button, as a link to an id would change the route. */}
       <button className="skip" onClick={() => main.current?.focus()}>
         Skip to content
@@ -75,22 +87,25 @@ export function App() {
         </div>
       </header>
       <main ref={main} tabIndex={-1}>
-        <NetworkNotice />
-        <Suspense
-          fallback={
-            <div className="page">
-              <Loading what="the round" />
-            </div>
-          }
-        >
-          <Routes>
-            <Route path="/" element={<Rounds />} />
-            <Route path="/join/:id" element={<Join />} />
-            <Route path="/positions" element={<Positions />} />
-            <Route path="/public/:id?" element={<PublicView />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Suspense>
+        {/* Another page may work where this one failed. */}
+        <ErrorBoundary key={pathname.split('/')[1]}>
+          <NetworkNotice />
+          <Suspense
+            fallback={
+              <div className="page">
+                <Loading what="the round" />
+              </div>
+            }
+          >
+            <Routes>
+              <Route path="/" element={<Rounds />} />
+              <Route path="/join/:id" element={<Join />} />
+              <Route path="/positions" element={<Positions />} />
+              <Route path="/public/:id?" element={<PublicView />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       </main>
       <footer className="footer">
         <div className="page footer__row">
@@ -113,6 +128,6 @@ export function App() {
           </ul>
         </div>
       </footer>
-    </HashRouter>
+    </>
   );
 }

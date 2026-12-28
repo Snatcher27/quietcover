@@ -3,7 +3,7 @@ import { createConfig, fallback, http, injected } from 'wagmi';
 
 import { CHAIN, DEPLOYMENT, LOGS_RPC_URL, RPC_URLS } from './network';
 
-export { CHAIN, GAS, GAS_PRICE, OWN_WALLETS, RPC_URLS } from './network';
+export { CHAIN, GAS, GAS_PRICE, OWN_EXAMPLE, OWN_WALLETS, RPC_URLS } from './network';
 
 export const ADDRESSES = {
   quietCover: DEPLOYMENT.quietCover as Address,
@@ -18,6 +18,7 @@ const { publicDemoFeed } = DEPLOYMENT as { publicDemoFeed?: string };
 export const PUBLIC_DEMO_FEED = publicDemoFeed === undefined ? undefined : getAddress(publicDemoFeed);
 
 /** Names the Telegram bot that gives tBNB. */
+export const FAUCET_BOT = '@bnbchain_official_bot';
 export const FAUCET_BOT_URL = 'https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/';
 export const FAUCET_URL = 'https://www.bnbchain.org/en/testnet-faucet';
 

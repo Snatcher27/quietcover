@@ -68,6 +68,9 @@ test('one wallet goes from the first page to a payout, without waiting for a cut
   await expect(main(page)).toContainText(
     'One place is left. Once you have it, anyone can close joining at once, you too.',
   );
+  await expect(main(page)).toContainText(
+    'The six wallets already in this round are ours, so we can work out your side',
+  );
   await expect(main(page)).toContainText(/So cover may start earlier than .* It still ends at /);
   await page.getByRole('radio', { name: 'Buy cover' }).check();
   await page.getByLabel(/^How much cover/).fill('100');
@@ -377,7 +380,7 @@ test('a round that ends too soon says so instead of offering a drop', async ({ p
   await expect(card(page, id)).toContainText('Too late to see a payout in this round');
   await expect(card(page, id)).toContainText('When cover ends, the round will most likely finish without one.');
   await expect(button(page, 'Drop the demo price')).toHaveCount(0);
-  await expect(guide(page)).toHaveCount(0);
+  await expect(guide(page)).toContainText('No round is ready for one person right now.');
 });
 
 test('a round on the owner’s demo price has no such button, and is not the one to take', async ({ page }) => {
@@ -385,7 +388,7 @@ test('a round on the owner’s demo price has no such button, and is not the one
   await fillRound(id);
   await page.goto('/');
   await expect(card(page, id)).toBeVisible();
-  await expect(guide(page)).toHaveCount(0);
+  await expect(guide(page)).toContainText('No round is ready for one person right now.');
   await startCover(id);
   await page.reload();
   await expect(card(page, id)).toContainText('Cover is running');

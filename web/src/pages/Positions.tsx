@@ -249,7 +249,7 @@ function whatNext(round: Round, now: number): string {
     case 'collect':
       return round.phase === Phase.Cancelled
         ? 'This round was cancelled. Take back exactly what you paid.'
-        : `This round ended ${round.triggered ? 'with' : 'without'} a payout. Collect what it owes you, whichever side you took. It can be done once, and there is no hurry.`;
+        : `This round ended ${round.triggered ? 'with' : 'without'} a payout. Collect, even if it may owe you nothing: everyone can see who never collects, and may guess why. It can be done once, and there is no hurry.`;
   }
 }
 

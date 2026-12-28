@@ -8,7 +8,8 @@ import { Button, Envelope, Loading, Notice, Sealed, Window } from '../components
 import { VisitorGuide } from '../components/VisitorGuide';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { formatTime } from '../lib/format';
-import { currentStep, isDemo, statusOf, takesJoins, type Round } from '../lib/roundStatus';
+import { isVisitorRound } from '../lib/drop';
+import { currentStep, isDemo, Phase, statusOf, takesJoins, type Round } from '../lib/roundStatus';
 
 const GROUPS = ['Joining now', 'Under way', 'Finished'] as const;
 
@@ -21,7 +22,17 @@ function groupOf(round: Round, now: number): (typeof GROUPS)[number] {
 const FINISHED_SHOWN = 3;
 
 /** Real rounds first, then the newest. */
-const byInterest = (a: Round, b: Round) => Number(isDemo(a)) - Number(isDemo(b)) || b.id - a.id;
+const byInterest = (a: Round, b: Round) =>
+  Number(isDemo(a)) - Number(isDemo(b)) ||
+  // The one that the box for lone visitors names comes first.
+  (isVisitorRound(a) && isVisitorRound(b) && a.phase === Phase.Joining && b.phase === Phase.Joining
+    ? a.cutoff - b.cutoff
+    : 0) ||
+  b.id - a.id;
+
+/** Several rounds open to join may differ in little but their dates. Only the first of each kind is shown in full. */
+const isLikeEarlier = (round: Round, i: number, all: readonly Round[]) =>
+  all.slice(0, i).some((other) => other.sources[0]?.address === round.sources[0]?.address);
 
 function RoundList({ snapshot }: { snapshot: Snapshot }) {
   const now = useChainNow(snapshot.offset);
@@ -45,11 +56,12 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
               : 'Some rounds could not be read just now, so one of them may be open to join.'}
           </p>
         )}
-        {shown.map((round) => (
+        {shown.map((round, i) => (
           <RoundCard
             key={round.id}
             round={round}
             now={now}
+            short={title === 'Joining now' && isLikeEarlier(round, i, shown)}
             actions={
               <>
                 {takesJoins(round, now) && (
@@ -105,6 +117,8 @@ export function Rounds() {
     <>
       <Hero />
       <div className="page">
+        <HowItWorks />
+        <div id="rounds" tabIndex={-1} />
         {failing &&
           (data ? (
             <Notice title="BNB testnet is not answering" action={retry}>
@@ -116,7 +130,6 @@ export function Rounds() {
             </Notice>
           ))}
         {data ? <RoundList snapshot={data} /> : !failing && <Loading what="the rounds" />}
-        <HowItWorks />
         <Privacy />
       </div>
     </>
@@ -137,6 +150,16 @@ function Hero() {
             <strong>This is a test version.</strong> It runs on BNB testnet with free test tokens. No real money is
             involved.
           </p>
+          <Button
+            onClick={() => {
+              // Until the rounds have loaded, their place shows how that is going.
+              const target = document.getElementById('alone') ?? document.getElementById('rounds');
+              target?.scrollIntoView();
+              target?.focus({ preventScroll: true });
+            }}
+          >
+            Try it in a few minutes
+          </Button>
         </Window>
         <div role="group" aria-labelledby="slip-title">
           <p id="slip-title" className="slip-title">
@@ -175,42 +198,63 @@ function Hero() {
 
 function HowItWorks() {
   return (
-    <section className="section" aria-labelledby="how">
+    <section className="section section--first" aria-labelledby="how">
       <h2 id="how">How a round works</h2>
       <ol className="how">
         <li>
           <h3>Join</h3>
-          <p>
-            Buyers pay a small premium for cover. Investors put in the money that would pay them. Both use the same
-            transaction, and your browser encrypts your side and amount before sending it. Nobody can join while the
-            price is already low, or out of date.
-          </p>
+          <p>Buyers pay a small premium. Investors put in the money behind it. Both look the same from outside.</p>
         </li>
         <li>
           <h3>Check</h3>
-          <p>
-            A round needs at least 3 buyers and 3 investors, and enough time left for cover to run. If not, it is
-            cancelled and everyone gets back what they paid. If buyers ask for more cover than investors can pay, each
-            gets the same share of what they asked for, and the unused premium back.
-          </p>
+          <p>With at least 3 of each, cover starts. If not, everyone gets back what they paid.</p>
         </li>
         <li>
           <h3>Cover runs</h3>
-          <p>
-            The price is checked again and again. If it stays at or below the trigger for the full time, the round pays
-            out. That full time must pass before cover ends. A check above the trigger, or too long between two checks,
-            restarts the timer.
-          </p>
+          <p>If the price stays low for long enough, the round pays out.</p>
         </li>
         <li>
           <h3>Collect</h3>
-          <p>
-            After a payout, buyers receive their cover and investors share what is left. Without one, investors get
-            their money back plus the premiums. Your money is locked until the round is finished or cancelled. If the
-            check never completes, anyone can cancel the round 7 days after cover was due to end.
-          </p>
+          <p>Everyone takes what they are owed. Only they can open how much it is.</p>
         </li>
       </ol>
+      <details>
+        <summary>The exact rules</summary>
+        <ol className="how how--rules">
+          <li>
+            <h4>Join</h4>
+            <p>
+              Buyers pay a small premium for cover. Investors put in the money that would pay them. Both use the same
+              transaction, and your browser encrypts your side and amount before sending it. Nobody can join while the
+              price is already low, or out of date.
+            </p>
+          </li>
+          <li>
+            <h4>Check</h4>
+            <p>
+              A round needs at least 3 buyers and 3 investors, and enough time left for cover to run. If not, it is
+              cancelled and everyone gets back what they paid. If buyers ask for more cover than investors can pay, each
+              gets the same share of what they asked for, and the unused premium back.
+            </p>
+          </li>
+          <li>
+            <h4>Cover runs</h4>
+            <p>
+              The price is checked again and again. If it stays at or below the trigger for the full time, the round
+              pays out. That full time must pass before cover ends. A check above the trigger, or too long between two
+              checks, restarts the timer.
+            </p>
+          </li>
+          <li>
+            <h4>Collect</h4>
+            <p>
+              After a payout, buyers receive their cover and investors share what is left. Without one, investors get
+              their money back plus the premiums. Your money is locked until the round is finished or cancelled. If the
+              check never completes, anyone can cancel the round 7 days after cover was due to end.
+            </p>
+          </li>
+        </ol>
+      </details>
     </section>
   );
 }
@@ -270,7 +314,9 @@ function Privacy() {
             If you invest, your own return shows quite exactly how the round’s premiums, or its payouts, compare with
             all the money invested. When amounts are round numbers, that can be enough to estimate the totals. If your
             cover is only partly filled, you learn the share every buyer got. Someone who controlled every other wallet
-            in a round could estimate your amount.
+            in a round could estimate your amount. In a demo round with one place left, that is us: the six wallets
+            already in it are ours, so we can work out the side, and nearly the amount, of a visitor who is the only
+            other one.
           </p>
         </div>
       </div>

@@ -1,9 +1,11 @@
 import { Link } from 'react-router';
 
-import { FAUCET_BOT_URL, GAS_PRICE } from '../lib/config';
+import { FAUCET_BOT, FAUCET_BOT_URL, GAS_PRICE } from '../lib/config';
 import { dropOf, visitorRounds, wholeWay } from '../lib/drop';
 import { DROP_SECONDS } from '../lib/feed';
+import { finishedRound } from '../lib/example';
 import { formatDuration, formatTbnb, formatTime } from '../lib/format';
+import { OURS } from '../lib/ours';
 import { joinPause, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
 import { feesFor } from '../lib/walletState';
 import { Window } from './ui';
@@ -11,12 +13,26 @@ import { Window } from './ui';
 /** For someone who comes alone: which round to take to see everything, and what each part of it takes. */
 export function VisitorGuide({ rounds, now }: { rounds: readonly Round[]; now: number }) {
   const { join, watch } = visitorRounds(rounds, now);
-  if (!join && !watch) return null;
+  const finished = finishedRound(rounds, now);
   const isLow = watch && dropOf(watch, now)?.state === 'low';
   return (
     <section aria-labelledby="alone" className="alone">
       <Window className="panel">
-        <h2 id="alone">Try the whole thing in a few minutes</h2>
+        <h2 id="alone" tabIndex={-1}>
+          Try the whole thing in a few minutes
+        </h2>
+        {!join && (
+          <p>
+            No round is ready for one person right now.
+            {finished && (
+              <>
+                {' '}
+                You can look at one that is over, with the record that each wallet left:{' '}
+                <Link to={`/public/${String(finished.id)}`}>See finished round {finished.id}</Link>
+              </>
+            )}
+          </p>
+        )}
         {join && (
           <>
             <p>
@@ -40,11 +56,12 @@ export function VisitorGuide({ rounds, now }: { rounds: readonly Round[]; now: n
                 <strong>Collect,</strong> and open what you received. Only you can.
               </li>
             </ol>
+            <p>{OURS}</p>
             <p className="fine">
               You need a browser wallet and about {formatTbnb(feesFor(wholeWay(join), GAS_PRICE), 'up')} tBNB for the
-              network fees of {wholeWay(join).length} transactions.{' '}
-              <a href={FAUCET_BOT_URL}>BNB Chain’s Telegram bot</a> gives it for free. You can join until{' '}
-              {formatTime(join.cutoff)}, and cover ends at {formatTime(join.expiry)}.
+              network fees of {wholeWay(join).length} transactions. BNB Chain’s Telegram bot,{' '}
+              <a href={FAUCET_BOT_URL}>{FAUCET_BOT}</a>, gives it for free. You can join until {formatTime(join.cutoff)}
+              , and cover ends at {formatTime(join.expiry)}.
             </p>
             {joinPause(join, now) && (
               <p>

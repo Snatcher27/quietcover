@@ -9,11 +9,12 @@ import { Button, DemoBadge, Loading, Notice, Sealed } from '../components/ui';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { ADDRESSES, explorerUrl, OWN_WALLETS, transactionUrl } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
+import { finishedRound, ownExample } from '../lib/example';
 import type { Join } from '../lib/findJoins';
 import { formatAmount, formatTime } from '../lib/format';
 import { useRoundPositions, type Position } from '../lib/positions';
 import { NOT_CHARGED } from '../lib/result';
-import { currentStep, isDemo, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
+import { isDemo, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
 import { useFocusWhen } from '../lib/useFocusWhen';
 import { recordedJoins } from '../lib/recordedJoins';
 import { useJoins } from '../lib/useJoins';
@@ -28,11 +29,10 @@ export default function PublicView() {
   );
 }
 
-/** The newest finished round that people joined tells the most. */
+/** A finished round that people joined tells the most. */
 function example(rounds: readonly Round[], now: number): Round | undefined {
   const newest = [...rounds].sort((a, b) => b.id - a.id);
-  const joined = newest.filter(({ participants }) => participants > 0);
-  return joined.find((round) => currentStep(round, now) === 'collect') ?? joined[0] ?? newest[0];
+  return finishedRound(rounds, now) ?? newest.find(({ participants }) => participants > 0) ?? newest[0];
 }
 
 function PublicViewPage() {
@@ -71,7 +71,6 @@ function Rounds({ snapshot }: { snapshot: Snapshot }) {
   }
   return (
     <OneRound
-      key={round.id}
       {...{ round, now }}
       rounds={snapshot.rounds}
       better={better && better.id !== round.id && better.participants > 0 ? better : undefined}
@@ -103,7 +102,7 @@ function OneRound({
   const all = positions.data?.positions ?? [];
   const mine = all.find(({ who }) => who === account);
 
-  const [picked, setPicked] = useState<{ who: Address; below: boolean } | null>(null);
+  const [picked, setPicked] = useState<{ round: number; who: Address; below: boolean } | null>(null);
   const record = useRef<HTMLElement>(null);
   // A pick from the table below the record moves up to it, once it shows the wallet picked.
   useEffect(() => {
@@ -111,7 +110,11 @@ function OneRound({
     window.scrollTo({ top: 0 });
     record.current?.focus({ preventScroll: true });
   }, [picked]);
-  const shown = all.find(({ who }) => who === picked?.who) ?? mine ?? all[0];
+  const shown =
+    all.find(({ who }) => picked?.round === round.id && who === picked.who) ??
+    mine ??
+    all.find(({ who }) => who === ownExample(round.id)?.who) ??
+    all[0];
   const join = found.find(({ who }) => who === shown?.who);
   const isLoading = joins.isPending || (positions.isPending && positions.fetchStatus !== 'idle');
   const failed = joins.error ?? positions.error;
@@ -122,14 +125,14 @@ function OneRound({
         {...{ round, rounds, now, shown, account }}
         joined={all}
         pick={(who) => {
-          setPicked({ who, below: false });
+          setPicked({ round: round.id, who, below: false });
         }}
       />
       {round.participants === 0 ? (
         <Nobody round={round} better={better} />
       ) : shown ? (
         <Letter
-          key={account ?? ''}
+          key={`${String(round.id)} ${account ?? ''}`}
           ref={record}
           position={shown}
           join={join}
@@ -187,7 +190,7 @@ function OneRound({
           positions={all}
           shown={shown}
           pick={(who) => {
-            setPicked({ who, below: true });
+            setPicked({ round: round.id, who, below: true });
           }}
         />
       )}
@@ -301,12 +304,16 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
   const handles = [paid, cover, deposit, filled, payout].filter((handle) => handle !== null);
   const isOpen = isMine && handles.every((handle) => opened[handle] !== undefined);
   const heading = useFocusWhen<HTMLSpanElement>(isOpen);
-  const values = [opened[paid], opened[cover], opened[deposit]];
-  const [paidValue, coverValue, depositValue] = isMine ? values : [];
+  // Read from what we recorded, as only our own wallet could open it here.
+  const example = isMine ? null : ownExample(round.id);
+  const ours = example?.who === who ? example : null;
+  const [paidValue, coverValue, depositValue] = isMine
+    ? [opened[paid], opened[cover], opened[deposit]]
+    : [ours?.paid, ours?.cover, ours?.deposit];
 
   const inside = (value: ReactNode) => (value === undefined ? <Sealed /> : <span className="unsealed">{value}</span>);
-  const amount = (handle: Hex) => {
-    const value = isMine ? opened[handle] : undefined;
+  const amount = (handle: Hex, recorded?: bigint) => {
+    const value = isMine ? opened[handle] : recorded;
     return inside(
       value === undefined ? undefined : (
         <>
@@ -350,12 +357,12 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
       },
       you: inside(side),
     },
-    { label: 'Cover asked for', world: cover, you: amount(cover) },
-    { label: 'Money invested', world: deposit, you: amount(deposit) },
-    { label: 'Paid', world: paid, you: amount(paid) },
+    { label: 'Cover asked for', world: cover, you: amount(cover, ours?.cover) },
+    { label: 'Money invested', world: deposit, you: amount(deposit, ours?.deposit) },
+    { label: 'Paid', world: paid, you: amount(paid, ours?.paid) },
     ...(filled ? [{ label: 'Cover filled', world: filled, you: amount(filled) }] : []),
     payout
-      ? { label: 'Received', world: payout, you: amount(payout) }
+      ? { label: 'Received', world: payout, you: amount(payout, ours?.received) }
       : { label: 'Received', world: { text: collected ? 'Collected' : 'Not collected yet' }, you: 'Not collected yet' },
   ];
 
@@ -364,7 +371,7 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
       ref={ref}
       tabIndex={-1}
       aria-label={`Both sides of the record of ${shortAddress(who)}`}
-      className={`letter${isMine ? ' letter--mine' : ''}`}
+      className={`letter${isMine || ours ? ' letter--mine' : ''}${ours ? ' letter--ours' : ''}`}
     >
       {/* The roles are written out because a grid takes them away from a table. */}
       <table role="table" className="letter__table">
@@ -377,14 +384,20 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
             </th>
             <th role="columnheader" scope="col" aria-label={isMine ? 'You see' : undefined}>
               <span className="letter__head" ref={heading} tabIndex={-1}>
-                {isMine ? 'You see' : 'Only its owner can open'}
+                {isMine
+                  ? 'You see'
+                  : ours
+                    ? 'We own this wallet: here is what its owner sees'
+                    : 'Only its owner can open'}
               </span>
               <span className="fine">
                 {isMine
                   ? isOpen
                     ? 'Opened for you alone, on this page'
                     : 'Sealed until you open it'
-                  : `Sealed for everyone but ${shortAddress(who)}`}
+                  : ours
+                    ? 'We opened these for you and wrote them down. For everyone else they are sealed.'
+                    : `Sealed for everyone but ${shortAddress(who)}`}
               </span>
               {isMine && !isOpen && (
                 <Button
@@ -450,6 +463,11 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
                 Show mine
               </Button>
             </>
+          ) : ours ? (
+            <p>
+              This page did not open these figures: they are our own record of what this wallet asked for, paid and
+              received. Your side of a round is never shown like this.
+            </p>
           ) : account ? (
             <p>
               Your wallet is not in round {round.id}, so everything here stays sealed for you, as for everyone else.

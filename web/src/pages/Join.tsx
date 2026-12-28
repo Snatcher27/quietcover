@@ -8,11 +8,12 @@ import { useSwitchNetwork } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
+import { OURS } from '../lib/ours';
 import { Button, Compare, DemoBadge, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
 import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { amountProblem, buyerGets, costOf, investorGets, ONE, type Side } from '../lib/choice';
-import { ADDRESSES, CHAIN, transactionUrl } from '../lib/config';
+import { ADDRESSES, CHAIN, OWN_WALLETS, transactionUrl } from '../lib/config';
 import { useChainNow, useRound } from '../lib/contract';
 import {
   formatAbout,
@@ -24,6 +25,7 @@ import {
   parseAmount,
 } from '../lib/format';
 import { isVisitorRound, otherRound, wholeWay } from '../lib/drop';
+import { useRoundPositions } from '../lib/positions';
 import { joinStep, type JoinStep } from '../lib/joinSteps';
 import { canCloseEarly, currentStep, isDemo, joinPause, statusOf, takesJoins, type Round } from '../lib/roundStatus';
 import { tokenAbi } from '../lib/tokenAbi';
@@ -45,9 +47,6 @@ function JoinPage() {
   const { id = '' } = useParams();
   const number = /^\d{1,9}$/.test(id) ? Number(id) : -1;
   const { round, data, error, isFetching, refetch } = useRound(number);
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, []);
 
   return (
     <div className="page join">
@@ -116,6 +115,7 @@ function JoinRound({ round, rounds, offset }: { round: Round; rounds: readonly R
           {formatDuration(round.lowFor)}, before {formatTime(round.expiry)}.
         </p>
         {round.closeWhenFull && takesJoins(round, now) && <WhenFull round={round} />}
+        {takesJoins(round, now) && <Ours round={round} />}
       </header>
       {isConnected && address && chainId === CHAIN.id ? (
         // Everything about an account and a round goes with them when others take their place.
@@ -136,6 +136,20 @@ function JoinRound({ round, rounds, offset }: { round: Round; rounds: readonly R
         </Desk>
       )}
     </>
+  );
+}
+
+/** Said before anyone joins: with nobody else in a round, there is nobody to hide among from us. */
+function Ours({ round }: { round: Round }) {
+  const { data } = useRoundPositions(round.id, OWN_WALLETS);
+  if (isVisitorRound(round)) return <p>{OURS}</p>;
+  const count = data?.positions.length;
+  if (!count || count < round.participants) return null;
+  return (
+    <p>
+      All {count} wallets in this round so far are ours. If nobody else joins, we can work out your side, and nearly
+      your amount. Strangers outside the round cannot.
+    </p>
   );
 }
 

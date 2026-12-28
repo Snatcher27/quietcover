@@ -1,6 +1,9 @@
-# For Netlify and Cloudflare Pages. Not needed for the site to work: these let the browser use several
-# threads, which about halves the time encryption takes. Other hosts need the same two headers set
-# their own way.
+# For Cloudflare, which hosts the site at https://quietcover.snatcher.workers.dev, and Netlify. Not needed for the
+# site to work. The first two let the browser use several threads, which about halves the time encryption takes.
+# The others keep the site out of other sites' frames, and are good practice. Other hosts set them their own way.
 /*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: frame-ancestors 'none'

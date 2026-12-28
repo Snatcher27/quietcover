@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { decodeFunctionData, type Hex } from 'viem';
 
 import { quietCoverAbi } from '../src/lib/abi.ts';
-import { chain, hasJoined, newAccount, openRound, passTime, prepare, timeLeft } from './local/chain.ts';
+import { chain, hasJoined, joinAs, newAccount, openRound, passTime, prepare, timeLeft } from './local/chain.ts';
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { addWallet } from './local/wallet.ts';
 
@@ -595,7 +595,7 @@ test('a join that is typed wrongly is explained, and the page fits a phone', asy
   const id = await openRound();
   await prepare(account, 100n);
   await addWallet(page, account);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 844 });
   await go(page, id);
   await button(page, /^Seal and join/).click();
   await expect(page.getByText('Choose whether to buy cover or invest.')).toBeVisible();
@@ -645,4 +645,17 @@ test('sealing for one round, and what went wrong with it, stay on that round’s
   await page.waitForTimeout(500);
   await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
   expect(await wallet.asked()).toEqual([]);
+});
+
+test('in a round that only our own wallets have joined, that is said before joining', async ({ page }) => {
+  const id = await openRound();
+  await joinAs(await newAccount(), id, 'buy', 10n);
+  await joinAs(await newAccount(), id, 'invest', 10n);
+  await page.goto(`/#/join/${String(id)}`);
+  await expect(page.getByRole('main')).toContainText('All 2 wallets in this round so far are ours.');
+  await joinAs((await chain.getAddresses())[9]!, id, 'invest', 10n);
+  await page.reload();
+  await expect(heading(page, `Join round ${String(id)}`)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('main')).not.toContainText('are ours');
 });

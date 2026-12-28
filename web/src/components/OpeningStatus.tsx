@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import type { Opener } from '../lib/useOpen';
 import { Button, Notice } from './ui';
 
-/** Opening usually takes a few seconds. After this long, in milliseconds, it can be tried again. */
-const SLOW_AFTER = 15_000;
+/** Opening usually takes 15 to 25 seconds. After this long, in milliseconds, it can be tried again. */
+const SLOW_AFTER = 40_000;
 
 /** How opening sealed values is going, and a way to try again when it is slow or has failed. */
 export function OpeningStatus({ opener }: { opener: Opener }) {
@@ -19,7 +19,7 @@ export function OpeningStatus({ opener }: { opener: Opener }) {
           </p>
         )}
         {opening === 'opening' && (
-          <p>Zama’s network is opening it, for you alone. This usually takes less than 10 seconds.</p>
+          <p>Zama’s network is opening it, for you alone. This usually takes 15 to 25 seconds.</p>
         )}
         {problem?.refused && <p>{problem.text}</p>}
       </div>

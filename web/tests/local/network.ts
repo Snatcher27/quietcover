@@ -50,3 +50,14 @@ export const OWN_WALLETS = [
   '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
   '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
 ] as const;
+
+/** The first buyer of tests/local/chain.ts, in the fourth round of a test. */
+export const OWN_EXAMPLE = {
+  quietCover: DEPLOYMENT.quietCover,
+  round: 3,
+  who: OWN_WALLETS[0],
+  cover: 500_000_000n,
+  deposit: 0n,
+  paid: 10_000_000n,
+  received: 500_000_000n,
+} as const;
