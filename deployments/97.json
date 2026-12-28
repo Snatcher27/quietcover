@@ -12,5 +12,6 @@
     "demoRounds": [1],
     "chainlinkRounds": [5]
   },
-  "liveRound": 0
+  "liveRound": 0,
+  "chainlinkRounds": [3]
 }
