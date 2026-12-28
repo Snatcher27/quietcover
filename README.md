@@ -232,6 +232,12 @@ The scripts send transactions on BNB testnet. Each explains its commands in its 
 own, point `DEPLOYMENT_FILE` at a new file. Once a round is open it does not depend on our script: the site has a button
 for every step that moves it forward.
 
+So that demo rounds stay open through judging, a scheduled GitHub Actions workflow
+([rounds.yml](.github/workflows/rounds.yml)) runs [runner.ts](scripts/runner.ts) every 2 hours while the repository is
+private, with test wallets of its own derived from one repository secret. It starts to work once those wallets have been
+given the contract and test money. A full round is replaced at the next pass, which can be 2 hours later, or longer when
+GitHub is slow to start it.
+
 ## Path to production
 
 `QuietCover` takes its FHEVM addresses from Zama's library, which already lists BNB Smart Chain mainnet. Before real

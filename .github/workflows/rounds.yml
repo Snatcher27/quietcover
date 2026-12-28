@@ -1,0 +1,61 @@
+name: Rounds
+
+# Keeps demo rounds open and serves every round (scripts/runner.ts). Secret: RUNNER_SEED.
+on:
+  schedule:
+    # Every 2 hours, to fit a private repository's free minutes. Public repository: '*/10 * * * *'.
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'addresses: show the runner wallets. run: one pass now.'
+        type: choice
+        options: [addresses, run]
+        default: addresses
+
+permissions:
+  contents: read
+
+# One run at a time: they share one wallet and one journal.
+concurrency:
+  group: rounds
+  cancel-in-progress: false
+
+jobs:
+  rounds:
+    if: github.repository == 'Snatcher27/quietcover' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # A schedule gives no input.
+      COMMAND: ${{ inputs.command || 'run' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          check-latest: true
+          cache: npm
+      - run: npm ci
+      - run: npm run compile
+      # What a run remembers: round numbers, times, what was spent and transactions not yet seen mined.
+      # Nothing secret, and nothing that cannot be lost.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/quietcover-journal
+          key: rounds-journal-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: rounds-journal-
+      - name: Keep the rounds going
+        env:
+          RUNNER_SEED: ${{ secrets.RUNNER_SEED }}
+          # In BNB: over the journal's life, and in one day. The wallet's balance limits both.
+          MAX_SPEND_BNB: '0.3'
+          DAILY_SPEND_BNB: '0.02'
+        run: node scripts/runner.ts "$COMMAND"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && env.COMMAND == 'run'
+        with:
+          path: ${{ runner.temp }}/quietcover-journal
+          key: rounds-journal-${{ github.run_id }}-${{ github.run_attempt }}

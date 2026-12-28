@@ -286,6 +286,15 @@ existing rounds, and opens a new one only within the daily limit and if the spen
 all unfinished rounds. `MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each
 keep their own.
 
+**On a schedule.** `.github/workflows/rounds.yml` does what `maintain 3` does from GitHub Actions
+(`scripts/runner.ts`). Its owner key and six test wallets are derived by HMAC-SHA256 from the repository secret
+`RUNNER_SEED`, so no key is written down or sent to anyone. Between runs it keeps only the journal, in the Actions cache:
+round numbers, times, sums spent and signed transactions, which are public once sent. Losing it opens no more rounds than
+the daily limit of 8, which is counted from the chain, and the wallet's balance bounds all spending. Every 2 hours fits a
+private repository's free minutes, and a public one can run it every 10. Between two passes nobody replaces a full round
+or does a visitor's steps for them, so a visitor has at least 10 minutes, and in practice until the second pass after
+them.
+
 The timer counts readings, not new publications: while a price is within its stale limit, the same publication
 counts again at every reading.
 

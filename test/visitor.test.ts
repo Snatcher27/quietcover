@@ -502,7 +502,11 @@ void describe('visitor rounds', async function () {
         return publicClient.readContract(args as never);
       }) as typeof publicClient.readContract,
     };
-    await maintain({ ...made.options(made.context('visitor.json', undefined, watched)), wanted: 1 });
+    const run = () => maintain({ ...made.options(made.context('visitor.json', undefined, watched)), wanted: 1 });
+    // The first opens a round, for which the day's rounds are counted on the chain.
+    await run();
+    asked.length = 0;
+    await run();
     assert.ok(asked.includes(0n));
     assert.ok(!asked.includes(1n), String(asked));
   });

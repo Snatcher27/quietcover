@@ -99,6 +99,11 @@ const OPEN_GAS = 12_500_000n;
 const END_GAS = 5_000_000n;
 const READING_GAS = 55_000n;
 
+/** No more visitor rounds may be opened today. */
+export class DailyLimitError extends Error {
+  override name = 'DailyLimitError';
+}
+
 export interface VisitorOptions extends Context {
   zama: Zama;
   deployment: Deployment;
@@ -149,8 +154,6 @@ function setUp(options: VisitorOptions) {
   const nextKey = `next visitor round of ${cover}`;
   const current = () => Number(sender.note(nextKey) ?? 0);
   const idKey = (n: number) => `visitor round ${String(n)} of ${cover}`;
-  /** When the rounds of the last day were opened. */
-  const openedKey = `visitor rounds opened of ${cover}`;
 
   const seats = () => loadParticipants(keysFile).slice(0, SEATS);
   /** The seats with the most each may take, which is what their money is seen to by. */
@@ -213,13 +216,29 @@ function setUp(options: VisitorOptions) {
   }
 
   /**
+   * How many visitor rounds were opened in the last 24 hours. The chain tells this whether or not
+   * the journal is there: joining closes `join` after a round is opened. Newest first, so that only
+   * the last day's rounds are read.
+   */
+  async function openedSince(now: number): Promise<number> {
+    let opened = 0;
+    for (let id = (await roundCount(context)) - 1n; id >= 0n; id--) {
+      const round = await readRound(context, id);
+      if (round.sources[0] !== demoSource() || !round.closeWhenFull) continue;
+      if (round.cutoff - join <= now - DAY) break;
+      opened++;
+    }
+    return opened;
+  }
+
+  /**
    * Stops unless one more round may be opened: within the day's limit, and with enough left, both
    * under the cap and in the wallet, to open it and to see it and every unfinished round through.
    */
-  async function checkMayOpen(now: number): Promise<number[]> {
-    const opened = (JSON.parse(sender.note(openedKey) ?? '[]') as number[]).filter((time) => time > now - DAY);
-    if (opened.length >= daily) {
-      throw new Error(`${String(opened.length)} visitor rounds in the last 24 hours: no new visitor round`);
+  async function checkMayOpen(now: number): Promise<void> {
+    const opened = await openedSince(now);
+    if (opened >= daily) {
+      throw new DailyLimitError(`${String(opened)} visitor rounds in the last 24 hours: no new visitor round`);
     }
     // Readings are taken only while the price is low: enough to trigger once, and two to spare.
     const readings = (lowFor: number, maxGap: number) =>
@@ -230,7 +249,6 @@ function setUp(options: VisitorOptions) {
       gas += END_GAS + readings(round.lowFor, round.maxGap);
     }
     await checkAfford(gas, 'a new round with those unfinished', 'no new visitor round');
-    return opened;
   }
 
   async function createAndFill(): Promise<number> {
@@ -238,13 +256,11 @@ function setUp(options: VisitorOptions) {
     // Not while nobody could join: filling it would have to wait.
     const priced = { sources: [demoSource()], maxAges: [DEMO.maxAge], joinPrice8: JOIN_PRICE };
     await checkJoinPrice(context, priced, 'a new visitor round');
-    const now = await chainNow(context);
-    const opened = await checkMayOpen(now);
+    await checkMayOpen(await chainNow(context));
     // Money and approvals first: joining has a deadline once the round exists.
     await fund(seats());
     const plan = { ...DEMO, join, term, maxParticipants: PLACES };
     const id = await createRound(context, cover, demoSource(), plan, `create ${idKey(n)}`);
-    sender.note(openedKey, JSON.stringify([...opened, now]));
     sender.note(idKey(n), String(id));
     // An earlier run may have created it and stopped, long enough ago that joining has closed.
     return (await finishPending()) ?? createAndFill();
@@ -416,8 +432,10 @@ export async function maintain(options: VisitorOptions & { wanted: number }): Pr
     await finishPending();
     for (let open = await openRounds(); open < options.wanted; open++) await createAndFill();
   } catch (error) {
-    if (!(error instanceof JoinPriceError)) throw error;
-    options.log(`${error.message}: no new visitor round for now`);
+    if (error instanceof JoinPriceError) options.log(`${error.message}: no new visitor round for now`);
+    // A round that could not be served is what must be reported, if there is one.
+    else if (failure === undefined) throw error;
+    else options.log(describe(error));
   }
   if (failure !== undefined) throw new Error(describe(failure));
 }
