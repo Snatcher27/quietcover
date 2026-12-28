@@ -1,6 +1,17 @@
 import { expect, test } from 'vitest';
 
-import { currentStep, isDemo, Phase, sourceHealth, statusOf, statusText, timerText, type Round } from './roundStatus';
+import {
+  canCloseEarly,
+  currentStep,
+  isDemo,
+  joinPause,
+  Phase,
+  sourceHealth,
+  statusOf,
+  statusText,
+  timerText,
+  type Round,
+} from './roundStatus';
 
 const CUTOFF = 10_000;
 const EXPIRY = 20_000;
@@ -10,6 +21,7 @@ const round = (changes: Partial<Round> = {}): Round => ({
   readAt: 0,
   coin: 'USDT',
   triggerPrice8: 97_000_000n,
+  joinPrice8: 99_000_000n,
   rateBps: 200,
   minAmount: 1_000_000n,
   maxAmount: 10_000_000_000n,
@@ -18,6 +30,7 @@ const round = (changes: Partial<Round> = {}): Round => ({
   expiry: EXPIRY,
   lowFor: 600,
   maxGap: 300,
+  closeWhenFull: false,
   phase: Phase.Joining,
   participants: 4,
   lowSince: 0,
@@ -28,7 +41,7 @@ const round = (changes: Partial<Round> = {}): Round => ({
       address: '0x0000000000000000000000000000000000000001',
       maxAge: 1_000,
       demo: false,
-      price8: 1n,
+      price8: 100_000_000n,
       updatedAt: 1,
       readAt: 1,
     },
@@ -141,4 +154,64 @@ test('a round with any demo source is a demo round', () => {
   const [source] = round().sources;
   expect(isDemo(round())).toBe(false);
   expect(isDemo(round({ sources: [source!, { ...source!, demo: true }] }))).toBe(true);
+});
+
+const at = (now: number, source: Partial<Round['sources'][number]>, part: Partial<Round> = {}) => {
+  const [only] = round().sources;
+  return round({ readAt: now, sources: [{ ...only!, updatedAt: now, readAt: now, ...source }], ...part });
+};
+
+test('joining is paused at the join price or below, and goes on one unit above', () => {
+  expect(joinPause(at(500, { price8: 99_000_001n }), 500)).toBeNull();
+  expect(joinPause(at(500, { price8: 99_000_000n }), 500)).toMatchObject({ reason: 'low', until: null });
+  expect(statusOf(at(500, { price8: 99_000_000n }), 500)).toEqual({
+    tone: 'waiting',
+    label: 'Joining is paused',
+    detail: 'USDT is at $0.99, and nobody can join at or below $0.99. It opens again once the price is higher.',
+  });
+});
+
+test('nobody joins on a price that is out of date or missing', () => {
+  expect(joinPause(at(5_000, { updatedAt: 4_000 }), 5_000)).toBeNull();
+  expect(joinPause(at(5_001, { updatedAt: 4_000 }), 5_001)).toMatchObject({ reason: 'stale' });
+  expect(statusOf(at(5_001, { updatedAt: 4_000 }), 5_001).detail).toBe(
+    'The USDT price is out of date, and nobody can join without a fresh one. It opens again once the source updates.',
+  );
+  expect(joinPause(at(500, { price8: null }), 500)).toMatchObject({ reason: 'broken' });
+  expect(statusOf(at(500, { price8: null }), 500).detail).toContain('gives no usable price');
+});
+
+test('one low source is enough to pause joining', () => {
+  const [good] = at(500, {}).sources;
+  const [low] = at(500, { price8: 90_000_000n }).sources;
+  expect(joinPause(at(500, {}, { sources: [good!, low!] }), 500)).toMatchObject({ reason: 'low', source: low });
+});
+
+test('the pause of a dropped demo price ends when the chain has surely passed the end of the drop', () => {
+  const dropped = at(500, { price8: 90_000_000n, demo: true, droppedUntil: 1_000 });
+  expect(joinPause(dropped, 500)).toMatchObject({ reason: 'low', price8: 90_000_000n, until: 1_005 });
+  expect(statusOf(dropped, 500).detail).toBe(
+    'Someone dropped the demo price to $0.90, and nobody can join at or below $0.99. It opens again in 8 minutes 25 seconds.',
+  );
+  // The clock of this page may be 5 seconds ahead.
+  expect(joinPause(dropped, 1_004)).toMatchObject({ until: 1_005 });
+  expect(joinPause(dropped, 1_005)).toBeNull();
+  expect(joinPause(at(1_000, { demo: true, droppedUntil: 1_000 }), 1_000)).toBeNull();
+  // Then it is too late.
+  expect(statusOf({ ...dropped, cutoff: 1_005 }, 500).detail).toContain('Joining closes before that.');
+});
+
+test('a full round that says so can be closed at once, and one place short it cannot', () => {
+  const full = { participants: 20, closeWhenFull: true };
+  expect(canCloseEarly(round(full))).toBe(true);
+  expect(canCloseEarly(round({ ...full, participants: 19 }))).toBe(false);
+  expect(canCloseEarly(round({ ...full, closeWhenFull: false }))).toBe(false);
+  expect(canCloseEarly(round({ ...full, phase: Phase.Closing }))).toBe(false);
+  expect(statusOf(round(full), 5)).toEqual({
+    tone: 'waiting',
+    label: 'Full',
+    detail: 'Every place is taken, so joining can be closed now.',
+  });
+  expect(currentStep(round(full), 5)).toBe('check');
+  expect(currentStep(round({ ...full, closeWhenFull: false }), 5)).toBe('join');
 });

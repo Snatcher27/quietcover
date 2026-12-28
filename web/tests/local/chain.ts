@@ -57,28 +57,50 @@ export default async function setUp() {
 
 const quietCover = { address: DEPLOYMENT.quietCover, abi: quietCoverAbi } as const;
 const HOUR = 3_600;
+const DAY = 24 * HOUR;
 
-/** A round for a lone visitor, as scripts/visitor.ts opens them: on the demo price that anyone can lower. */
+/** A round for a lone visitor, as scripts/visitor.ts opens them: on the demo price that anyone can lower, with
+ * seven places and joining open for days. */
 export const openVisitorRound = (terms = {}) =>
-  openRound(12, { lowFor: 120, maxGap: 100, sources: [DEPLOYMENT.publicDemoFeed], maxAges: [86_400], ...terms });
+  openRound(7, {
+    closeWhenFull: true,
+    cutoffIn: 5 * DAY,
+    expiryIn: 6 * DAY,
+    lowFor: 120,
+    maxGap: 100,
+    sources: [DEPLOYMENT.publicDemoFeed],
+    maxAges: [86_400],
+    ...terms,
+  });
 
 /** Opens a round like the live demo round, and returns its id. It takes joins for two hours. */
-export async function openRound(maxParticipants = 6, others = {}): Promise<number> {
+export async function openRound(
+  maxParticipants = 6,
+  {
+    cutoffIn = 2 * HOUR,
+    expiryIn = 4 * HOUR,
+    ...others
+  }: { cutoffIn?: number; expiryIn?: number } & Record<string, unknown> = {},
+): Promise<number> {
   const now = Number((await chain.getBlock()).timestamp);
   const id = await chain.readContract({ ...quietCover, functionName: 'roundCount' });
+  // Nobody can join on a price that is low, out of date or was never set.
+  await setPrice(100_000_000n);
   const terms = {
     coin: 'USDT',
     triggerPrice8: 97_000_000n,
+    joinPrice8: 99_000_000n,
     rateBps: 200,
     minAmount: UNIT,
     maxAmount: 10_000n * UNIT,
     maxParticipants,
-    cutoff: now + 2 * HOUR,
-    expiry: now + 4 * HOUR,
+    cutoff: now + cutoffIn,
+    expiry: now + expiryIn,
     lowFor: 600,
     maxGap: 300,
+    closeWhenFull: false,
     sources: [DEPLOYMENT.demoFeed],
-    maxAges: [300],
+    maxAges: [DAY],
     ...others,
   };
   await mined(

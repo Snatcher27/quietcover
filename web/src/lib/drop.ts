@@ -1,15 +1,7 @@
-// The demo price that anyone can lower for a short time, and what that means for a round. The feed follows its
-// own clock, so between two reads its price is known. `now` is always the chain's time.
-import { CLOCK_ERROR, Phase, statusOf, TO_SEND, type PriceSource, type Round } from './roundStatus';
-
-/** Constants of contracts/prices/PublicDemoFeed.sol. */
-export const DROP_SECONDS = 600;
-export const REST_SECONDS = 120;
-export const DROPPED_PRICE = 90_000_000n;
-export const NORMAL_PRICE = 100_000_000n;
-
-export const priceAt = ({ price8, droppedUntil }: PriceSource, time: number): bigint | null =>
-  droppedUntil === undefined ? price8 : time < droppedUntil ? DROPPED_PRICE : NORMAL_PRICE;
+// What the demo price that anyone can lower means for a round. `now` is always the chain's time.
+import { DROP_SECONDS, DROPPED_PRICE, REST_SECONDS } from './feed';
+import type { Kind } from './transactions';
+import { CLOCK_ERROR, isDemo, Phase, takesJoins, TO_SEND, type Round } from './roundStatus';
 
 /** The feed of a round that anyone can lower, if no other source has a say in the payout. */
 export function publicFeedOf({ sources }: Round) {
@@ -20,6 +12,17 @@ export function publicFeedOf({ sources }: Round) {
 /** Whether one drop can open the payout of a round: two checks that are `lowFor` apart must fit into it. */
 const canOpenPayout = (round: Round) =>
   publicFeedOf(round) !== null && DROPPED_PRICE <= round.triggerPrice8 && round.lowFor + 2 * TO_SEND < DROP_SECONDS;
+
+/** The fewest price checks that can show the price low for long enough. */
+export const checksFor = ({ lowFor, maxGap }: Round) => 1 + Math.ceil(lowFor / maxGap);
+
+/** Every transaction of one person who takes a round from its last place to collecting a payout. */
+export const wholeWay = (round: Round) =>
+  [
+    ...(['mint', 'approve', 'wrap', 'operator', 'join', 'close', 'finish', 'drop'] as const),
+    ...Array<'observe'>(checksFor(round)).fill('observe'),
+    ...(['settle', 'collect'] as const),
+  ] satisfies Kind[];
 
 export type Drop =
   /** It can be lowered now, with enough time left for a payout. */
@@ -90,17 +93,20 @@ export function dropOf(round: Round, now: number): Drop | null {
 
 /** The others a round needs before a lone visitor can count on it. Which sides they took, nobody can see. */
 export const OTHERS = 6;
-/** In seconds: getting test money and joining takes a few minutes. */
-const TO_JOIN = 300;
+/** In seconds: connecting, getting test money and joining take a while for someone new. */
+const TO_JOIN = 1_800;
+
+/** Whether one person can take a round from its last place to a payout, without waiting for its cutoff. */
+export const isVisitorRound = (round: Round) =>
+  canOpenPayout(round) && round.closeWhenFull && round.maxParticipants > OTHERS;
+
+/** Joining may be paused in it: it goes on by itself, and getting ready takes a few minutes anyway. */
+const hasTimeToJoin = (round: Round, now: number) => takesJoins(round, now) && round.cutoff - now >= TO_JOIN;
 
 /** Where someone who comes alone can see a whole round: one to join, and one whose payout can be opened now. */
 export function visitorRounds(rounds: readonly Round[], now: number): { join?: Round; watch?: Round } {
   const joinable = rounds.filter(
-    (round) =>
-      canOpenPayout(round) &&
-      statusOf(round, now).tone === 'open' &&
-      round.participants >= OTHERS &&
-      round.cutoff - now >= TO_JOIN,
+    (round) => isVisitorRound(round) && hasTimeToJoin(round, now) && round.participants === round.maxParticipants - 1,
   );
   const watchable = rounds.filter((round) => {
     const drop = dropOf(round, now);
@@ -110,4 +116,13 @@ export function visitorRounds(rounds: readonly Round[], now: number): { join?: R
     join: joinable.sort((a, b) => a.cutoff - b.cutoff)[0],
     watch: watchable.sort((a, b) => b.expiry - a.expiry)[0],
   };
+}
+
+/** Another round like `gone` that still takes joins, for someone who can no longer join that one. */
+export function otherRound(rounds: readonly Round[], gone: Round, now: number): Round | undefined {
+  const others = rounds.filter(({ id }) => id !== gone.id);
+  if (isVisitorRound(gone)) return visitorRounds(others, now).join;
+  return others
+    .filter((round) => !isVisitorRound(round) && isDemo(round) === isDemo(gone) && hasTimeToJoin(round, now))
+    .sort((a, b) => b.cutoff - a.cutoff)[0];
 }

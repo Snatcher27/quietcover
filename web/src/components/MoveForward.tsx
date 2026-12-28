@@ -7,7 +7,7 @@ import { ADDRESSES, CHAIN } from '../lib/config';
 import { chainNow, minBlock, readAtOrAfter, useRounds } from '../lib/contract';
 import { formatDuration } from '../lib/format';
 import { isDone, nextStep, PUBLIC_KINDS, type PublicKind } from '../lib/nextStep';
-import { isDemo, isTooLate, MIN_PER_SIDE, Phase, type Round } from '../lib/roundStatus';
+import { canCloseEarly, isDemo, isTooLate, MIN_PER_SIDE, Phase, type Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
 import { useFocusAfter } from '../lib/useFocusWhen';
 import { useHere } from '../lib/useHere';
@@ -38,7 +38,7 @@ const titleOf = (step: PublicKind) => `Next step: ${BUTTONS[step].toLowerCase()}
 function explain(step: PublicKind, round: Round): string {
   switch (step) {
     case 'close':
-      return 'The time to join is over. Closing lets the contract check, while everything stays sealed, whether enough people joined on both sides.';
+      return `${canCloseEarly(round) && round.readAt < round.cutoff ? 'Every place is taken, so nobody has to wait for the time to join to end' : 'The time to join is over'}. Closing lets the contract check, while everything stays sealed, whether enough people joined on both sides.`;
     case 'finish':
       return `Zama’s network opens one thing about this round: whether it has at least ${String(MIN_PER_SIDE)} buyers and ${String(MIN_PER_SIDE)} investors, as a yes or no. ${
         isTooLate(round)

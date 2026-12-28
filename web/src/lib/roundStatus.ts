@@ -3,6 +3,7 @@
 // ended. Whatever a transaction may have changed is judged at `readAt`, when the data was read.
 import type { Address } from 'viem';
 
+import { priceAt } from './feed';
 import { formatDuration, formatPrice, timeLeft } from './format';
 
 /** The contract's phases, by number. */
@@ -27,6 +28,8 @@ export interface Round {
   readAt: number;
   coin: string;
   triggerPrice8: bigint;
+  /** Nobody can join while a price is at or below this. */
+  joinPrice8: bigint;
   rateBps: number;
   minAmount: bigint;
   maxAmount: bigint;
@@ -35,6 +38,8 @@ export interface Round {
   expiry: number;
   lowFor: number;
   maxGap: number;
+  /** Joining can be closed before the cutoff once every place is taken. */
+  closeWhenFull: boolean;
   phase: Phase;
   participants: number;
   lowSince: number;
@@ -70,6 +75,56 @@ const UNCONFIRMED = 'The result is being confirmed.';
 /** Whether any price in the round is set by hand. */
 export const isDemo = ({ sources }: Round) => sources.some(({ demo }) => demo);
 
+const hasPlace = ({ participants, maxParticipants }: Round) => participants < maxParticipants;
+
+/** Whether someone may join now or, if joining is only paused, soon. */
+export const takesJoins = (round: Round, now: number) =>
+  round.phase === Phase.Joining && now < round.cutoff && hasPlace(round);
+
+/** Whether joining can be closed although its time is not over. */
+export const canCloseEarly = (round: Round) => round.phase === Phase.Joining && round.closeWhenFull && !hasPlace(round);
+
+export interface Pause {
+  reason: 'low' | 'stale' | 'broken';
+  source: PriceSource;
+  price8: bigint | null;
+  /** When a dropped demo price is surely back up. `null`: nobody can tell. */
+  until: number | null;
+}
+
+/** Why the contract would refuse every join because of a price, or `null`. */
+export function joinPause({ sources, joinPrice8 }: Round, now: number): Pause | null {
+  for (const source of sources) {
+    const { droppedUntil, readAt } = source;
+    const health = sourceHealth(source);
+    if (health !== 'fresh') return { reason: health, source, price8: null, until: null };
+    // This page's clock may be a little ahead of the chain, which would refuse a join that comes too early.
+    const isDropped = droppedUntil !== undefined && readAt < droppedUntil;
+    const price8 = priceAt(source, isDropped ? now - CLOCK_ERROR : now);
+    if (price8 !== null && price8 <= joinPrice8) {
+      return { reason: 'low', source, price8, until: isDropped ? droppedUntil + CLOCK_ERROR : null };
+    }
+  }
+  return null;
+}
+
+function pauseText({ reason, source, price8, until }: Pause, { coin, joinPrice8, cutoff }: Round, now: number) {
+  const what = source.demo ? 'demo price' : `${coin} price`;
+  if (reason === 'stale') {
+    return `The ${what} is out of date, and nobody can join without a fresh one. It opens again once the source updates.`;
+  }
+  if (reason === 'broken') {
+    return `The source gives no usable price right now, and nobody can join without one. It opens again once there is one.`;
+  }
+  const limit = `nobody can join at or below ${formatPrice(joinPrice8)}`;
+  const price = formatPrice(price8 ?? 0n);
+  if (until === null) {
+    return `${source.demo ? 'The demo price' : coin} is at ${price}, and ${limit}. It opens again once the price is higher.`;
+  }
+  const back = until < cutoff ? `It opens again in ${timeLeft(until - now)}.` : 'Joining closes before that.';
+  return `Someone dropped the demo price to ${price}, and ${limit}. ${back}`;
+}
+
 export function statusOf(round: Round, now: number): Status {
   const { phase, cutoff, expiry, coin, triggerPrice8, readAt } = round;
   switch (phase) {
@@ -80,8 +135,13 @@ export function statusOf(round: Round, now: number): Status {
         return { tone: 'waiting', label: 'Joining has ended', detail };
       }
       const closes = `Joining closes in ${timeLeft(cutoff - now)}.`;
-      return round.participants >= round.maxParticipants
-        ? { tone: 'waiting', label: 'Full', detail: `Every place is taken. ${closes}` }
+      if (canCloseEarly(round)) {
+        return { tone: 'waiting', label: 'Full', detail: 'Every place is taken, so joining can be closed now.' };
+      }
+      if (!hasPlace(round)) return { tone: 'waiting', label: 'Full', detail: `Every place is taken. ${closes}` };
+      const pause = joinPause(round, now);
+      return pause
+        ? { tone: 'waiting', label: 'Joining is paused', detail: pauseText(pause, round, now) }
         : { tone: 'open', label: 'Open to join', detail: closes };
     }
     case Phase.Closing:
@@ -118,10 +178,11 @@ export const statusText = (round: Round, now: number) => statusOf(round, now).la
 export type Step = 'join' | 'check' | 'cover' | 'collect';
 
 /** `settling`: cover is over, and nobody can collect yet. */
-export function currentStep({ phase, cutoff, expiry }: Round, now: number): Step | 'settling' {
+export function currentStep(round: Round, now: number): Step | 'settling' {
+  const { phase, cutoff, expiry } = round;
   switch (phase) {
     case Phase.Joining:
-      return now < cutoff ? 'join' : 'check';
+      return now < cutoff && !canCloseEarly(round) ? 'join' : 'check';
     case Phase.Closing:
       return 'check';
     case Phase.Active:
@@ -135,7 +196,12 @@ export function currentStep({ phase, cutoff, expiry }: Round, now: number): Step
 }
 
 /** `stale`: too old to count. `broken`: no usable price. Either one stops the round's price checks. */
-export function sourceHealth({ price8, updatedAt, maxAge, readAt }: PriceSource): 'fresh' | 'stale' | 'broken' {
+export function sourceHealth({
+  price8,
+  updatedAt,
+  maxAge,
+  readAt,
+}: Pick<PriceSource, 'price8' | 'updatedAt' | 'maxAge' | 'readAt'>): 'fresh' | 'stale' | 'broken' {
   if (!price8 || !updatedAt || updatedAt > readAt + MAX_AHEAD) return 'broken';
   return readAt - updatedAt > maxAge ? 'stale' : 'fresh';
 }

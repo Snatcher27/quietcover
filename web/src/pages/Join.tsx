@@ -23,8 +23,9 @@ import {
   formatTime,
   parseAmount,
 } from '../lib/format';
+import { isVisitorRound, otherRound, wholeWay } from '../lib/drop';
 import { joinStep, type JoinStep } from '../lib/joinSteps';
-import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
+import { canCloseEarly, currentStep, isDemo, joinPause, statusOf, takesJoins, type Round } from '../lib/roundStatus';
 import { tokenAbi } from '../lib/tokenAbi';
 import { isAbout, useTransactions, type Kind, type Transactions } from '../lib/transactions';
 import { STAGES, useJoin, type Stage } from '../lib/useJoin';
@@ -55,7 +56,7 @@ function JoinPage() {
       </p>
       <NotAnswering query={{ data, error, isFetching, refetch }} />
       {round && data ? (
-        <JoinRound round={round} offset={data.offset} />
+        <JoinRound round={round} rounds={data.rounds} offset={data.offset} />
       ) : data ? (
         <>
           <h1>{data.unread.includes(number) ? `Round ${id} could not be read` : 'There is no such round'}</h1>
@@ -82,11 +83,13 @@ const NO_CHOICE: Choice = { side: null, amount: '' };
 
 interface ChoiceProps {
   round: Round;
+  /** Another one to join, for when this one is gone. */
+  other: Round | undefined;
   choice: Choice;
   setChoice: (choice: Choice) => void;
 }
 
-function JoinRound({ round, offset }: { round: Round; offset: number }) {
+function JoinRound({ round, rounds, offset }: { round: Round; rounds: readonly Round[]; offset: number }) {
   const now = useChainNow(offset);
   const { address, chainId, isConnected } = useConnection();
   const [choice, setChoice] = useState(NO_CHOICE);
@@ -96,8 +99,8 @@ function JoinRound({ round, offset }: { round: Round; offset: number }) {
     setOwner(address);
     if (owner) setChoice(NO_CHOICE);
   }
-  const props = { round, now, choice, setChoice };
   const status = statusOf(round, now);
+  const props = { round, other: otherRound(rounds, round, now), now, choice, setChoice };
   const what = isDemo(round) ? `the demo ${round.coin} price` : round.coin;
   return (
     <>
@@ -112,6 +115,7 @@ function JoinRound({ round, offset }: { round: Round; offset: number }) {
           This round pays out if {what} stays at or below {formatPrice(round.triggerPrice8)} for{' '}
           {formatDuration(round.lowFor)}, before {formatTime(round.expiry)}.
         </p>
+        {round.closeWhenFull && takesJoins(round, now) && <WhenFull round={round} />}
       </header>
       {isConnected && address && chainId === CHAIN.id ? (
         // Everything about an account and a round goes with them when others take their place.
@@ -132,6 +136,19 @@ function JoinRound({ round, offset }: { round: Round; offset: number }) {
         </Desk>
       )}
     </>
+  );
+}
+
+/** What it means to join a round that can be closed as soon as it is full. */
+function WhenFull({ round }: { round: Round }) {
+  const isLast = round.participants === round.maxParticipants - 1;
+  return (
+    <p>
+      {isLast
+        ? 'One place is left. Once you have it, anyone can close joining at once, you too.'
+        : 'Once every place is taken, anyone can close joining at once.'}{' '}
+      So cover may start earlier than {formatTime(round.cutoff)}. It still ends at {formatTime(round.expiry)}.
+    </p>
   );
 }
 
@@ -175,16 +192,32 @@ function Desk({
   closed: ReactNode;
   children: ReactNode;
 }) {
-  const status = statusOf(props.round, props.now);
-  if (status.tone !== 'open' && !stage) {
+  const { round, other, now } = props;
+  if (!takesJoins(round, now) && !stage) {
     return (
       <Envelope tint={props.round.id} className="envelope--single">
         <Window className="panel">
-          <h2>{status.label === 'Full' ? 'Every place in this round is taken' : 'This round takes no more joins'}</h2>
+          <h2>
+            {statusOf(round, now).label === 'Full'
+              ? 'Every place in this round is taken'
+              : 'This round takes no more joins'}
+          </h2>
           {closed}
-          <p>
-            <Link to="/">Find an open round</Link>
-          </p>
+          {other ? (
+            <>
+              <p>
+                Round {other.id} works the same way and still has a place. Your choice and your test money stay as they
+                are.
+              </p>
+              <Link className="button" to={`/join/${String(other.id)}`}>
+                Go on with round {other.id}
+              </Link>
+            </>
+          ) : (
+            <p>
+              <Link to="/">Find an open round</Link>
+            </p>
+          )}
         </Window>
       </Envelope>
     );
@@ -405,7 +438,8 @@ function WithWallet({ account, ...props }: WithWalletProps) {
   const { round, now, choice } = props;
   const tx = useJoinTransactions(account, round.id);
   const { state: wallet, error, isFetching, refetch } = useWalletState(account, round.id);
-  const { stage, problem, join } = useJoin(account, round.id, tx);
+  const { stage, problem, join } = useJoin(account, round, tx);
+  const pause = joinPause(round, now);
   const opener = useOpen();
   const heading = useRef<HTMLHeadingElement>(null);
   const step =
@@ -447,9 +481,9 @@ function WithWallet({ account, ...props }: WithWalletProps) {
     );
   }
 
-  const problemNotice = problem && <Notice title={problem.title}>{problem.text}</Notice>;
+  const problemNotice = problem && (!problem.passing || pause) && <Notice title={problem.title}>{problem.text}</Notice>;
   if (step === 'done') {
-    return <Joined round={round} now={now} wallet={wallet} opener={opener} heading={heading} />;
+    return <Joined round={round} other={props.other} now={now} wallet={wallet} opener={opener} heading={heading} />;
   }
 
   const working = tx.asking ?? tx.pending;
@@ -477,11 +511,12 @@ function WithWallet({ account, ...props }: WithWalletProps) {
     busy
   ) : (
     <div className="panel">
-      {step === 'fund' && <FundPanel wallet={wallet} tx={tx} heading={heading} />}
+      {step === 'fund' && <FundPanel round={round} wallet={wallet} tx={tx} heading={heading} />}
       {step === 'approve' && <ApprovePanel now={now} wallet={wallet} tx={tx} heading={heading} />}
       {step === 'join' && (
         <SealPanel
           round={round}
+          now={now}
           choice={choice}
           wallet={wallet}
           tx={tx}
@@ -562,7 +597,9 @@ function Balances({ wallet, opener }: { wallet: WalletState; opener?: Opener }) 
   );
 }
 
-function FundPanel({ wallet, tx, heading }: PanelProps) {
+function FundPanel({ round, wallet, tx, heading }: PanelProps & { round: Round }) {
+  // Whoever comes alone also takes the steps after joining.
+  const coming = isVisitorRound(round) ? wholeWay(round) : [...MONEY_STEPS, 'operator' as const, 'join' as const];
   return (
     <>
       <h2 ref={heading} tabIndex={-1}>
@@ -572,7 +609,7 @@ function FundPanel({ wallet, tx, heading }: PanelProps) {
         Rounds are paid in private test USDC. You start with the ordinary kind, whose balance anyone can look up, and
         swap it for the private kind, whose balance only you can open.
       </p>
-      <FeeNotice wallet={wallet} coming={[...MONEY_STEPS, 'operator', 'join']} />
+      <FeeNotice wallet={wallet} coming={coming} />
       <Balances wallet={wallet} />
       <GetTestMoney wallet={wallet} tx={tx} />
       <TransactionStatus tx={tx} />
@@ -612,12 +649,13 @@ function ApprovePanel({ now, wallet, tx, heading }: PanelProps & { now: number }
 
 interface SealPanelProps extends PanelProps {
   round: Round;
+  now: number;
   choice: Choice;
   opener: Opener;
   join: (side: Side, amount: bigint) => Promise<void>;
 }
 
-function SealPanel({ round, choice, wallet, tx, opener, join, heading }: SealPanelProps) {
+function SealPanel({ round, now, choice, wallet, tx, opener, join, heading }: SealPanelProps) {
   const { side, amount: text } = choice;
   const amount = amountProblem(text, round) ? null : parseAmount(text);
   const cost = side && amount ? costOf(side, amount, round.rateBps) : null;
@@ -649,6 +687,11 @@ function SealPanel({ round, choice, wallet, tx, opener, join, heading }: SealPan
           Joining now would charge nothing, and this wallet could not join the same round again. Make more money private
           below{cost && ', or choose a smaller amount'}.
         </Notice>
+      ) : joinPause(round, now) ? (
+        <p>
+          <strong>Joining is paused.</strong> {statusOf(round, now).detail} Stay on this page: the button to join
+          appears here by itself, and your choice is kept.
+        </p>
       ) : (
         <>
           <p>Each wallet can join a round once, and the choice cannot be changed.</p>
@@ -741,12 +784,14 @@ function WhoSees({ account, round, choice, stage }: { account: Address; stage: S
 /** After joining: whether the payment went through is sealed too, so offer to open it. */
 function Joined({
   round,
+  other,
   now,
   wallet,
   opener,
   heading,
 }: {
   round: Round;
+  other: Round | undefined;
   wallet: WalletState;
   opener: Opener;
   heading: PanelProps['heading'];
@@ -785,8 +830,8 @@ function Joined({
               Your private balance was smaller than what you would have paid. This wallet cannot join round {round.id}{' '}
               again. You can make more test money private and join another round, or use another wallet for this one.
             </p>
-            <Link className="button" to="/">
-              Find another round
+            <Link className="button" to={other ? `/join/${String(other.id)}` : '/'}>
+              {other ? `Go on with round ${String(other.id)}` : 'Find another round'}
             </Link>
           </div>
         ) : (
@@ -807,6 +852,17 @@ function Joined({
           </div>
         )}
         <OpeningStatus opener={opener} />
+        {canCloseEarly(round) && !(known && paidValue === 0n) && (
+          <>
+            <p>
+              <strong>Every place is taken now, so you can start cover yourself.</strong> Close joining, get the answer,
+              lower the demo price, and collect. Each step is a button on the next page.
+            </p>
+            <Link className="button" to="/positions">
+              Next: close joining
+            </Link>
+          </>
+        )}
         <p>
           <Link to="/positions">Your positions</Link> shows what happens next, and lets you collect.{' '}
           <Link to={`/public/${String(round.id)}`}>See what the world sees</Link> of this join.

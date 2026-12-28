@@ -2,7 +2,7 @@ import { createPublicClient, custom, zeroHash } from 'viem';
 import { bscTestnet } from 'viem/chains';
 import { beforeEach, expect, test } from 'vitest';
 
-import { answerRpc, type MockState, type MockWallet } from '../../tests/mockChain';
+import { answerRpc, SOURCES, type MockState, type MockWallet } from '../../tests/mockChain';
 import { GAS, GAS_PRICE } from './network';
 import { feesFor, fetchWallet, joinObstacle, OPERATOR_MARGIN, readBeforeJoin } from './walletState';
 
@@ -17,7 +17,7 @@ beforeEach(() => {
     block: 100n,
     time: NOW,
     rounds: [{ cutoff: NOW + 600, expiry: NOW + 6_000, participants: 3 }],
-    prices: {},
+    prices: { [SOURCES.chainlink]: { price8: 99_920_000n, updatedAt: NOW - 60 } },
     wallet: {
       tbnb: 5n,
       ordinary: 70n,
@@ -83,10 +83,18 @@ test('a transaction still waiting is noticed, whoever sent it', async () => {
 });
 
 test('readBeforeJoin finds what would make the join fail', async () => {
-  const obstacle = async () => joinObstacle(await readBeforeJoin(client, ACCOUNT, 0, 100n));
+  const obstacle = async () => joinObstacle(await readBeforeJoin(client, ACCOUNT, 0, [SOURCES.chainlink], 100n));
   expect(await obstacle()).toBeNull();
   state.wallet.operatorUntil = NOW - 1;
   expect(await obstacle()).toBe('permission');
+  for (const price of [
+    { price8: 99_000_000n, updatedAt: NOW },
+    { price8: 99_920_000n, updatedAt: NOW - 93_601 },
+    undefined,
+  ]) {
+    state.prices[SOURCES.chainlink] = price;
+    expect(await obstacle()).toBe('price');
+  }
   state.rounds = [{ cutoff: NOW + 600, expiry: NOW + 6_000, participants: 20 }];
   expect(await obstacle()).toBe('full');
   state.wallet.joined = true;

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { DROP_SECONDS, dropOf, priceAt, REST_SECONDS, visitorRounds } from './drop';
+import { dropOf, otherRound, visitorRounds } from './drop';
+import { DROP_SECONDS, priceAt, REST_SECONDS } from './feed';
 import { nextStep } from './nextStep';
 import { Phase, type Round } from './roundStatus';
 
@@ -13,6 +14,7 @@ function round(at: number, droppedUntil = 0, part: Partial<Round> = {}): Round {
     readAt: at,
     coin: 'USDT',
     triggerPrice8: 97_000_000n,
+    joinPrice8: 99_000_000n,
     rateBps: 200,
     minAmount: 1n,
     maxAmount: 10n,
@@ -21,6 +23,7 @@ function round(at: number, droppedUntil = 0, part: Partial<Round> = {}): Round {
     expiry: T + 5_000,
     lowFor: 120,
     maxGap: 100,
+    closeWhenFull: true,
     phase: Phase.Active,
     participants: 7,
     lowSince: 0,
@@ -192,25 +195,57 @@ test('price checks are due by the price at that moment, not by the one last read
   expect(nextStep({ ...last, readAt: T + 120 }, T + 120)).toBe('observe');
 });
 
-test('a lone visitor is sent to the filled round that closes soonest, and to one where cover runs', () => {
-  const open = (id: number, part: Partial<Round> = {}) =>
-    round(T, 0, { id, phase: Phase.Joining, participants: 6, cutoff: T + 1_000, expiry: T + 8_000, ...part });
+/** A visitor round that is open, with one place left. */
+const open = (id: number, part: Partial<Round> = {}) =>
+  round(T, 0, {
+    id,
+    phase: Phase.Joining,
+    participants: 6,
+    maxParticipants: 7,
+    cutoff: T + 10_000,
+    expiry: T + 80_000,
+    ...part,
+  });
+
+test('a lone visitor is sent to a round with one place left that closes soonest, and to one where cover runs', () => {
   const pick = (...rounds: Round[]) => {
     const { join, watch } = visitorRounds(rounds, T);
     return [join?.id, watch?.id];
   };
-  expect(pick()).toEqual([undefined, undefined]);
-  expect(pick(open(1), open(2, { cutoff: T + 900 }), round(T))).toEqual([2, 4]);
-  // Too few others, no place left, or too little time to get money and join.
-  expect(pick(open(1, { participants: 5 }))).toEqual([undefined, undefined]);
-  expect(pick(open(1, { participants: 12 }))).toEqual([undefined, undefined]);
-  expect(pick(open(1, { cutoff: T + 299 }))).toEqual([undefined, undefined]);
-  expect(pick(open(1, { cutoff: T + 300 }))).toEqual([1, undefined]);
+  const none = [undefined, undefined];
+  expect(pick()).toEqual(none);
+  expect(pick(open(1), open(2, { cutoff: T + 9_000 }), round(T))).toEqual([2, 4]);
+  // Not the last place, too few others, no place left, or too little time to get money and join.
+  expect(pick(open(1, { maxParticipants: 8 }))).toEqual(none);
+  expect(pick(open(1, { participants: 5, maxParticipants: 6 }))).toEqual(none);
+  expect(pick(open(1, { participants: 7 }))).toEqual(none);
+  expect(pick(open(1, { cutoff: T + 1_799 }))).toEqual(none);
+  expect(pick(open(1, { cutoff: T + 1_800 }))).toEqual([1, undefined]);
+  // It would have to wait for the cutoff.
+  expect(pick(open(1, { closeWhenFull: false }))).toEqual(none);
   // Lowering the demo price could not open its payout.
-  expect(pick(open(1, { triggerPrice8: 89_000_000n }))).toEqual([undefined, undefined]);
-  expect(pick(open(1, { lowFor: 540 }))).toEqual([undefined, undefined]);
+  expect(pick(open(1, { triggerPrice8: 89_000_000n }))).toEqual(none);
+  expect(pick(open(1, { lowFor: 540 }))).toEqual(none);
   // Nothing to see where no payout can be reached any more, or on another source.
-  expect(pick(round(T, 0, { expiry: T + 210 }))).toEqual([undefined, undefined]);
+  expect(pick(round(T, 0, { expiry: T + 210 }))).toEqual(none);
   const [feed] = round(T).sources;
-  expect(pick(open(1, { sources: [{ ...feed!, droppedUntil: undefined }] }))).toEqual([undefined, undefined]);
+  expect(pick(open(1, { sources: [{ ...feed!, droppedUntil: undefined }] }))).toEqual(none);
+});
+
+test('during a drop the round for a lone visitor is still named, as joining goes on after it', () => {
+  const [feed] = round(T, until).sources;
+  expect(visitorRounds([open(1, { sources: [feed!] })], T).join?.id).toBe(1);
+});
+
+test('someone whose round is gone is led to another of the same kind', () => {
+  const full = open(1, { participants: 7 });
+  const [feed] = round(T).sources;
+  const real = { ...feed!, demo: false, droppedUntil: undefined };
+  const chainlink = open(7, { closeWhenFull: false, maxParticipants: 20, sources: [real] });
+  expect(otherRound([full, open(2), open(3, { cutoff: T + 9_000 }), chainlink], full, T)?.id).toBe(3);
+  expect(otherRound([full, chainlink], full, T)?.id).toBeUndefined();
+  // From any other round, to one like it that takes joins.
+  const gone = open(6, { ...chainlink, id: 6, participants: 20 });
+  expect(otherRound([gone, open(2), chainlink], gone, T)?.id).toBe(7);
+  expect(otherRound([gone], gone, T)).toBeUndefined();
 });

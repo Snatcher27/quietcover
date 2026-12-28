@@ -14,6 +14,7 @@ function round(at: number, part: Partial<Round> = {}, source: Partial<PriceSourc
     readAt: at,
     coin: 'USDT',
     triggerPrice8: 97_000_000n,
+    joinPrice8: 99_000_000n,
     rateBps: 200,
     minAmount: 1n,
     maxAmount: 10n,
@@ -22,6 +23,7 @@ function round(at: number, part: Partial<Round> = {}, source: Partial<PriceSourc
     expiry: EXPIRY,
     lowFor: 600,
     maxGap: 300,
+    closeWhenFull: false,
     phase: Phase.Active,
     participants: 6,
     lowSince: 0,
@@ -134,4 +136,11 @@ test('a price check counts as done after a newer reading, not when the price wen
   // Without an earlier look, only a payout says that a reading made this one needless.
   expect(isDone('observe', { ...before, lastReading: 14_990 })).toBe(false);
   expect(isDone('observe', { ...before, phase: Phase.Triggered, triggered: true })).toBe(true);
+});
+
+test('a full round can be closed before the cutoff only if its terms say so', () => {
+  const joining = { phase: Phase.Joining, participants: 6, maxParticipants: 6 };
+  expect(step(round(100, { ...joining, closeWhenFull: true }))).toBe('close');
+  expect(step(round(100, { ...joining, closeWhenFull: true, participants: 5 }))).toBeNull();
+  expect(step(round(100, joining))).toBeNull();
 });

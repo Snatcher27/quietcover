@@ -121,6 +121,7 @@ function answer(state: MockState, target: string, data: Hex): Hex {
   const terms = {
     coin: 'USDT',
     triggerPrice8: 97_000_000n,
+    joinPrice8: 99_000_000n,
     rateBps: 200,
     minAmount: 1_000_000n,
     maxAmount: 10_000_000_000n,
@@ -129,6 +130,7 @@ function answer(state: MockState, target: string, data: Hex): Hex {
     expiry: round.expiry,
     lowFor: 600,
     maxGap: 300,
+    closeWhenFull: false,
     sources: [round.source ?? SOURCES.chainlink],
     maxAges: [93_600],
   };

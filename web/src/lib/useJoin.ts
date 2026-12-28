@@ -9,6 +9,7 @@ import { quietCoverAbi } from './abi';
 import type { Side } from './choice';
 import { ADDRESSES, CHAIN } from './config';
 import { minBlock, useAfterReceipt } from './contract';
+import type { Round } from './roundStatus';
 import { isAbout, type Transactions } from './transactions';
 import { useHere } from './useHere';
 import { walletProblem } from './wallet';
@@ -24,6 +25,8 @@ const TO_CONFIRM = 5;
 export interface JoinProblem {
   title: string;
   text: string;
+  /** Only true while joining is paused, which the page shows by itself. */
+  passing?: boolean;
 }
 
 const OBSTACLES: Record<Obstacle, JoinProblem> = {
@@ -36,13 +39,18 @@ const OBSTACLES: Record<Obstacle, JoinProblem> = {
     text: 'Nothing was sent and nothing was charged.',
   },
   joined: { title: 'This wallet is already in the round', text: 'Nothing was sent a second time.' },
+  price: {
+    title: 'Joining has just been paused',
+    text: 'The price fell too low, or is out of date. Nothing was sent and nothing was charged.',
+    passing: true,
+  },
   permission: {
     title: 'Your permission has run out',
     text: 'Nothing was sent. Give it again, then join.',
   },
 };
 
-export function useJoin(account: Address, id: number, tx: Transactions) {
+export function useJoin(account: Address, { id, sources }: Round, tx: Transactions) {
   const sdk = useZamaSDK();
   const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
   const afterReceipt = useAfterReceipt();
@@ -53,7 +61,13 @@ export function useJoin(account: Address, id: number, tx: Transactions) {
 
   /** Whether joining is possible at this moment, by the newest block. Says why if it is not. */
   const isPossible = async (seconds: number) => {
-    const read = await readBeforeJoin(client, account, id, minBlock());
+    const read = await readBeforeJoin(
+      client,
+      account,
+      id,
+      sources.map(({ address }) => address),
+      minBlock(),
+    );
     const obstacle = joinObstacle(read);
     if (!obstacle && read.cutoff - read.time < seconds) {
       setProblem({

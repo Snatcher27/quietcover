@@ -33,6 +33,11 @@ export const quietCoverAbi = [
   },
   {
     inputs: [],
+    name: 'InvalidJoinPrice',
+    type: 'error',
+  },
+  {
+    inputs: [],
     name: 'InvalidKMSSignatures',
     type: 'error',
   },
@@ -102,6 +107,11 @@ export const quietCoverAbi = [
   {
     inputs: [],
     name: 'PoolTooLarge',
+    type: 'error',
+  },
+  {
+    inputs: [],
+    name: 'PriceTooLow',
     type: 'error',
   },
   {
@@ -406,6 +416,11 @@ export const quietCoverAbi = [
             type: 'uint64',
           },
           {
+            internalType: 'uint64',
+            name: 'joinPrice8',
+            type: 'uint64',
+          },
+          {
             internalType: 'uint16',
             name: 'rateBps',
             type: 'uint16',
@@ -444,6 +459,11 @@ export const quietCoverAbi = [
             internalType: 'uint32',
             name: 'maxGap',
             type: 'uint32',
+          },
+          {
+            internalType: 'bool',
+            name: 'closeWhenFull',
+            type: 'bool',
           },
           {
             internalType: 'contract IPriceSource[]',
@@ -605,6 +625,11 @@ export const quietCoverAbi = [
             type: 'uint64',
           },
           {
+            internalType: 'uint64',
+            name: 'joinPrice8',
+            type: 'uint64',
+          },
+          {
             internalType: 'uint16',
             name: 'rateBps',
             type: 'uint16',
@@ -643,6 +668,11 @@ export const quietCoverAbi = [
             internalType: 'uint32',
             name: 'maxGap',
             type: 'uint32',
+          },
+          {
+            internalType: 'bool',
+            name: 'closeWhenFull',
+            type: 'bool',
           },
           {
             internalType: 'contract IPriceSource[]',

@@ -435,7 +435,7 @@ test('a price check that is no longer due is not put down to someone else', asyn
 });
 
 test('a step that failed by itself is not put down to someone who does it later', async ({ page }) => {
-  const id = await openRound();
+  const id = await openRound(6, { maxAges: [300] });
   await fillRound(id);
   await startCover(id);
   await setPrice(95_000_000n);

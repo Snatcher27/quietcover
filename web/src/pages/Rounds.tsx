@@ -8,7 +8,7 @@ import { Button, Envelope, Loading, Notice, Sealed, Window } from '../components
 import { VisitorGuide } from '../components/VisitorGuide';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { formatTime } from '../lib/format';
-import { currentStep, isDemo, statusOf, type Round } from '../lib/roundStatus';
+import { currentStep, isDemo, statusOf, takesJoins, type Round } from '../lib/roundStatus';
 
 const GROUPS = ['Joining now', 'Under way', 'Finished'] as const;
 
@@ -52,9 +52,9 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
             now={now}
             actions={
               <>
-                {statusOf(round, now).tone === 'open' && (
+                {takesJoins(round, now) && (
                   <Link className="button" to={`/join/${String(round.id)}`}>
-                    Join round {round.id}
+                    {statusOf(round, now).tone === 'open' ? 'Join' : 'Get ready for'} round {round.id}
                   </Link>
                 )}
                 <DropPrice round={round} now={now} />
@@ -182,7 +182,8 @@ function HowItWorks() {
           <h3>Join</h3>
           <p>
             Buyers pay a small premium for cover. Investors put in the money that would pay them. Both use the same
-            transaction, and your browser encrypts your side and amount before sending it.
+            transaction, and your browser encrypts your side and amount before sending it. Nobody can join while the
+            price is already low, or out of date.
           </p>
         </li>
         <li>

@@ -3,19 +3,20 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Hex } from 'viem';
 
 import { publicDemoFeedAbi } from '../src/lib/abi.ts';
-import { DROP_SECONDS, DROPPED_PRICE, NORMAL_PRICE, REST_SECONDS } from '../src/lib/drop.ts';
+import { DROP_SECONDS, DROPPED_PRICE, NORMAL_PRICE, REST_SECONDS } from '../src/lib/feed.ts';
 import {
   chain,
   drop,
   fillRound,
+  joinAs,
   newAccount,
   openRound,
   openVisitorRound,
   passTime,
   prepare,
   send,
+  setPrice,
   startCover,
-  timeLeft,
 } from './local/chain.ts';
 import { DEPLOYER, DEPLOYMENT } from './local/network.ts';
 import { addWallet } from './local/wallet.ts';
@@ -23,7 +24,7 @@ import { addWallet } from './local/wallet.ts';
 const card = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`Round ${String(id)}\\b`) });
 const main = (page: Page) => page.getByRole('main');
 const button = (page: Page, name: string | RegExp) => main(page).getByRole('button', { name });
-const guide = (page: Page) => page.getByRole('region', { name: 'Here on your own? Try everything' });
+const guide = (page: Page) => page.getByRole('region', { name: 'Try the whole thing in a few minutes' });
 const feed = { address: DEPLOYMENT.publicDemoFeed, abi: publicDemoFeedAbi } as const;
 
 let fresh: Hex;
@@ -51,39 +52,41 @@ test('the site knows the feed’s own numbers', async () => {
   expect(await read('PRICE')).toBe(NORMAL_PRICE);
 });
 
-test('a visitor who comes alone joins as the seventh, opens the payout, and collects', async ({ page }) => {
-  test.setTimeout(90_000);
+test('one wallet goes from the first page to a payout, without waiting for a cutoff', async ({ page }) => {
+  test.setTimeout(120_000);
   const id = await openVisitorRound();
   await fillRound(id);
-  const account = await newAccount();
-  await prepare(account, 1_000n);
-  await addWallet(page, account);
+  await addWallet(page, await newAccount());
   await page.goto('/');
 
-  // The rounds page says which round to take, and what it takes.
-  await expect(guide(page)).toContainText(`Round ${String(id)} is the one to take. 6 wallets are already in it`);
-  await expect(guide(page)).toContainText('Joining closes in 1 hour 59 minutes');
-  await expect(guide(page)).toContainText('In a small round, another investor may guess that you bought cover');
-  await expect(guide(page)).toContainText(/joining is closed before .* UTC, cover starts\./);
-  await expect(guide(page)).toContainText('If not, everyone gets back what they paid. Nobody can tell before.');
-  await expect(guide(page)).toContainText('Open the payout, 2 minutes or a little more.');
+  await expect(guide(page)).toContainText(`Round ${String(id)} has one place left, for you.`);
+  await expect(guide(page)).toContainText(/about 0\.\d+ tBNB for the network fees of 13 transactions/);
   await expect(button(page, 'Drop the demo price')).toHaveCount(0);
   await guide(page)
     .getByRole('link', { name: `Start with round ${String(id)}` })
     .click();
+  await expect(main(page)).toContainText(
+    'One place is left. Once you have it, anyone can close joining at once, you too.',
+  );
+  await expect(main(page)).toContainText(/So cover may start earlier than .* It still ends at /);
   await page.getByRole('radio', { name: 'Buy cover' }).check();
   await page.getByLabel(/^How much cover/).fill('100');
+  await button(page, 'Get 10,000 test USDC').click();
+  await button(page, 'Allow 10,000').click();
+  await button(page, 'Make 10,000 private').click();
+  await button(page, 'Allow for one hour').click();
   await button(page, /^Seal and join/).click();
   await expect(page.getByRole('heading', { name: 'Your join is in. Did the payment go through?' })).toBeVisible();
+  await expect(main(page)).toContainText('Every place is taken now, so you can start cover yourself.');
+  await page.getByRole('link', { name: 'Next: close joining' }).click();
 
-  await passTime(await timeLeft(id));
-  await page.goto('/#/positions');
-  await page.reload();
+  await expect(card(page, id)).toContainText('You are in the round, and every place is taken.');
+  await expect(card(page, id)).toContainText('so nobody has to wait for the time to join to end');
   await button(page, 'Close joining').click();
   await button(page, 'Get the answer').click();
 
   await expect(card(page, id)).toContainText('This lowers the demo price to $0.90 for 10 minutes.');
-  await expect(card(page, id)).toContainText('it falls for all of them');
+  await expect(card(page, id)).toContainText('it falls for all of them, and nobody can join one while it is low');
   await expect(card(page, id)).toContainText('at least 3 checks, no more than 1 minute 40 seconds apart');
   await expect(card(page, id)).toContainText(/The network fee is at most 0\.\d+ tBNB/);
   // At $1.00 a check would prove nothing, so none is offered.
@@ -114,6 +117,74 @@ test('a visitor who comes alone joins as the seventh, opens the payout, and coll
   await button(page, 'Collect my money').click();
   await button(page, 'Open what I received').click();
   await expect(card(page, id).locator('.result')).toContainText('You received100');
+});
+
+test('during a drop nobody can join: the page says so first, and goes on by itself', async ({ page }) => {
+  const id = await openVisitorRound();
+  await fillRound(id);
+  const account = await newAccount();
+  await prepare(account, 1_000n);
+  const wallet = await addWallet(page, account);
+  await drop();
+  await page.goto('/');
+  const why =
+    /Someone dropped the demo price to \$0\.90, and nobody can join at or below \$0\.99\. It opens again in \d+ minutes/;
+  await expect(card(page, id)).toContainText('Joining is paused');
+  await expect(card(page, id)).toContainText(why);
+  await expect(guide(page)).toContainText('Joining is paused right now.');
+  await page.getByRole('link', { name: `Get ready for round ${String(id)}` }).click();
+  await expect(main(page)).toContainText(why);
+  await page.getByRole('radio', { name: 'Invest' }).check();
+  await page.getByLabel(/^How much to invest/).fill('50');
+  await expect(main(page)).toContainText('the button to join appears here by itself, and your choice is kept.');
+  await expect(button(page, /^Seal and join/)).toHaveCount(0);
+
+  await passTime(DROP_SECONDS);
+  await expect(button(page, /^Seal and join/)).toBeVisible({ timeout: 25_000 });
+  await expect(main(page)).not.toContainText('Joining is paused');
+  await expect(page.getByLabel(/^How much to invest/)).toHaveValue('50');
+  // It falls again before the page has noticed.
+  await passTime(REST_SECONDS);
+  await drop();
+  await button(page, /^Seal and join/).click();
+  await expect(main(page)).toContainText('Joining is paused');
+  expect(await wallet.asked()).toEqual([]);
+});
+
+test('joining also stops while a price is out of date or too low, and the card says so', async ({ page }) => {
+  const id = await openRound(6, { maxAges: [300] });
+  await passTime(400);
+  await page.goto('/');
+  await expect(card(page, id)).toContainText('The demo price is out of date, and nobody can join without a fresh one.');
+  await setPrice(99_000_000n);
+  await page.goto(`/#/join/${String(id)}`);
+  await page.reload();
+  await expect(main(page)).toContainText('The demo price is at $0.99, and nobody can join at or below $0.99.');
+});
+
+test('when the last place goes, the visitor is led to another round, with the choice kept', async ({ page }) => {
+  const [first, second] = [await openVisitorRound(), await openVisitorRound({ cutoffIn: 5.5 * 86_400 })];
+  await fillRound(first);
+  await fillRound(second);
+  const account = await newAccount();
+  await prepare(account, 1_000n);
+  const wallet = await addWallet(page, account);
+  await page.goto('/');
+  await guide(page)
+    .getByRole('link', { name: `Start with round ${String(first)}` })
+    .click();
+  await page.getByRole('radio', { name: 'Buy cover' }).check();
+  await page.getByLabel(/^How much cover/).fill('70');
+  await joinAs(await newAccount(), first, 'invest', 10n);
+  await expect(page.getByRole('heading', { name: 'Every place in this round is taken' })).toBeVisible({
+    timeout: 25_000,
+  });
+  await expect(main(page)).toContainText('nothing was charged');
+  await page.getByRole('link', { name: `Go on with round ${String(second)}` }).click();
+  await expect(page.getByRole('heading', { name: `Join round ${String(second)}` })).toBeVisible();
+  await expect(page.getByLabel(/^How much cover/)).toHaveValue('70');
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+  expect(await wallet.asked()).toEqual([]);
 });
 
 test('a drop by someone else is shown to all, with the time left, and none is offered on top', async ({ page }) => {
@@ -301,7 +372,7 @@ test('two people dropping at once ends calmly, before sending and after', async 
 
 test('a round that ends too soon says so instead of offering a drop', async ({ page }) => {
   const id = await running();
-  await passTime(2 * 3_600 - 200);
+  await passTime(86_400 - 200);
   await page.goto('/');
   await expect(card(page, id)).toContainText('Too late to see a payout in this round');
   await expect(card(page, id)).toContainText('When cover ends, the round will most likely finish without one.');

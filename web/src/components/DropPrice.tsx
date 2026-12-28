@@ -4,7 +4,8 @@ import type { Address } from 'viem';
 import { publicDemoFeedAbi } from '../lib/abi';
 import { PUBLIC_DEMO_FEED } from '../lib/config';
 import { chainNow, useRounds } from '../lib/contract';
-import { DROP_SECONDS, dropOf, DROPPED_PRICE, NORMAL_PRICE, type Drop } from '../lib/drop';
+import { checksFor, dropOf, type Drop } from '../lib/drop';
+import { DROP_SECONDS, DROPPED_PRICE, NORMAL_PRICE } from '../lib/feed';
 import { formatDuration, formatPrice, timeLeft } from '../lib/format';
 import type { Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
@@ -41,15 +42,12 @@ export function DropPrice({ round, now }: Props) {
 
 const TITLE = 'See a payout: drop the demo price';
 
-/** The fewest price checks that can show the price low for long enough. */
-const checksFor = ({ lowFor, maxGap }: Round) => 1 + Math.ceil(lowFor / maxGap);
-
 const Explain = ({ round }: { round: Round }) => (
   <>
     <p>
       This lowers the demo price to {formatPrice(DROPPED_PRICE)} for {formatDuration(DROP_SECONDS)}. Then it goes back
       to {formatPrice(NORMAL_PRICE)} by itself. It is one price for all demo rounds that use it, so it falls for all of
-      them.
+      them, and nobody can join one while it is low.
     </p>
     <p>
       The payout opens once price checks have shown it low for {formatDuration(round.lowFor)}. That takes at least{' '}

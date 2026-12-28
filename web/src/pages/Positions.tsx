@@ -18,7 +18,7 @@ import { formatAmount, formatTime, timeLeft } from '../lib/format';
 import { nextStep } from '../lib/nextStep';
 import { usePositions, type Position } from '../lib/positions';
 import { NOT_CHARGED, resultOf, type Stake } from '../lib/result';
-import { currentStep, isDemo, Phase, statusOf, type Round } from '../lib/roundStatus';
+import { canCloseEarly, currentStep, isDemo, Phase, statusOf, type Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
 import { useFocusWhen } from '../lib/useFocusWhen';
 import { useOpen, type Opener } from '../lib/useOpen';
@@ -239,9 +239,9 @@ function whatNext(round: Round, now: number): string {
   const due = nextStep(round, now) !== null;
   switch (currentStep(round, now)) {
     case 'join':
-      return `You are in the round. Joining closes in ${timeLeft(round.cutoff - now)}. Then the contract checks whether enough people joined.`;
+      return `You are in the round. Joining closes in ${timeLeft(round.cutoff - now)}${round.closeWhenFull ? ', or once every place is taken' : ''}. Then the contract checks whether enough people joined.`;
     case 'check':
-      return `Joining is over. ${due ? 'The step below helps to find out' : 'The contract is checking'} whether enough people joined. If they did, cover starts. If not, you can take back what you paid.`;
+      return `${canCloseEarly(round) && now < round.cutoff ? 'You are in the round, and every place is taken.' : 'Joining is over.'} ${due ? 'The step below helps to find out' : 'The contract is checking'} whether enough people joined. If they did, cover starts. If not, you can take back what you paid.`;
     case 'cover':
       return `Cover runs until ${formatTime(round.expiry)}, or until a payout. ${dropOf(round, now) ? 'This is a demo price that anyone can lower.' : 'You have nothing to do now. Come back after that to collect.'}`;
     case 'settling':

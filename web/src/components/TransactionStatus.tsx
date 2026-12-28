@@ -69,7 +69,7 @@ export function TransactionStatus({ tx, fate = 'due' }: { tx: Transactions; fate
       {reverted && !needless && (
         <Notice title="The network refused that step">
           {ended.kind === 'join'
-            ? 'You are not in this round, and only the network fee was used. Joining may have closed, the last place may have gone, or your permission may have ended while you were confirming.'
+            ? 'You are not in this round, and only the network fee was used. Joining may have closed, the last place may have gone, the price may have fallen too low, or your permission may have ended while you were confirming.'
             : `Only the network fee was used. ${fate === 'over' ? 'This step is no longer needed or possible right now.' : 'Try again.'}`}
         </Notice>
       )}

@@ -1,8 +1,12 @@
 import { Link } from 'react-router';
 
-import { DROP_SECONDS, dropOf, visitorRounds } from '../lib/drop';
-import { formatDuration, formatTime, timeLeft } from '../lib/format';
-import { MIN_PER_SIDE, type Round } from '../lib/roundStatus';
+import { FAUCET_BOT_URL } from '../lib/config';
+import { dropOf, visitorRounds, wholeWay } from '../lib/drop';
+import { DROP_SECONDS } from '../lib/feed';
+import { formatDuration, formatTbnb, formatTime } from '../lib/format';
+import { GAS_PRICE } from '../lib/network';
+import { joinPause, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
+import { feesFor } from '../lib/walletState';
 import { Window } from './ui';
 
 /** For someone who comes alone: which round to take to see everything, and what each part of it takes. */
@@ -13,33 +17,42 @@ export function VisitorGuide({ rounds, now }: { rounds: readonly Round[]; now: n
   return (
     <section aria-labelledby="alone" className="alone">
       <Window className="panel">
-        <h2 id="alone">Here on your own? Try everything</h2>
+        <h2 id="alone">Try the whole thing in a few minutes</h2>
         {join && (
           <>
             <p>
-              Round {join.id} is the one to take. {join.participants} wallets are already in it, and anyone can lower
-              its demo price to see a payout.
+              Round {join.id} has one place left, for you. Take it, and one person can go all the way from joining to a
+              payout.
             </p>
             <ol className="alone__steps">
               <li>
-                <strong>Join, a few minutes.</strong> The test money is free. Joining closes in{' '}
-                {timeLeft(join.cutoff - now)}, and you can leave until then. In a small round, another investor may
-                guess that you bought cover.
+                <strong>Join.</strong> Get free test money, choose a side and an amount, and seal them.
               </li>
               <li>
-                <strong>Close joining, 2 transactions.</strong> If at least {MIN_PER_SIDE} buyers and {MIN_PER_SIDE}{' '}
-                investors have paid, and joining is closed before {formatTime(join.expiry - join.lowFor)}, cover starts.
-                If not, everyone gets back what they paid. Nobody can tell before.
+                <strong>Start cover.</strong> The round is full then, so you can close joining yourself. If at least{' '}
+                {MIN_PER_SIDE} buyers and {MIN_PER_SIDE} investors have paid, cover starts. If not, everyone gets back
+                what they paid.
               </li>
               <li>
-                <strong>Open the payout, {formatDuration(join.lowFor)} or a little more.</strong> Drop the demo price
-                for {formatDuration(DROP_SECONDS)} and check it until it has been low for long enough. Without a payout,
-                cover runs until {formatTime(join.expiry)}.
+                <strong>Open the payout.</strong> Drop the demo price for {formatDuration(DROP_SECONDS)}, and check it
+                until it has been low for {formatDuration(join.lowFor)}.
               </li>
               <li>
-                <strong>Collect, 2 transactions.</strong> One works out the amounts for everyone, the other pays you.
+                <strong>Collect,</strong> and open what you received. Only you can.
               </li>
             </ol>
+            <p className="fine">
+              You need a browser wallet and about {formatTbnb(feesFor(wholeWay(join), GAS_PRICE), 'up')} tBNB for the
+              network fees of {wholeWay(join).length} transactions.{' '}
+              <a href={FAUCET_BOT_URL}>BNB Chain’s Telegram bot</a> gives it for free. You can join until{' '}
+              {formatTime(join.cutoff)}, and cover ends at {formatTime(join.expiry)}.
+            </p>
+            {joinPause(join, now) && (
+              <p>
+                <strong>Joining is paused right now.</strong> {statusOf(join, now).detail} You can get your test money
+                meanwhile.
+              </p>
+            )}
             <Link className="button" to={`/join/${String(join.id)}`}>
               Start with round {join.id}
             </Link>
@@ -47,7 +60,7 @@ export function VisitorGuide({ rounds, now }: { rounds: readonly Round[]; now: n
         )}
         {watch && (
           <p>
-            {join ? 'No time to wait? ' : ''}Cover is already running in round {watch.id}. You can no longer join it.{' '}
+            {join ? 'Only want to look? ' : ''}Cover is already running in round {watch.id}. You can no longer join it.{' '}
             {isLow
               ? 'Its demo price is low right now, so you can help to open its payout.'
               : 'But you can drop its demo price and open its payout now.'}{' '}

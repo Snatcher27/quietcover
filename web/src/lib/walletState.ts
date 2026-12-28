@@ -12,10 +12,10 @@ import {
 import { getGasPrice, getTransactionCount } from 'viem/actions';
 import { usePublicClient } from 'wagmi';
 
-import { quietCoverAbi } from './abi';
+import { priceSourceAbi, quietCoverAbi } from './abi';
 import { ADDRESSES, CHAIN, GAS, GAS_PRICE } from './config';
 import { minBlock, readAtOrAfter, WALLET_KEY } from './contract';
-import { Phase } from './roundStatus';
+import { Phase, sourceHealth, type PriceSource } from './roundStatus';
 import { tokenAbi } from './tokenAbi';
 import type { Kind } from './transactions';
 
@@ -142,23 +142,57 @@ export function useWalletState(account: Address, id: number) {
 }
 
 /** The little that decides whether a join would go through, read just before the wallet is asked. */
-export async function readBeforeJoin(client: PublicClient, account: Address, id: number, minBlock: bigint) {
-  const { values, time, block } = await readAll(
-    client,
-    [{ ...quietCover, functionName: 'getRound', args: [BigInt(id)] }, getPosition(account, id), isOperator(account)],
-    minBlock,
-  );
-  const [[terms, phase, participants], [, , , joined], mayCollect] = values;
-  return { block, time, phase, participants, joined, mayCollect, cutoff: terms.cutoff, places: terms.maxParticipants };
+export async function readBeforeJoin(
+  client: PublicClient,
+  account: Address,
+  id: number,
+  sources: readonly Address[],
+  minBlock: bigint,
+) {
+  const calls = [
+    { ...quietCover, functionName: 'getRound', args: [BigInt(id)] },
+    getPosition(account, id),
+    isOperator(account),
+  ] as const;
+  const reads = sources.map((address) => ({ address, abi: priceSourceAbi, functionName: 'read' }) as const);
+  const { results, time, block } = await readAtOrAfter(client, [...calls, ...reads], minBlock);
+  const [round, position, operator] = results as unknown as MulticallReturnType<typeof calls>;
+  const prices = results.slice(calls.length);
+  if (round.status !== 'success') throw round.error;
+  if (position.status !== 'success') throw position.error;
+  if (operator.status !== 'success') throw operator.error;
+  const [terms, phase, participants] = round.result;
+  return {
+    block,
+    time,
+    phase,
+    participants,
+    joined: position.result[3],
+    mayCollect: operator.result,
+    cutoff: terms.cutoff,
+    places: terms.maxParticipants,
+    joinPrice8: terms.joinPrice8,
+    // A source that fails would make the join fail too, and is no reason to give up here.
+    prices: prices.map((read, i): Omit<PriceSource, 'address' | 'demo'> => {
+      const [price8, updatedAt] = read.status === 'success' ? read.result : [null, null];
+      return {
+        price8,
+        updatedAt: updatedAt === null ? null : Number(updatedAt),
+        maxAge: terms.maxAges[i] ?? 0,
+        readAt: time,
+      };
+    }),
+  };
 }
 
-export type Obstacle = 'joined' | 'closed' | 'full' | 'permission';
+export type Obstacle = 'joined' | 'closed' | 'full' | 'price' | 'permission';
 
 /** Why the contract would refuse the join, or `null`. */
 export function joinObstacle(read: Awaited<ReturnType<typeof readBeforeJoin>>): Obstacle | null {
   if (read.joined) return 'joined';
   if (read.phase !== Phase.Joining || read.time >= read.cutoff) return 'closed';
   if (read.participants >= read.places) return 'full';
+  if (read.prices.some((one) => sourceHealth(one) !== 'fresh' || (one.price8 ?? 0n) <= read.joinPrice8)) return 'price';
   return read.mayCollect ? null : 'permission';
 }
 

@@ -1,7 +1,8 @@
 // The one thing that moves a round forward now, by the same rules as `nextAction` in the repository's
 // scripts/keeper.ts, which does this by itself while it runs. Anyone may do it in its place.
-import { dropOf, priceAt } from './drop';
-import { CLOCK_ERROR, MAX_AHEAD, Phase, type PriceSource, type Round, TO_SEND } from './roundStatus';
+import { dropOf } from './drop';
+import { priceAt } from './feed';
+import { canCloseEarly, CLOCK_ERROR, MAX_AHEAD, Phase, type PriceSource, type Round, TO_SEND } from './roundStatus';
 
 export const PUBLIC_KINDS = ['close', 'finish', 'observe', 'settle', 'cancel'] as const;
 export type PublicKind = (typeof PUBLIC_KINDS)[number];
@@ -17,7 +18,7 @@ export function nextStep(round: Round, now: number): PublicKind | null {
   const { phase, readAt, cutoff, expiry } = round;
   switch (phase) {
     case Phase.Joining:
-      if (readAt < cutoff) return null;
+      if (readAt < cutoff) return canCloseEarly(round) ? 'close' : null;
       return readAt >= expiry + STUCK_AFTER ? 'cancel' : 'close';
     case Phase.Closing:
       return readAt >= expiry + STUCK_AFTER ? 'cancel' : 'finish';

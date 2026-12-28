@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 
 import { ADDRESSES, explorerUrl } from '../lib/config';
-import { DROP_SECONDS, priceAt, publicFeedOf } from '../lib/drop';
+import { publicFeedOf } from '../lib/drop';
+import { DROP_SECONDS, priceAt } from '../lib/feed';
 import { formatAmount, formatDuration, formatPrice, formatRate, formatTime, premiumFor, timeLeft } from '../lib/format';
 import {
   currentStep,
@@ -89,6 +90,14 @@ function Steps({ round, now }: { round: Round; now: number }) {
   const cancelled = round.phase === Phase.Cancelled;
   const expiry = formatTime(round.expiry);
 
+  const join = () => {
+    const cutoff = formatTime(round.cutoff);
+    if (current === 'join') return `Until ${cutoff}${round.closeWhenFull ? ', or once every place is taken' : ''}`;
+    if (round.phase === Phase.Joining && now < round.cutoff) return 'Every place is taken';
+    // Nothing on the chain says when it was closed.
+    if (round.closeWhenFull && round.participants >= round.maxParticipants) return 'Closed when it was full';
+    return `Closed ${cutoff}`;
+  };
   const check = () => {
     if (current === 'join') return 'When joining closes';
     if (current === 'check') return 'Waiting for the result';
@@ -101,7 +110,7 @@ function Steps({ round, now }: { round: Round; now: number }) {
     return `${now < round.expiry ? 'Until' : 'Ended'} ${expiry}`;
   };
   const when: Record<Step, string> = {
-    join: `${current === 'join' ? 'Until' : 'Closed'} ${formatTime(round.cutoff)}`,
+    join: join(),
     check: check(),
     cover: cover(),
     collect: cancelled ? 'Refunds are ready' : current === 'collect' ? 'Ready now' : 'Once amounts are worked out',
