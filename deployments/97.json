@@ -1,11 +1,16 @@
 {
   "token": "0xbD875FBC6048461f703691793049Da082CeF9e78",
   "underlying": "0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC",
-  "demoRounds": [1],
+  "demoRounds": [],
   "demoFeed": "0xF348b33b220E3c003405b800a239A6023Ad0765e",
   "chainlinkSource": "0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE",
-  "quietCover": "0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5",
-  "liveRound": 0,
+  "quietCover": "0x57456c29F64E28b628460F5bC9815Ba51b2ed102",
   "publicDemoFeed": "0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974",
-  "chainlinkRounds": [5]
+  "previous": {
+    "quietCover": "0xFE1c4FcB5C79FaB4b8FAa43e4cf7076AdEda9bf5",
+    "liveRound": 0,
+    "demoRounds": [1],
+    "chainlinkRounds": [5]
+  },
+  "liveRound": 0
 }
