@@ -256,7 +256,7 @@ keeps no money and needs no permission from anyone:
 - `testMoney(amount)` mints free test USDC and makes it private for the caller. This replaces three transactions.
 - `advance(id, dropPrice, cleartexts, proof)` takes every step that is possible now: finish closing, lower the price if
   asked, read it, and settle once the round has triggered or cover has ended. It works only for rounds whose one source
-  is `PublicDemoFeed`, and goes on from wherever someone else has brought the round. If the feed refuses the drop, all
+  is `PublicDemoFeed`, and goes on if someone else has taken a step first. If the feed refuses the drop, all
   of it is undone.
 
 The visitor calls `testMoney`, `setOperator`, `join` and `closeJoining`, then `advance` three times (start, check,

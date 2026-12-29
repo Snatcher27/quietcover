@@ -13,5 +13,6 @@
     "chainlinkRounds": [5]
   },
   "liveRound": 0,
-  "chainlinkRounds": [3]
+  "chainlinkRounds": [3],
+  "demoHelper": "0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930"
 }

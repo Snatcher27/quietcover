@@ -48,7 +48,7 @@ contract DemoHelper {
         token.wrap(msg.sender, amount);
     }
 
-    /// @notice Takes every step that a demo round can take now, up to settling it. `cleartexts` and
+    /// @notice Takes every step from finishing closing to settling that a round can take now. `cleartexts` and
     /// `proof` are those of `QuietCover.finishClosing`, and are ignored once closing has finished, as
     /// someone else may have been faster. With `dropPrice` the demo price is lowered if it is up.
     /// @dev Only for rounds whose one source is the public demo feed. If the feed refuses the drop,
