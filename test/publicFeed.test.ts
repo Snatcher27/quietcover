@@ -96,7 +96,7 @@ void describe('PublicDemoFeed', async function () {
     assert.equal(await feed.read.droppedUntil(), BigInt(start + 2 * DROP + REST));
   });
 
-  /** An active round on the feed with the timers of a demo round and 3 buyers and 3 investors. */
+  /** An active round on the feed with the timers of the first demo rounds and 3 buyers and 3 investors. */
   async function activeRound() {
     const { token, cover } = await deployCover();
     const feed = await deployFeed();

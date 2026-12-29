@@ -7,7 +7,14 @@ import { getAddress, parseEther, type Address, type Hex } from 'viem';
 import { generatePrivateKey } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
-import { createChainlinkRound, createDemoRound, deploy, readDeployment, type Deployment } from '../scripts/deploy.ts';
+import {
+  createChainlinkRound,
+  createDemoRound,
+  deploy,
+  deployDemoHelper,
+  readDeployment,
+  type Deployment,
+} from '../scripts/deploy.ts';
 import {
   cancelStuck,
   keeperTick,
@@ -236,6 +243,66 @@ void describe('scripts', async function () {
       assert.notEqual(second.publicDemoFeed, publicDemoFeed);
       assert.deepEqual({ ...second, publicDemoFeed }, first);
       assert.equal((await transactions(account.address)) - sent, 1);
+    });
+
+    void it('adds the demo helper to a deployment, once, changing nothing else', async () => {
+      const { context, options, account } = await setup();
+      const first = await deploy(context('deploy.json'), options);
+      const sent = await transactions(account.address);
+
+      const demoHelper = await deployDemoHelper(context('deploy.json'), options.path);
+      assert.deepEqual(readDeployment(options.path), { ...first, demoHelper });
+      assert.equal(await check(readFileSync(options.path, 'utf8'), { parser: 'json', printWidth: 120 }), true);
+      const helper = await viem.getContractAt('DemoHelper', demoHelper);
+      assert.deepEqual(
+        [await helper.read.quietCover(), await helper.read.feed(), await helper.read.token()],
+        [first.quietCover, first.publicDemoFeed, getAddress(first.token)],
+      );
+      assert.equal(await helper.read.underlying(), getAddress(first.underlying));
+
+      assert.equal(await deployDemoHelper(context('deploy.json'), options.path), demoHelper);
+      assert.equal(await deployDemoHelper(context('other.json'), options.path), demoHelper);
+      // Stopped before it was recorded: the same one is found again.
+      writeFileSync(options.path, JSON.stringify(first));
+      assert.equal(await deployDemoHelper(context('deploy.json'), options.path), demoHelper);
+      assert.equal((await transactions(account.address)) - sent, 1);
+      // An ordinary deployment keeps it.
+      assert.deepEqual(await deploy(context('deploy.json'), options), { ...first, demoHelper });
+      assert.equal((await transactions(account.address)) - sent, 1);
+    });
+
+    void it('deploys no demo helper without the public feed, nor over an address that is something else', async () => {
+      const { context, options, account } = await setup();
+      const first = await deploy(context('deploy.json'), options);
+      const sent = await transactions(account.address);
+      const run = () => deployDemoHelper(context('deploy.json'), options.path);
+
+      writeFileSync(options.path, JSON.stringify({ ...first, publicDemoFeed: undefined }));
+      await assert.rejects(run(), /no public demo feed/);
+      const other = await viem.deployContract('PublicDemoFeed');
+      const helper = await viem.deployContract('DemoHelper', [first.quietCover, other.address, first.token]);
+      for (const demoHelper of [first.quietCover, helper.address]) {
+        writeFileSync(options.path, JSON.stringify({ ...first, demoHelper }));
+        await assert.rejects(run(), /demoHelper .* is not the contract expected/);
+      }
+      assert.equal(await transactions(account.address), sent);
+    });
+
+    void it('drops the demo helper with the QuietCover it was made for, and deploys the next one', async () => {
+      const made = await upgrading();
+      const { context, options, old } = made;
+      const feed = made.first.publicDemoFeed ?? '0x';
+      const file = readDeployment(options.path);
+      const before = await deployDemoHelper(context('deploy.json'), options.path);
+      assert.equal(await (await viem.getContractAt('DemoHelper', before)).read.quietCover(), old);
+      assert.deepEqual(readDeployment(options.path), { ...file, demoHelper: before });
+
+      checkUpgraded(await deploy(context('deploy.json'), { ...options, demo: null }), made);
+      const after = await deployDemoHelper(context('deploy.json'), options.path);
+      assert.notEqual(after, before);
+      const helper = await viem.getContractAt('DemoHelper', after);
+      assert.equal(await helper.read.quietCover(), readDeployment(options.path).quietCover);
+      assert.equal(await helper.read.feed(), feed);
     });
 
     void it('creates no round on a stale price, and keeps what it deployed', async () => {

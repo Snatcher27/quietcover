@@ -217,6 +217,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - `QuietCover`: rounds, funding, buying, settlement, collection.
 - `DemoPriceFeed`: a price its owner sets, read the same way as the other sources and named as a demo on-chain.
 - `PublicDemoFeed`: the demo price anyone can lower for a short time (see Price sources).
+- `DemoHelper`: joins several steps of a demo round in one transaction (see Price sources).
 - Local test token for tests only.
 
 **Website** (React, Vite, `@zama-fhe/react-sdk` 3.10)
@@ -236,15 +237,32 @@ readings and joining stop. Demo rounds use a simulated price, labelled as a demo
 - `PublicDemoFeed`, the only source of new demo rounds. It is $1.00, except for 10 minutes after anyone calls
   `drop()`, when it is $0.90. It has no owner and no way to set any other price. A drop is refused while one is
   running and for 2 minutes after it ends, so nobody can move the end of a drop or hold the price low for good,
-  and a timer cannot run on from one drop into the next (the rest is longer than a demo round's 100 second gap).
+  and a timer cannot run on from one drop into the next (the rest is longer than the 89 seconds a demo round allows
+  between readings, or 100 in earlier rounds).
   It reports the time of the reading as the publication time, because the price is worked out then.
 - `DemoPriceFeed`, set by its owner, for the scripted rehearsal.
 
 A visitor can therefore go from joining to a payout alone, at any hour. `scripts/visitor.ts` opens demo rounds with 7
 places, 6 of them taken by 3 buyers and 3 investors from our test wallets, and with `closeWhenFull`. The visitor joins
-as the seventh, closes joining at once, lowers the price, takes readings until the round triggers (120 seconds low,
-readings at most 100 seconds apart), settles and collects. All of this has a button on the site and needs no script of
-ours. Joining stays open for 5 days, and cover ends a day after that: whoever joins at the last moment still has a day.
+as the seventh, closes joining at once, lowers the price, takes readings until the round triggers (90 seconds low,
+readings at most 89 seconds apart; 120 and 100 in rounds opened earlier), settles and collects. All of this has a button
+on the site and needs no script of ours. The gap must be shorter than the time, so a payout takes at least three
+readings. Joining stays open for 5 days, and cover ends a day after that: whoever joins at the last moment still has a
+day.
+
+`DemoHelper` brings that path to 8 transactions of the visitor's own, starting with no test money. It has no owner,
+keeps no money and needs no permission from anyone:
+
+- `testMoney(amount)` mints free test USDC and makes it private for the caller. This replaces three transactions.
+- `advance(id, dropPrice, cleartexts, proof)` takes every step that is possible now: finish closing, lower the price if
+  asked, read it, and settle once the round has triggered or cover has ended. It works only for rounds whose one source
+  is `PublicDemoFeed`, and goes on from wherever someone else has brought the round. If the feed refuses the drop, all
+  of it is undone.
+
+The visitor calls `testMoney`, `setOperator`, `join` and `closeJoining`, then `advance` three times (start, check,
+finish), then `collect`. Joining, closing and collecting go to `QuietCover` directly. The heaviest `advance` reads and
+settles, with 7.74M computation units in total and 3.64M in sequence. `node scripts/deploy.ts demo-helper` adds the
+contract to a deployment.
 
 `node scripts/visitor.ts maintain 3`, run from time to time, keeps 3 such rounds with a free place and at least a day
 left to join, so each serves for 4 days or until somebody takes its place. It also serves every other round: it closes,
@@ -320,5 +338,7 @@ counts again at every reading.
   forged decryption proofs.
 - Ten random rounds that share the contract: every payout equals a calculation in the clear, and none pays out more than
   it took in.
+- `DemoHelper`: the whole path of a lone visitor in 8 transactions, every branch, someone else ahead at each step, a
+  missed gap, a resting feed, rounds it refuses, money sent to it by strangers, and nothing left in it after each call.
 - Browser tests of joining, following and collecting, against a mock of the chain and a local one, at desktop and phone
   width.

@@ -96,7 +96,7 @@ void describe('visitor rounds', async function () {
     assert.deepEqual([round.phase, round.participants, round.maxParticipants], [PHASE.joining, 6, 7]);
     assert.equal(round.closeWhenFull, true);
     assert.deepEqual(round.sources, [made.deployment.publicDemoFeed]);
-    assert.deepEqual([round.lowFor, round.maxGap], [120, 100]);
+    assert.deepEqual([round.lowFor, round.maxGap], [90, 89]);
     assert.equal(round.expiry - round.cutoff, DAY);
     const left = round.cutoff - (await chainTime());
     assert.ok(left > 5 * DAY - 600 && left <= 5 * DAY, `${String(left)} s left to join`);
@@ -112,7 +112,7 @@ void describe('visitor rounds', async function () {
     assert.equal(await decryptFilledCover(made.cover, id, visitor), 10_000n * UNIT);
 
     await drop(made);
-    for (const wait of [5, 90, 40]) {
+    for (const wait of [5, 80, 10]) {
       await increaseTime(wait);
       await made.cover.write.observe([id], { account: visitor });
     }
@@ -153,7 +153,7 @@ void describe('visitor rounds', async function () {
     const made = await prepared();
     const sent = await transactions(made.account.address);
     await assert.rejects(visitorRound(made.options({ join: 2 * DAY - 1 })), /at least 172800 s/);
-    await assert.rejects(visitorRound(made.options({ term: 400 })), /at least 420 s/);
+    await assert.rejects(visitorRound(made.options({ term: 389 })), /at least 390 s/);
     assert.equal(await transactions(made.account.address), sent);
   });
 
@@ -337,12 +337,8 @@ void describe('visitor rounds', async function () {
     assert.ok((await reading()) > 0);
 
     // Settling a round that the visitor triggered.
-    for (const wait of [90, 40]) {
+    for (const wait of [60, 40]) {
       await increaseTime(wait);
-      await made.cover.write.observe([2n], { account: visitor });
-    }
-    if ((await phase()) !== PHASE.triggered) {
-      await increaseTime(90);
       await made.cover.write.observe([2n], { account: visitor });
     }
     await takenOverAfterTenMinutes(PHASE.triggered, PHASE.settled);

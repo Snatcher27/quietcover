@@ -49,8 +49,8 @@ is free, on the site.
    time. Then open your own position with a signature.
 3. **Start cover** by closing joining: two transactions. The round is full, so this need not wait. Cover starts if at
    least 3 buyers and 3 investors paid.
-4. **Drop the demo price** to $0.90, then check the price when the page asks. After 120 seconds of low prices, usually
-   three checks, the payout opens.
+4. **Drop the demo price** to $0.90, then check the price when the page asks. After 90 seconds of low prices (120 in
+   older rounds), usually three checks, the payout opens.
 5. **Settle**: one transaction works out the amounts for everyone.
 6. **Collect**: one transaction pays you.
 
@@ -155,7 +155,7 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 
 ## Contracts
 
-BNB Smart Chain testnet, chain 97. All four of ours are verified on Sourcify.
+BNB Smart Chain testnet, chain 97. All five of ours are verified on Sourcify.
 
 | Contract                                                                                  | Address                                                                                                                      | Source                                                                                        |
 | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -163,6 +163,7 @@ BNB Smart Chain testnet, chain 97. All four of ours are verified on Sourcify.
 | [PublicDemoFeed](contracts/prices/PublicDemoFeed.sol), anyone can lower it for 10 minutes | [0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974](https://testnet.bscscan.com/address/0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974) | [verified](https://sourcify.dev/server/repo-ui/97/0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974) |
 | [ChainlinkSource](contracts/prices/ChainlinkSource.sol)                                   | [0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE](https://testnet.bscscan.com/address/0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE) | [verified](https://sourcify.dev/server/repo-ui/97/0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE) |
 | [DemoPriceFeed](contracts/prices/DemoPriceFeed.sol), set by us, for the test run          | [0xF348b33b220E3c003405b800a239A6023Ad0765e](https://testnet.bscscan.com/address/0xF348b33b220E3c003405b800a239A6023Ad0765e) | [verified](https://sourcify.dev/server/repo-ui/97/0xF348b33b220E3c003405b800a239A6023Ad0765e) |
+| [DemoHelper](contracts/DemoHelper.sol), joins steps of a demo round, holds nothing        | DEMO_HELPER_ADDRESS                                                                                                          | DEMO_HELPER_SOURCE                                                                            |
 | cUSDCMock, Zama's private test USDC                                                       | [0xbD875FBC6048461f703691793049Da082CeF9e78](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78) | not ours                                                                                      |
 | Chainlink USDT/USD                                                                        | [0xEca2605f0BCF2BA5966372C99837b1F182d3D620](https://testnet.bscscan.com/address/0xEca2605f0BCF2BA5966372C99837b1F182d3D620) | not ours                                                                                      |
 
@@ -213,7 +214,7 @@ npm run test:browser
 npm run test:join
 ```
 
-The tests cover, among others, failed payments,
+The tests cover, among others, a lone visitor's whole path in 8 transactions, failed payments,
 forged decryption proofs, equal public traces for both sides, Zama's computation limits, and ten random rounds whose
 payouts are compared exactly with a calculation in the clear. [CI](.github/workflows/ci.yml) runs the same commands. The
 browser tests use Chromium and a scripted wallet, not every wallet on the market.

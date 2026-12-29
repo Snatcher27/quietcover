@@ -1,5 +1,6 @@
 // Deploys the contracts and creates rounds, recording them in the deployment file.
 // Run: node scripts/deploy.ts                      deploy what is new, and one live round
+//      node scripts/deploy.ts demo-helper          deploy the helper of demo rounds, and nothing else
 //      node scripts/deploy.ts demo-round           another short demo round
 //      node scripts/deploy.ts chainlink-round <joining days> <term days>
 //                                                  another round on the Chainlink price only
@@ -38,6 +39,8 @@ export interface Deployment {
   chainlinkSource: Address;
   /** Absent from a file written before there was one. */
   publicDemoFeed?: Address;
+  /** Joins steps of a demo round. Absent until `demo-helper` deploys it. */
+  demoHelper?: Address;
   token: Address;
   underlying: Address;
   demoRounds: number[];
@@ -85,12 +88,15 @@ export const LIVE: RoundPlan = {
   maxParticipants: 20,
   closeWhenFull: false,
 };
-/** The demo price is set by hand, so it stays usable for a day. */
+/**
+ * The demo price is set by hand, so it stays usable for a day. QuietCover wants the gap below the
+ * time, so a payout takes at least three readings: this is the widest gap in which three are enough.
+ */
 export const DEMO: RoundPlan = {
   join: 600,
   term: 1800,
-  lowFor: 120,
-  maxGap: 100,
+  lowFor: 90,
+  maxGap: 89,
   maxAge: 86_400,
   maxParticipants: 12,
   closeWhenFull: true,
@@ -124,10 +130,10 @@ export function requireDeployment(path: string): Deployment {
   return found as Deployment;
 }
 
-type ContractKey = 'demoFeed' | 'publicDemoFeed' | 'chainlinkSource' | 'quietCover';
+type ContractKey = 'demoFeed' | 'publicDemoFeed' | 'chainlinkSource' | 'quietCover' | 'demoHelper';
 
 /** A getter that a recorded contract must answer with the right value. */
-type Identity = { getter: 'token' | 'feed'; value: Address } | { getter: 'label'; value: string };
+type Identity = { getter: 'token' | 'feed' | 'quietCover'; value: Address } | { getter: 'label'; value: string };
 
 /** Stops if the deployment file points at a contract other than the one it should. */
 async function checkRecorded(
@@ -166,7 +172,7 @@ async function ensureContract(
   file: Partial<Deployment>,
   key: ContractKey,
   data: Hex,
-  holds?: Identity,
+  holds: readonly Identity[] = [],
   current: (code: Hex) => boolean = () => true,
 ): Promise<{ address: Address; deployed: boolean; replaced?: Address }> {
   const { sender, account, publicClient } = context;
@@ -175,7 +181,7 @@ async function ensureContract(
   const code = recorded && (await codeAt(recorded));
   let replaced: Address | undefined;
   if (recorded && code) {
-    if (holds) await checkRecorded(context, key, recorded, holds);
+    for (const identity of holds) await checkRecorded(context, key, recorded, identity);
     if (current(code)) return { address: recorded, deployed: false };
     replaced = recorded;
   }
@@ -289,7 +295,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     file,
     'publicDemoFeed',
     encodeDeployData({ abi: open.abi, bytecode: open.bytecode }),
-    { getter: 'label', value: PUBLIC_FEED_LABEL },
+    [{ getter: 'label', value: PUBLIC_FEED_LABEL }],
   );
   await save({ publicDemoFeed: publicDemoFeed.address });
   const chainlink = artifact('ChainlinkSource');
@@ -298,7 +304,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     file,
     'chainlinkSource',
     encodeDeployData({ abi: chainlink.abi, bytecode: chainlink.bytecode, args: [chainlinkFeed] }),
-    { getter: 'feed', value: chainlinkFeed },
+    [{ getter: 'feed', value: chainlinkFeed }],
   );
   await save({ chainlinkSource: chainlinkSource.address });
   const cover = artifact('QuietCover');
@@ -307,7 +313,7 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     file,
     'quietCover',
     encodeDeployData({ abi: cover.abi, bytecode: cover.bytecode, args: [token] }),
-    { getter: 'token', value: token },
+    [{ getter: 'token', value: token }],
     isCurrentCover,
   );
   if (quietCover.deployed) {
@@ -315,6 +321,9 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     // Rounds recorded for an earlier contract do not exist in this one.
     delete file.liveRound;
     delete file.chainlinkRounds;
+    // Nor does a helper made for the earlier contract serve this one: `demo-helper` deploys another.
+    delete file.demoHelper;
+    context.sender.forget('deploy demoHelper');
     // In one write: the old rounds are never recorded as the new contract's, nor lost.
     await save({
       quietCover: quietCover.address,
@@ -334,6 +343,28 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
   }
   if (demo && !file.demoRounds?.length) await createDemoRound(context, path, demo);
   return requireDeployment(path);
+}
+
+/** Adds the helper of demo rounds to a deployment, unless it has one. */
+export async function deployDemoHelper(context: Context, path: string): Promise<Address> {
+  await context.sender.recover();
+  const file = requireDeployment(path);
+  const { quietCover, publicDemoFeed, token } = file;
+  if (!publicDemoFeed) throw new Error(`${path} has no public demo feed: run node scripts/deploy.ts first`);
+  const { abi, bytecode } = artifact('DemoHelper');
+  const { address, deployed } = await ensureContract(
+    context,
+    file,
+    'demoHelper',
+    encodeDeployData({ abi, bytecode, args: [quietCover, publicDemoFeed, token] }),
+    [
+      { getter: 'quietCover', value: quietCover },
+      { getter: 'feed', value: publicDemoFeed },
+      { getter: 'token', value: token },
+    ],
+  );
+  if (deployed) await writeCommittedJson(path, { ...file, demoHelper: address });
+  return address;
 }
 
 /** The most days of joining, or of cover, that a further round may have. Money is locked that long. */
@@ -421,6 +452,8 @@ if (import.meta.main) {
     if (command === 'demo-round') {
       await context.sender.recover();
       context.log(`demo round ${String(await createDemoRound(context, path))}`);
+    } else if (command === 'demo-helper') {
+      context.log(`demo helper ${await deployDemoHelper(context, path)}`);
     } else if (command === 'chainlink-round') {
       if (!/^\d+$/.test(value) || !/^\d+$/.test(days)) {
         throw new Error('usage: node scripts/deploy.ts chainlink-round <joining days> <term days>');

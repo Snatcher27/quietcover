@@ -84,6 +84,7 @@ const SOURCES = {
   DemoPriceFeed: 'prices/DemoPriceFeed',
   ChainlinkSource: 'prices/ChainlinkSource',
   PublicDemoFeed: 'prices/PublicDemoFeed',
+  DemoHelper: 'DemoHelper',
 } as const;
 
 /** A compiled contract. Run `npm run compile` first. */
