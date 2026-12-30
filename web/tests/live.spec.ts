@@ -2,9 +2,12 @@ import { expect, test } from '@playwright/test';
 
 test('the rounds load from BNB testnet', async ({ page }) => {
   await page.goto('http://127.0.0.1:4173/');
-  const live = page.getByRole('article', { name: /^Round 3 / });
-  await expect(live).toBeVisible({ timeout: 40_000 });
-  await expect(live.getByRole('link', { name: 'Chainlink' })).toBeVisible();
+  await expect(page.getByRole('article').first()).toBeVisible({ timeout: 40_000 });
+  // Rounds on Chainlink come first.
+  await expect(page.getByRole('article').first()).toContainText('Chainlink');
+  await page.getByText(/^\d+ finished rounds$/).click();
+  await expect(page.getByRole('article', { name: /^Round 1:/ })).toContainText('Finished with a payout');
+  await expect(page.getByRole('article', { name: /^Round 2:/ })).toContainText('Finished without a payout');
 });
 
 test("Zama's SDK encrypts a side and an amount in the browser", async ({ page }) => {
@@ -37,15 +40,23 @@ test('a permit is signed in the browser, and nobody can open a balance that is n
   expect(refusal.join(' ')).toMatch(/not (authorized|allowed|entitled)/i);
 });
 
-test('a lone visitor is offered a demo round with one place left, or told that none is ready', async ({ page }) => {
-  await page.goto('http://127.0.0.1:4173/');
-  const box = page.getByRole('region', { name: 'Try the whole thing in a few minutes' });
-  await expect(box).toContainText(/has one place left, for you|No round is ready for one person right now/, {
-    timeout: 40_000,
-  });
-  // The finished rounds of the rehearsal, whatever else is open.
-  await expect(page.getByRole('article', { name: /^Round 1 / })).toContainText('Finished with a payout');
-  await expect(page.getByRole('article', { name: /^Round 2 / })).toContainText('Finished without a payout');
+test('the demo loads without a wallet: it asks to connect, or says that no round is open', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('http://127.0.0.1:4173/#/try');
+  await expect(
+    page.getByRole('heading', { level: 1, name: /Try it with free test money|No demo round is open right now/ }),
+  ).toBeVisible({ timeout: 40_000 });
+  expect(errors).toEqual([]);
+});
+
+test('the tour shows the references of our wallet that BNB testnet stores', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4173/#/tour/3');
+  await expect(page.getByText('Read from BNB testnet just now.')).toBeVisible({ timeout: 40_000 });
+  const shown = await page.locator('.guide__reference').allTextContents();
+  expect(shown).toHaveLength(3);
+  for (const one of shown) expect(one).toMatch(/^0x[0-9a-f]{8}…[0-9a-f]{6}$/);
+  expect(new Set(shown).size).toBe(3);
 });
 
 test('the public view shows round 1 as BNB testnet stores it, and what the owner of our wallet sees', async ({

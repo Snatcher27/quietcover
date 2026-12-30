@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { dropOf, otherRound, visitorRounds } from './drop';
+import { dropOf, otherRound, visitorRound } from './drop';
 import { DROP_SECONDS, priceAt, REST_SECONDS } from './feed';
 import { nextStep } from './nextStep';
 import { Phase, type Round } from './roundStatus';
@@ -207,34 +207,31 @@ const open = (id: number, part: Partial<Round> = {}) =>
     ...part,
   });
 
-test('a lone visitor is sent to a round with one place left that closes soonest, and to one where cover runs', () => {
-  const pick = (...rounds: Round[]) => {
-    const { join, watch } = visitorRounds(rounds, T);
-    return [join?.id, watch?.id];
-  };
-  const none = [undefined, undefined];
-  expect(pick()).toEqual(none);
-  expect(pick(open(1), open(2, { cutoff: T + 9_000 }), round(T))).toEqual([2, 4]);
+test('a lone visitor is sent to a round with one place left that closes soonest', () => {
+  const pick = (...rounds: Round[]) => visitorRound(rounds, T)?.id;
+  const none = undefined;
+  expect(pick()).toBe(none);
+  expect(pick(open(1), open(2, { cutoff: T + 9_000 }), round(T))).toBe(2);
   // Not the last place, too few others, no place left, or too little time to get money and join.
-  expect(pick(open(1, { maxParticipants: 8 }))).toEqual(none);
-  expect(pick(open(1, { participants: 5, maxParticipants: 6 }))).toEqual(none);
-  expect(pick(open(1, { participants: 7 }))).toEqual(none);
-  expect(pick(open(1, { cutoff: T + 1_799 }))).toEqual(none);
-  expect(pick(open(1, { cutoff: T + 1_800 }))).toEqual([1, undefined]);
+  expect(pick(open(1, { maxParticipants: 8 }))).toBe(none);
+  expect(pick(open(1, { participants: 5, maxParticipants: 6 }))).toBe(none);
+  expect(pick(open(1, { participants: 7 }))).toBe(none);
+  expect(pick(open(1, { cutoff: T + 1_799 }))).toBe(none);
+  expect(pick(open(1, { cutoff: T + 1_800 }))).toBe(1);
   // It would have to wait for the cutoff.
-  expect(pick(open(1, { closeWhenFull: false }))).toEqual(none);
+  expect(pick(open(1, { closeWhenFull: false }))).toBe(none);
   // Lowering the demo price could not open its payout.
-  expect(pick(open(1, { triggerPrice8: 89_000_000n }))).toEqual(none);
-  expect(pick(open(1, { lowFor: 540 }))).toEqual(none);
+  expect(pick(open(1, { triggerPrice8: 89_000_000n }))).toBe(none);
+  expect(pick(open(1, { lowFor: 540 }))).toBe(none);
   // Nothing to see where no payout can be reached any more, or on another source.
-  expect(pick(round(T, 0, { expiry: T + 210 }))).toEqual(none);
+  expect(pick(round(T, 0, { expiry: T + 210 }))).toBe(none);
   const [feed] = round(T).sources;
-  expect(pick(open(1, { sources: [{ ...feed!, droppedUntil: undefined }] }))).toEqual(none);
+  expect(pick(open(1, { sources: [{ ...feed!, droppedUntil: undefined }] }))).toBe(none);
 });
 
 test('during a drop the round for a lone visitor is still named, as joining goes on after it', () => {
   const [feed] = round(T, until).sources;
-  expect(visitorRounds([open(1, { sources: [feed!] })], T).join?.id).toBe(1);
+  expect(visitorRound([open(1, { sources: [feed!] })], T)?.id).toBe(1);
 });
 
 test('someone whose round is gone is led to another of the same kind', () => {

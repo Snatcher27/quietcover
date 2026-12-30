@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { showDetails } from './local/details.ts';
 import { answerRpc, SOURCES, type MockState } from './mockChain.ts';
 
 const NOW = 1_800_000_000;
@@ -89,16 +90,17 @@ async function addWallet(page: Page, { refuses = false } = {}) {
   );
 }
 
-const round = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`^Round ${String(id)} `) });
+const round = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`^Round ${String(id)}:`) });
 
 for (const width of [1280, 390]) {
   test(`at ${String(width)} px the list loads without a wallet and never scrolls sideways`, async ({ page }) => {
+    await showDetails(page);
     await page.setViewportSize({ width, height: 850 });
     await mock(page, chain());
     await page.goto('/');
 
     const live = round(page, 0);
-    await expect(live).toContainText('Pays out if USDT stays at or below $0.97 for 10 minutes');
+    await expect(live).toContainText('USDT at or below $0.97 for 10 minutes');
     await expect(live).toContainText('Open to join');
     await expect(live).toContainText('2% of your cover');
     await expect(live).toContainText('4 of 20');
@@ -113,7 +115,7 @@ for (const width of [1280, 390]) {
     const demo = round(page, 1);
     await expect(demo).toContainText('Cover is running');
     await expect(demo.getByRole('link', { name: /^Join/ })).toHaveCount(0);
-    await expect(demo.locator('.price')).toHaveText('$0.95Demo price');
+    await expect(demo.locator('.line__price .price')).toHaveText('$0.95Demo price');
     await expect(demo).toContainText(
       'Running: low for 1 minute 30 seconds of the 10 minutes needed, at the last check.',
     );
@@ -188,7 +190,7 @@ test('an older answer never replaces a newer one, and a later failure keeps the 
     const seen = new Set<string>();
     (window as unknown as { seen: Set<string> }).seen = seen;
     new MutationObserver(() => {
-      for (const [count] of document.body.innerText.matchAll(/\d+ of 20/g)) seen.add(count);
+      for (const [count] of document.body.textContent.matchAll(/\d+ of 20/g)) seen.add(count);
     }).observe(document.body, { childList: true, characterData: true, subtree: true });
   });
   // One refresh is three requests, one after the other.
@@ -245,11 +247,11 @@ test('while cover runs on Chainlink, or on the owner’s demo price, no drop is 
   await mock(page, state);
   await page.goto('/');
   await expect(page.getByRole('article')).toHaveCount(2);
-  await expect(page.getByRole('article', { name: /^Round 0 / })).toContainText('Cover is running');
+  await expect(page.getByRole('article', { name: /^Round 0:/ })).toContainText('Cover is running');
   await expect(page.getByRole('main')).not.toContainText(/drop the demo price|has one place left/i);
 });
 
-test('a stale and a broken price say so, and older finished rounds wait behind a button', async ({ page }) => {
+test('a stale and a broken price say so, and finished rounds wait behind one line', async ({ page }) => {
   const state = chain();
   state.prices[SOURCES.chainlink] = { price8: 99_920_070n, updatedAt: NOW - 30 * HOUR };
   state.prices[SOURCES.demo] = undefined;
@@ -266,15 +268,15 @@ test('a stale and a broken price say so, and older finished rounds wait behind a
   await expect(round(page, 0)).not.toContainText('cannot be checked');
   await expect(round(page, 1)).toContainText('cannot be checked');
   await expect(round(page, 1)).toContainText('Not usable.');
-  await expect(page.getByRole('article')).toHaveCount(5);
+  await expect(page.getByRole('article')).toHaveCount(2);
+  await page.getByText('5 finished rounds').click();
+  await expect(page.getByRole('article')).toHaveCount(7);
   await expect(round(page, 6)).toContainText('Finished with a payout');
   await expect(round(page, 6)).toContainText('If you joined, you can now collect.');
   await expect(round(page, 6).getByText('Demo price', { exact: true })).toBeVisible();
   await expect(round(page, 6).getByText('Wallets joined')).toBeHidden();
   await round(page, 6).getByText('Details of round 6').click();
   await expect(round(page, 6).getByText('Wallets joined')).toBeVisible();
-  await page.getByRole('button', { name: 'Show 2 older rounds' }).click();
-  await expect(page.getByRole('article')).toHaveCount(7);
 });
 
 test('a round that cannot be read is named, and the others are shown', async ({ page }) => {
@@ -290,6 +292,7 @@ test('a round that cannot be read is named, and the others are shown', async ({ 
 });
 
 test('once cover is over, the next step is marked and no drop is called too late', async ({ page }) => {
+  await showDetails(page);
   const state = chain();
   const over = { ...demoRound, expiry: NOW - 60 };
   state.rounds = [liveRound, demoRound, over, { ...demoRound, phase: 3, triggered: true }];
@@ -362,7 +365,7 @@ test('a link to another page starts it at its top, with the focus and a title of
   await mock(page, chain());
   await page.goto('/');
   await expect(page).toHaveTitle(/^QuietCover: private cover against/);
-  await round(page, 1).getByRole('link', { name: 'See what the world sees of round 1' }).click();
+  await round(page, 1).getByRole('link', { name: 'See public record 1' }).click();
   await expect(page.getByRole('heading', { name: 'What the world sees, and what you see' })).toBeVisible();
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await expect(page.getByRole('main')).toBeFocused();
@@ -372,17 +375,6 @@ test('a link to another page starts it at its top, with the focus and a title of
   await page.getByLabel('Round', { exact: true }).selectOption('0');
   await expect(page).toHaveURL(/public\/0$/);
   await expect(page.getByLabel('Round', { exact: true })).toBeFocused();
-});
-
-test('without a round for a lone visitor, the box says so and leads to a finished one', async ({ page }) => {
-  const state = chain();
-  state.rounds = [liveRound, { ...demoRound, phase: 5, triggered: true }];
-  await mock(page, state);
-  await page.goto('/');
-  const box = page.getByRole('region', { name: 'Try the whole thing in a few minutes' });
-  await expect(box).toContainText('No round is ready for one person right now.');
-  await expect(box.getByRole('link', { name: 'See finished round 1' })).toHaveAttribute('href', '#/public/1');
-  await expect(box).not.toContainText(/soon|minutes? from now|hours?/);
 });
 
 test('an unexpected error leaves a page that explains and offers a way on', async ({ page }) => {
@@ -402,31 +394,23 @@ test('an unexpected error leaves a page that explains and offers a way on', asyn
   await expect(page.getByRole('button', { name: 'Reload the page' })).toBeVisible();
 });
 
-test('the explanation comes right after the first lines, before the rounds', async ({ page }) => {
-  await mock(page, chain());
-  await page.goto('/');
-  await expect(round(page, 0)).toBeVisible();
-  const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
-  expect(headings.slice(0, 3)).toEqual(['How a round works', 'Try the whole thing in a few minutes', 'Joining now']);
-});
-
-test('the first thing on offer leads to the box for lone visitors', async ({ page }) => {
-  await mock(page, chain());
-  await page.goto('/');
-  await expect(round(page, 0)).toBeVisible();
-  await page.getByRole('button', { name: 'Try it in a few minutes' }).click();
-  const title = page.getByRole('heading', { name: 'Try the whole thing in a few minutes' });
-  await expect(title).toBeFocused();
-  await expect(title).toBeInViewport();
-});
-
-test('of several rounds of one kind that are open, only the first is shown in full', async ({ page }) => {
+test('the first page offers two things, and is short at 390 px with eight rounds', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const state = chain();
-  state.rounds = [liveRound, liveRound];
+  const over = { ...demoRound, phase: 5, triggered: true };
+  state.rounds = [liveRound, over, over, liveRound, over, over, liveRound, liveRound];
   await mock(page, state);
   await page.goto('/');
-  await expect(round(page, 1).getByText('This round relies on one source')).toBeVisible();
-  await expect(round(page, 0)).toContainText('Joining closes in');
-  await expect(round(page, 0).getByRole('link', { name: 'Join round 0' })).toBeVisible();
-  await expect(round(page, 0).getByText('Premium', { exact: true })).toBeHidden();
+  await expect(round(page, 0)).toBeVisible();
+  const hero = page.locator('.hero');
+  await expect(hero.getByRole('link')).toHaveText(['Try it', 'See how it works']);
+  await expect(hero.getByRole('link', { name: 'Try it' })).toHaveAttribute('href', '#/try');
+  await expect(hero.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#/tour');
+  await expect(hero.getByRole('link', { name: 'See how it works' })).toBeInViewport({ ratio: 1 });
+  // Every open round has one thing to do in sight, and the rest behind its details.
+  for (const one of await page.getByRole('article').all()) await expect(one.getByRole('link')).toHaveCount(1);
+  await expect(round(page, 0).getByText('Wallets joined')).toBeHidden();
+  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  console.log(`Height at 390 px with eight rounds: ${String(height)} px`);
+  expect(height).toBeLessThan(4_000);
 });

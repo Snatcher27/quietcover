@@ -5,9 +5,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { NetworkNotice } from './components/NetworkNotice';
 import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
-import { ADDRESSES, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
+import { ADDRESSES, DEMO_HELPER, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
 import { usePageChange } from './lib/usePageChange';
+import { useUnfinishedDemo } from './lib/useUnfinishedDemo';
 import { Rounds } from './pages/Rounds';
+import Tour from './pages/Tour';
 
 /** Add a page here and to the routes below. */
 const NAV = [
@@ -21,11 +23,13 @@ const CONTRACTS = [
   { name: 'Chainlink price source', address: ADDRESSES.chainlinkSource },
   { name: 'Demo price', address: ADDRESSES.demoFeed },
   ...(PUBLIC_DEMO_FEED ? [{ name: 'Demo price anyone can lower', address: PUBLIC_DEMO_FEED }] : []),
+  ...(DEMO_HELPER ? [{ name: 'Demo helper', address: DEMO_HELPER }] : []),
 ];
 
 // Downloads of their own, as they bring Zama's SDK.
 const Join = lazy(() => import('./pages/Join').catch(() => ({ default: NotLoaded })));
 const Positions = lazy(() => import('./pages/Positions').catch(() => ({ default: NotLoaded })));
+const Try = lazy(() => import('./pages/Try').catch(() => ({ default: NotLoaded })));
 const PublicView = lazy(() => import('./pages/PublicView').catch(() => ({ default: NotLoaded })));
 
 function NotLoaded() {
@@ -54,6 +58,23 @@ export function App() {
     <HashRouter>
       <Site />
     </HashRouter>
+  );
+}
+
+/** The pages that lead through something and ask for one thing at a time. */
+const GUIDES = ['try', 'tour'];
+
+/** The way back, for someone who left the demo half way. */
+function ContinueDemo() {
+  const round = useUnfinishedDemo();
+  if (round === undefined) return null;
+  return (
+    <div className="page continue">
+      <p>You are in the middle of the demo.</p>
+      <Link className="button" to={`/try/${String(round)}`}>
+        Continue the demo
+      </Link>
+    </div>
   );
 }
 
@@ -89,7 +110,9 @@ function Site() {
       <main ref={main} tabIndex={-1}>
         {/* Another page may work where this one failed. */}
         <ErrorBoundary key={pathname.split('/')[1]}>
-          <NetworkNotice />
+          {/* The demo asks for the network itself, as its next step. */}
+          {!GUIDES.includes(pathname.split('/')[1] ?? '') && <NetworkNotice />}
+          {!['', ...GUIDES].includes(pathname.split('/')[1] ?? '') && <ContinueDemo />}
           <Suspense
             fallback={
               <div className="page">
@@ -99,6 +122,8 @@ function Site() {
           >
             <Routes>
               <Route path="/" element={<Rounds />} />
+              <Route path="/try/:id?" element={<Try />} />
+              <Route path="/tour/:screen?" element={<Tour />} />
               <Route path="/join/:id" element={<Join />} />
               <Route path="/positions" element={<Positions />} />
               <Route path="/public/:id?" element={<PublicView />} />

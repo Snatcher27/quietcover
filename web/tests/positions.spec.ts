@@ -16,6 +16,7 @@ import {
   timeLeft,
 } from './local/chain.ts';
 import { DEPLOYER, DEPLOYMENT, RPC_URLS } from './local/network.ts';
+import { showDetails } from './local/details.ts';
 import { addWallet } from './local/wallet.ts';
 
 const card = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`Round ${String(id)}\\b`) });
@@ -43,7 +44,8 @@ const contract = { address: quietCover, abi: quietCoverAbi } as const;
 
 // Every test starts from the same chain, with all its accounts unused.
 let fresh: Hex;
-test.beforeEach(async () => {
+test.beforeEach(async ({ page }) => {
+  await showDetails(page);
   fresh = await chain.snapshot();
 });
 test.afterEach(async () => {

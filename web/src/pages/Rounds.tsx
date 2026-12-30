@@ -1,106 +1,86 @@
-import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { DropPrice } from '../components/DropPrice';
 import { MoveForward } from '../components/MoveForward';
 import { RoundCard } from '../components/RoundCard';
 import { Button, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
-import { VisitorGuide } from '../components/VisitorGuide';
+import { DEMO_HELPER } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
+import { visitorRound } from '../lib/drop';
 import { formatTime } from '../lib/format';
-import { isVisitorRound } from '../lib/drop';
-import { currentStep, isDemo, Phase, statusOf, takesJoins, type Round } from '../lib/roundStatus';
+import { currentStep, isDemo, statusOf, takesJoins, type Round } from '../lib/roundStatus';
+import { useUnfinishedDemo } from '../lib/useUnfinishedDemo';
 
-const GROUPS = ['Joining now', 'Under way', 'Finished'] as const;
+const isOver = (round: Round, now: number) => currentStep(round, now) === 'collect';
 
-function groupOf(round: Round, now: number): (typeof GROUPS)[number] {
-  const step = currentStep(round, now);
-  return step === 'join' ? 'Joining now' : step === 'collect' ? 'Finished' : 'Under way';
+/** Real rounds first, then those that can be joined, then the newest. */
+const byInterest = (now: number) => (a: Round, b: Round) =>
+  Number(isDemo(a)) - Number(isDemo(b)) || Number(takesJoins(b, now)) - Number(takesJoins(a, now)) || b.id - a.id;
+
+/** The one thing to do about a round. */
+function Action({ round, now }: { round: Round; now: number }) {
+  const id = String(round.id);
+  if (DEMO_HELPER && visitorRound([round], now)) {
+    return (
+      <Link className="button button--quiet" to={`/try/${id}`}>
+        Try round {id}
+      </Link>
+    );
+  }
+  if (takesJoins(round, now)) {
+    return (
+      <Link className="button button--quiet" to={`/join/${id}`}>
+        {statusOf(round, now).tone === 'open' ? 'Join' : 'Get ready for'} round {id}
+      </Link>
+    );
+  }
+  return round.participants > 0 ? (
+    <Link className="button button--quiet" to={`/public/${id}`}>
+      See public record {id}
+    </Link>
+  ) : null;
 }
-
-/** Demo rounds are short and add up, so older finished ones wait behind a button. */
-const FINISHED_SHOWN = 3;
-
-/** Real rounds first, then the newest. */
-const byInterest = (a: Round, b: Round) =>
-  Number(isDemo(a)) - Number(isDemo(b)) ||
-  // The one that the box for lone visitors names comes first.
-  (isVisitorRound(a) && isVisitorRound(b) && a.phase === Phase.Joining && b.phase === Phase.Joining
-    ? a.cutoff - b.cutoff
-    : 0) ||
-  b.id - a.id;
-
-/** Several rounds open to join may differ in little but their dates. Only the first of each kind is shown in full. */
-const isLikeEarlier = (round: Round, i: number, all: readonly Round[]) =>
-  all.slice(0, i).some((other) => other.sources[0]?.address === round.sources[0]?.address);
 
 function RoundList({ snapshot }: { snapshot: Snapshot }) {
   const now = useChainNow(snapshot.offset);
-  const [showAll, setShowAll] = useState(false);
-  const { rounds: all, unread } = snapshot;
-  if (all.length + unread.length === 0) {
+  const { rounds, unread } = snapshot;
+  if (rounds.length + unread.length === 0) {
     return <p className="empty">There are no rounds yet. The first one will appear here as soon as it is created.</p>;
   }
-  const groups = GROUPS.map((title, index) => {
-    const rounds = all.filter((round) => groupOf(round, now) === title).sort(byInterest);
-    const shown = title === 'Finished' && !showAll ? rounds.slice(0, FINISHED_SHOWN) : rounds;
-    const hidden = rounds.length - shown.length;
-    if (rounds.length === 0 && title !== 'Joining now') return null;
-    return (
-      <section key={title} aria-labelledby={`group-${String(index)}`} className="group">
-        <h2 id={`group-${String(index)}`}>{title}</h2>
-        {rounds.length === 0 && (
-          <p className="empty">
-            {unread.length === 0
-              ? 'No round is open to join right now.'
-              : 'Some rounds could not be read just now, so one of them may be open to join.'}
-          </p>
-        )}
-        {shown.map((round, i) => (
-          <RoundCard
-            key={round.id}
-            round={round}
-            now={now}
-            short={title === 'Joining now' && isLikeEarlier(round, i, shown)}
-            actions={
-              <>
-                {takesJoins(round, now) && (
-                  <Link className="button" to={`/join/${String(round.id)}`}>
-                    {statusOf(round, now).tone === 'open' ? 'Join' : 'Get ready for'} round {round.id}
-                  </Link>
-                )}
-                <DropPrice round={round} now={now} />
-                <MoveForward round={round} now={now} />
-                {round.participants > 0 && (
-                  <Link to={`/public/${String(round.id)}`}>See what the world sees of round {round.id}</Link>
-                )}
-              </>
-            }
-          />
-        ))}
-        {hidden > 0 && (
-          <Button
-            quiet
-            onClick={() => {
-              setShowAll(true);
-            }}
-          >
-            Show {hidden} older {hidden === 1 ? 'round' : 'rounds'}
-          </Button>
-        )}
-      </section>
-    );
-  });
+  const sorted = [...rounds].sort(byInterest(now));
+  const [open, over] = [sorted.filter((round) => !isOver(round, now)), sorted.filter((round) => isOver(round, now))];
+  const card = (round: Round) => (
+    <RoundCard key={round.id} round={round} now={now} action={<Action round={round} now={now} />}>
+      <DropPrice round={round} now={now} />
+      <MoveForward round={round} now={now} />
+    </RoundCard>
+  );
   return (
-    <>
-      <VisitorGuide rounds={all} now={now} />
-      {groups}
+    <section aria-labelledby="open" className="group">
+      <h2 id="open">Open rounds</h2>
+      {!open.some((round) => takesJoins(round, now)) && (
+        <p className="empty">
+          {unread.length === 0
+            ? 'No round is open to join right now.'
+            : 'Some rounds could not be read just now, so one of them may be open to join.'}
+        </p>
+      )}
+      {open.map(card)}
       {unread.length > 0 && (
         <p className="empty">
           {unread.length === 1 ? 'Round' : 'Rounds'} {unread.join(', ')} could not be read just now.
         </p>
       )}
-    </>
+      {over.length > 0 && (
+        <details className="finished">
+          <summary>
+            {over.length} finished {over.length === 1 ? 'round' : 'rounds'}
+          </summary>
+          <div className="group">{over.map(card)}</div>
+        </details>
+      )}
+      <Rules />
+    </section>
   );
 }
 
@@ -117,8 +97,6 @@ export function Rounds() {
     <>
       <Hero />
       <div className="page">
-        <HowItWorks />
-        <div id="rounds" tabIndex={-1} />
         {failing &&
           (data ? (
             <Notice title="BNB testnet is not answering" action={retry}>
@@ -137,31 +115,32 @@ export function Rounds() {
 }
 
 function Hero() {
+  const unfinished = useUnfinishedDemo();
   return (
     <div className="hero tint tint--hero">
       <div className="page hero__row">
         <Window className="hero__pitch">
           <h1>Cover for the day a stablecoin slips. Your amounts stay sealed.</h1>
           <p>
-            Buy cover, and get paid if USDT stays low for long enough. Or invest, and earn the premiums for putting up
-            the money that pays those buyers. Which one you chose, and for how much, is sealed on the chain.
+            A test version on BNB testnet: buy cover with free test money, let the price fall, and collect a payout that
+            is encrypted on the chain.
           </p>
-          <p className="hero__test">
-            <strong>This is a test version.</strong> It runs on BNB testnet with free test tokens. No real money is
-            involved.
-          </p>
-          <Button
-            onClick={() => {
-              // Until the rounds have loaded, their place shows how that is going.
-              const target = document.getElementById('alone') ?? document.getElementById('rounds');
-              target?.scrollIntoView();
-              target?.focus({ preventScroll: true });
-            }}
-          >
-            Try it in a few minutes
-          </Button>
+          <div className="hero__acts">
+            {unfinished === undefined ? (
+              <Link className="button" to="/try">
+                Try it
+              </Link>
+            ) : (
+              <Link className="button" to={`/try/${String(unfinished)}`}>
+                Continue the demo
+              </Link>
+            )}
+            <Link className="button button--quiet" to="/tour">
+              See how it works
+            </Link>
+          </div>
         </Window>
-        <div role="group" aria-labelledby="slip-title">
+        <div role="group" aria-labelledby="slip-title" className="hero__slip">
           <p id="slip-title" className="slip-title">
             What the public sees when you join
           </p>
@@ -187,75 +166,52 @@ function Hero() {
               </dd>
             </div>
           </dl>
-          <p className="slip-more">
-            <Link to="/public">See it with real data</Link>
-          </p>
         </div>
       </div>
     </div>
   );
 }
 
-function HowItWorks() {
+/** Everything someone may want to know about the terms before joining, for those who look for it. */
+function Rules() {
   return (
-    <section className="section section--first" aria-labelledby="how">
-      <h2 id="how">How a round works</h2>
-      <ol className="how">
+    <details className="rules">
+      <summary>How a round works</summary>
+      <ol className="how how--rules">
         <li>
           <h3>Join</h3>
-          <p>Buyers pay a small premium. Investors put in the money behind it. Both look the same from outside.</p>
+          <p>
+            Buyers pay a small premium for cover. Investors put in the money that would pay them. Both use the same
+            transaction, and your browser encrypts your side and amount before sending it. Nobody can join while the
+            price is already low, or out of date.
+          </p>
         </li>
         <li>
           <h3>Check</h3>
-          <p>With at least 3 of each, cover starts. If not, everyone gets back what they paid.</p>
+          <p>
+            A round needs at least 3 buyers and 3 investors, and enough time left for cover to run. If not, it is
+            cancelled and everyone gets back what they paid. If buyers ask for more cover than investors can pay, each
+            gets the same share of what they asked for, and the unused premium back.
+          </p>
         </li>
         <li>
           <h3>Cover runs</h3>
-          <p>If the price stays low for long enough, the round pays out.</p>
+          <p>
+            The price is checked again and again. If it stays at or below the trigger for the full time, the round pays
+            out. That full time must pass before cover ends. A check above the trigger, or too long between two checks,
+            restarts the timer.
+          </p>
         </li>
         <li>
           <h3>Collect</h3>
-          <p>Everyone takes what they are owed. Only they can open how much it is.</p>
+          <p>
+            After a payout, buyers receive their cover and investors share what is left. Without one, investors get
+            their money back plus the premiums. Your money is locked until the round is finished or cancelled. If the
+            check never completes, anyone can cancel the round 7 days after cover was due to end.
+          </p>
         </li>
       </ol>
-      <details>
-        <summary>The exact rules</summary>
-        <ol className="how how--rules">
-          <li>
-            <h4>Join</h4>
-            <p>
-              Buyers pay a small premium for cover. Investors put in the money that would pay them. Both use the same
-              transaction, and your browser encrypts your side and amount before sending it. Nobody can join while the
-              price is already low, or out of date.
-            </p>
-          </li>
-          <li>
-            <h4>Check</h4>
-            <p>
-              A round needs at least 3 buyers and 3 investors, and enough time left for cover to run. If not, it is
-              cancelled and everyone gets back what they paid. If buyers ask for more cover than investors can pay, each
-              gets the same share of what they asked for, and the unused premium back.
-            </p>
-          </li>
-          <li>
-            <h4>Cover runs</h4>
-            <p>
-              The price is checked again and again. If it stays at or below the trigger for the full time, the round
-              pays out. That full time must pass before cover ends. A check above the trigger, or too long between two
-              checks, restarts the timer.
-            </p>
-          </li>
-          <li>
-            <h4>Collect</h4>
-            <p>
-              After a payout, buyers receive their cover and investors share what is left. Without one, investors get
-              their money back plus the premiums. Your money is locked until the round is finished or cancelled. If the
-              check never completes, anyone can cancel the round 7 days after cover was due to end.
-            </p>
-          </li>
-        </ol>
-      </details>
-    </section>
+    </details>
   );
 }
 
@@ -291,35 +247,38 @@ function Privacy() {
           </Window>
         </Envelope>
       </div>
-      <div className="notes">
-        <div>
-          <h3>How it works while sealed</h3>
-          <p>
-            The contract adds up the totals, checks that cover never exceeds the money behind it, and works out every
-            payout on the encrypted numbers. It never opens them, and no one, including us, can change it to let someone
-            in.
-          </p>
+      <details>
+        <summary>Who holds the key, and what can still be worked out</summary>
+        <div className="notes">
+          <div>
+            <h3>How it works while sealed</h3>
+            <p>
+              The contract adds up the totals, checks that cover never exceeds the money behind it, and works out every
+              payout on the encrypted numbers. It never opens them, and no one, including us, can change it to let
+              someone in.
+            </p>
+          </div>
+          <div>
+            <h3>Who holds the key</h3>
+            <p>
+              Zama’s network does, split between its operators. They open a value only for someone the contract allows,
+              and you prove that is you with a wallet signature. You are trusting that enough of them do not break this
+              rule together. Private balances are kept by Zama’s test token, which Zama can update.
+            </p>
+          </div>
+          <div>
+            <h3>What can still be worked out</h3>
+            <p>
+              If you invest, your own return shows quite exactly how the round’s premiums, or its payouts, compare with
+              all the money invested. When amounts are round numbers, that can be enough to estimate the totals. If your
+              cover is only partly filled, you learn the share every buyer got. Someone who controlled every other
+              wallet in a round could estimate your amount. In a demo round with one place left, that is us: the six
+              wallets already in it are ours, so we can work out the side, and nearly the amount, of a visitor who is
+              the only other one.
+            </p>
+          </div>
         </div>
-        <div>
-          <h3>Who holds the key</h3>
-          <p>
-            Zama’s network does, split between its operators. They open a value only for someone the contract allows,
-            and you prove that is you with a wallet signature. You are trusting that enough of them do not break this
-            rule together. Private balances are kept by Zama’s test token, which Zama can update.
-          </p>
-        </div>
-        <div>
-          <h3>What can still be worked out</h3>
-          <p>
-            If you invest, your own return shows quite exactly how the round’s premiums, or its payouts, compare with
-            all the money invested. When amounts are round numbers, that can be enough to estimate the totals. If your
-            cover is only partly filled, you learn the share every buyer got. Someone who controlled every other wallet
-            in a round could estimate your amount. In a demo round with one place left, that is us: the six wallets
-            already in it are ours, so we can work out the side, and nearly the amount, of a visitor who is the only
-            other one.
-          </p>
-        </div>
-      </div>
+      </details>
     </section>
   );
 }

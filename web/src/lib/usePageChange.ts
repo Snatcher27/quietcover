@@ -5,6 +5,8 @@ const NAME = 'QuietCover';
 const HOME = document.title;
 const TITLES: Record<string, string> = {
   '': HOME,
+  try: `Try the demo - ${NAME}`,
+  tour: `How it works - ${NAME}`,
   join: `Join a round - ${NAME}`,
   positions: `Your positions - ${NAME}`,
   public: `What the world sees - ${NAME}`,

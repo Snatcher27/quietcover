@@ -103,25 +103,18 @@ export const isVisitorRound = (round: Round) =>
 /** Joining may be paused in it: it goes on by itself, and getting ready takes a few minutes anyway. */
 const hasTimeToJoin = (round: Round, now: number) => takesJoins(round, now) && round.cutoff - now >= TO_JOIN;
 
-/** Where someone who comes alone can see a whole round: one to join, and one whose payout can be opened now. */
-export function visitorRounds(rounds: readonly Round[], now: number): { join?: Round; watch?: Round } {
-  const joinable = rounds.filter(
-    (round) => isVisitorRound(round) && hasTimeToJoin(round, now) && round.participants === round.maxParticipants - 1,
-  );
-  const watchable = rounds.filter((round) => {
-    const drop = dropOf(round, now);
-    return drop?.state === 'ready' || (drop?.state === 'low' && drop.canFinish);
-  });
-  return {
-    join: joinable.sort((a, b) => a.cutoff - b.cutoff)[0],
-    watch: watchable.sort((a, b) => b.expiry - a.expiry)[0],
-  };
-}
+/** The round where someone who comes alone can see everything: it has one place left, and closes the soonest. */
+export const visitorRound = (rounds: readonly Round[], now: number): Round | undefined =>
+  rounds
+    .filter(
+      (round) => isVisitorRound(round) && hasTimeToJoin(round, now) && round.participants === round.maxParticipants - 1,
+    )
+    .sort((a, b) => a.cutoff - b.cutoff)[0];
 
 /** Another round like `gone` that still takes joins, for someone who can no longer join that one. */
 export function otherRound(rounds: readonly Round[], gone: Round, now: number): Round | undefined {
   const others = rounds.filter(({ id }) => id !== gone.id);
-  if (isVisitorRound(gone)) return visitorRounds(others, now).join;
+  if (isVisitorRound(gone)) return visitorRound(others, now);
   return others
     .filter((round) => !isVisitorRound(round) && isDemo(round) === isDemo(gone) && hasTimeToJoin(round, now))
     .sort((a, b) => b.cutoff - a.cutoff)[0];

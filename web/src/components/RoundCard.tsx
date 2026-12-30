@@ -18,7 +18,7 @@ import {
   type Step,
 } from '../lib/roundStatus';
 import { shortAddress } from '../lib/wallet';
-import { DemoBadge, Envelope, Price, Sealed, Window } from './ui';
+import { DemoBadge, Price, Sealed } from './ui';
 
 function sourceName({ address, demo, droppedUntil }: PriceSource): string {
   if (droppedUntil !== undefined) return 'a demo price that anyone can lower';
@@ -29,7 +29,7 @@ function sourceName({ address, demo, droppedUntil }: PriceSource): string {
 const HEALTH = { fresh: 'Fresh.', stale: 'Out of date.', broken: 'Not usable.' };
 
 /** The latest price from one source, and whether it can be used. `needed`: the round is checking it. */
-export function SourcePrice({
+function SourcePrice({
   source,
   coin,
   needed,
@@ -131,26 +131,6 @@ function Steps({ round, now }: { round: Round; now: number }) {
   );
 }
 
-function Heading({ round, now }: { round: Round; now: number }) {
-  const status = statusOf(round, now);
-  const what = isDemo(round) ? `the demo ${round.coin} price` : round.coin;
-  const over = currentStep(round, now) === 'collect';
-  return (
-    <>
-      <p className="terms__status">
-        <span className={`status status--${status.tone}`}>{status.label}</span>
-        {isDemo(round) && <DemoBadge />}
-        <span>{status.detail}</span>
-      </p>
-      <h3 id={titleId(round)} tabIndex={-1}>
-        <span className="terms__id">Round {round.id}</span>
-        {over ? `Cover for ${what}` : `Pays out if ${what} stays`} at or below {formatPrice(round.triggerPrice8)} for{' '}
-        {formatDuration(round.lowFor)}
-      </h3>
-    </>
-  );
-}
-
 function Terms({ round }: { round: Round }) {
   const example = round.maxAmount < 1_000_000_000n ? round.maxAmount : 1_000_000_000n;
   return (
@@ -206,74 +186,80 @@ const SealedRows = () => (
   </dl>
 );
 
-const titleId = ({ id }: Round) => `round-${String(id)}`;
+/** The price that decides a round, in half a line. A finished round no longer depends on it. */
+function PriceNow({ round, now }: { round: Round; now: number }) {
+  const [source, ...others] = round.sources;
+  if (!source || others.length > 0) return null;
+  const price8 = sourceHealth(source) === 'broken' ? null : priceAt(source, now);
+  const from = source.address === ADDRESSES.chainlinkSource ? 'Chainlink' : isDemo(round) ? null : sourceName(source);
+  return (
+    <p className="line__price">
+      {price8 === null ? 'No price' : <Price price8={price8} demo={source.demo} />}
+      {from && <span>{from}</span>}
+    </p>
+  );
+}
 
 interface RoundCardProps {
   round: Round;
   now: number;
-  /** What the visitor can do. Always in view, also on a finished round. */
-  actions?: ReactNode;
-  /** For another round like one shown in full. */
-  short?: boolean;
+  /** The one thing to do here. */
+  action: ReactNode;
+  /** What else anyone can do for the round, with the details. */
+  children?: ReactNode;
 }
 
-/**
- * Everything public about a round, and what is sealed. A finished round is always short, with the rest behind
- * "Details", and without a price: the one there is now no longer concerns it.
- */
-export function RoundCard({ round, now, actions, short }: RoundCardProps) {
-  if (short || currentStep(round, now) === 'collect') {
-    return (
-      <Envelope tint={round.id} className="envelope--finished" role="article" aria-labelledby={titleId(round)}>
-        <Window className="terms">
-          <Heading round={round} now={now} />
-          {actions}
-          <details>
-            <summary>Details of round {round.id}</summary>
-            <div className="terms">
-              <Terms round={round} />
-              <Steps round={round} now={now} />
-              <Timer round={round} now={now} />
-              <SealedRows />
-            </div>
-          </details>
-        </Window>
-      </Envelope>
-    );
-  }
-
-  const over = currentStep(round, now) === 'settling';
+/** A round in short: what it is, how it stands, one thing to do. Everything else public about it is behind "Details". */
+export function RoundCard({ round, now, action, children }: RoundCardProps) {
+  const status = statusOf(round, now);
+  const over = currentStep(round, now) === 'collect';
+  const settling = currentStep(round, now) === 'settling';
+  const title = `round-${String(round.id)}`;
   return (
-    <Envelope tint={round.id} role="article" aria-labelledby={titleId(round)}>
-      <Window className="terms">
-        <Heading round={round} now={now} />
-        {!over && (
-          <p className="terms__late">
-            The full {formatDuration(round.lowFor)} must pass before cover ends. A drop that starts after{' '}
-            {formatTime(round.expiry - round.lowFor)} is too late to pay out.
-          </p>
-        )}
-        <Terms round={round} />
-        <Steps round={round} now={now} />
-        {actions}
-      </Window>
-
-      <div className="aside">
-        <Window className="prices">
-          {round.sources.map((source) => (
-            <SourcePrice
-              key={source.address}
-              source={source}
-              coin={round.coin}
-              now={now}
-              needed={round.phase === Phase.Active && now < round.expiry}
-            />
-          ))}
-          <p className="fine">{sourceNote(round)}</p>
-          <Timer round={round} now={now} />
-        </Window>
-        <SealedRows />
+    <article className="line" aria-labelledby={title}>
+      <div className="line__head">
+        <h3 id={title}>
+          Round {round.id}: {round.coin} at or below {formatPrice(round.triggerPrice8)} for{' '}
+          {formatDuration(round.lowFor)}
+        </h3>
+        <p className="line__status">
+          <span className={`status status--${status.tone}`}>{status.label}</span>
+          {over && isDemo(round) && <DemoBadge />}
+        </p>
+        {!over && <PriceNow round={round} now={now} />}
       </div>
-    </Envelope>
+      {action}
+      <details>
+        <summary>Details of round {round.id}</summary>
+        <div className="terms">
+          <p>{status.detail}</p>
+          {!over && !settling && (
+            <p>
+              The full {formatDuration(round.lowFor)} must pass before cover ends. A drop that starts after{' '}
+              {formatTime(round.expiry - round.lowFor)} is too late to pay out.
+            </p>
+          )}
+          {children}
+          <Terms round={round} />
+          <Steps round={round} now={now} />
+          {!over && (
+            <div className="prices">
+              {round.sources.map((source) => (
+                <SourcePrice
+                  key={source.address}
+                  source={source}
+                  coin={round.coin}
+                  now={now}
+                  needed={round.phase === Phase.Active && now < round.expiry}
+                />
+              ))}
+              <p className="fine">{sourceNote(round)}</p>
+            </div>
+          )}
+          <Timer round={round} now={now} />
+          <SealedRows />
+        </div>
+      </details>
+    </article>
   );
 }

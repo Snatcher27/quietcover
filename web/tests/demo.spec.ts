@@ -1,0 +1,599 @@
+// The guided demo and the tour, on a chain that runs on this computer. SHOTS=folder keeps a picture of every step.
+import { expect, test, type Page } from '@playwright/test';
+import { zeroHash, type Address, type Hex } from 'viem';
+
+import { quietCoverAbi } from '../src/lib/abi.ts';
+import { DROP_SECONDS, REST_SECONDS } from '../src/lib/feed.ts';
+import {
+  chain,
+  drop,
+  fillRound,
+  finishClosing,
+  joinAs,
+  newAccount,
+  openVisitorRound,
+  passTime,
+  send,
+} from './local/chain.ts';
+import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
+import { addWallet } from './local/wallet.ts';
+
+const NEW = { lowFor: 90, maxGap: 89 };
+const OLD = { lowFor: 120, maxGap: 100 };
+
+const main = (page: Page) => page.getByRole('main');
+const button = (page: Page, name: string | RegExp) => main(page).getByRole('button', { name, exact: true });
+const title = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
+const at = (page: Page, step: number) => expect(main(page).getByText(`Step ${String(step)} of 8`)).toBeVisible();
+const sent = (address: Address) => chain.getTransactionCount({ address });
+/** The page looks again every 15 seconds. */
+const SOON = { timeout: 20_000 };
+
+let shots = 0;
+async function shot(page: Page, name: string) {
+  const { SHOTS } = process.env;
+  if (!SHOTS) return;
+  await page.evaluate(() => {
+    scrollTo(0, 0);
+  });
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: `${SHOTS}/${String(++shots).padStart(2, '0')}-${name}.png` });
+}
+
+test.use({ viewport: { width: 390, height: 844 } });
+let fresh: Hex;
+test.beforeEach(async () => {
+  fresh = await chain.snapshot();
+});
+test.afterEach(async () => {
+  await chain.revert({ id: fresh });
+});
+
+/** A demo round with its last place free. */
+async function demoRound(terms = {}) {
+  const id = await openVisitorRound({ ...NEW, ...terms });
+  await fillRound(id);
+  return id;
+}
+
+/** Someone who has joined without the page, and how far the round has gone since. */
+async function joined(id: number, upTo: 'joined' | 'closing' | 'active') {
+  const account = await newAccount();
+  await joinAs(account, id, 'buy', 1_000n);
+  if (upTo !== 'joined') await send('closeJoining', id);
+  if (upTo === 'active') await finishClosing(id);
+  return account;
+}
+
+const observe = (id: number) => send('observe', id);
+
+for (const terms of [NEW, OLD]) {
+  test(`one empty wallet goes from the first page to its payout in exactly 8 transactions (${String(terms.lowFor)} s)`, async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const id = await demoRound(terms);
+    const account = await newAccount();
+    const wallet = await addWallet(page, account, { connected: false });
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Try it', exact: true }).click();
+
+    await expect(title(page, 'Try it with free test money')).toBeVisible();
+    await expect(main(page)).toContainText('You buy 1,000 of cover for 20.');
+    await shot(page, 'before-connect');
+    await button(page, 'Connect wallet').click();
+    await page.getByRole('button', { name: 'Test wallet' }).click();
+
+    await at(page, 1);
+    await expect(title(page, 'Get free test money')).toBeFocused();
+    await expect(main(page)).toContainText(/All 8 steps together cost at most 0\.\d+ tBNB in network fees\./);
+    await shot(page, 'step-1');
+    await button(page, 'Get test money').click();
+    await at(page, 2);
+    await expect(title(page, 'Allow the payment')).toBeFocused();
+    await shot(page, 'step-2');
+    await button(page, 'Allow for one hour').click();
+    await at(page, 3);
+    await expect(main(page)).toContainText('The six wallets already in this round are ours');
+    await shot(page, 'step-3');
+    await page.evaluate(() => {
+      Object.assign(window, { sealing: new Promise((resolve) => Object.assign(window, { finishSealing: resolve })) });
+    });
+    await button(page, 'Seal and join').click();
+    await expect(main(page)).toContainText('Sealing in your browser. Usually 5 to 15 seconds.');
+    await shot(page, 'step-3-sealing');
+    await page.evaluate(() => {
+      (window as unknown as { finishSealing: () => void }).finishSealing();
+    });
+    await at(page, 4);
+    await shot(page, 'step-4');
+    await button(page, 'Close joining').click();
+    await at(page, 5);
+    await shot(page, 'step-5');
+    await page.evaluate(() => {
+      Object.assign(window, { publicAnswer: new Promise((resolve) => Object.assign(window, { answer: resolve })) });
+    });
+    await button(page, 'Lower the price').click();
+    await expect(main(page)).toContainText('Waiting for Zama, about 20 seconds.');
+    await shot(page, 'step-5-waiting-for-zama');
+    await page.evaluate(() => {
+      (window as unknown as { answer: () => void }).answer();
+    });
+
+    await at(page, 6);
+    await expect(title(page, 'Check the price again')).toBeFocused();
+    await expect(main(page)).toContainText(/Next check in \d+ seconds/);
+    await expect(button(page, 'Check the price')).toHaveCount(0);
+    await shot(page, 'step-6-countdown');
+    await passTime(terms === NEW ? 52 : 62);
+    await expect(button(page, 'Check the price')).toBeVisible(SOON);
+    await expect(main(page)).toContainText(/Confirm within \d+ seconds, or the timer starts again\./);
+    await shot(page, 'step-6');
+    await button(page, 'Check the price').click();
+    await at(page, 7);
+    await expect(main(page)).toContainText(/Next check in \d+ seconds/);
+    await shot(page, 'step-7-countdown');
+    await passTime(terms === NEW ? 46 : 64);
+    await expect(button(page, 'Open the payout')).toBeVisible(SOON);
+    await shot(page, 'step-7');
+    await button(page, 'Open the payout').click();
+    await at(page, 8);
+    await shot(page, 'step-8');
+    await button(page, 'Collect').click();
+
+    await expect(title(page, 'See what you received')).toBeFocused();
+    expect(await sent(account)).toBe(8);
+    await shot(page, 'open-the-result');
+    await button(page, 'Open my result').click();
+    await expect(title(page, 'You paid 20. You received 1,000.')).toBeVisible();
+    await expect(page.getByRole('row', { name: /^Received/ })).toHaveText(/1,000Sealed$/);
+    await shot(page, 'result');
+    expect((await wallet.asked()).filter((one) => one === 'eth_sendTransaction')).toHaveLength(8);
+    await page.getByRole('link', { name: 'See what everyone else sees' }).click();
+    await expect(page).toHaveURL(new RegExp(`/public/${String(id)}$`));
+  });
+}
+
+test('a reload finds the same step again, at every step', async ({ page }) => {
+  test.setTimeout(150_000);
+  const id = await demoRound();
+  const account = await newAccount();
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  const again = async (step: number) => {
+    await at(page, step);
+    await page.reload();
+    await at(page, step);
+  };
+  await again(1);
+  await button(page, 'Get test money').click();
+  await again(2);
+  await button(page, 'Allow for one hour').click();
+  await again(3);
+  // Nobody but the owner can tell how much an earlier balance holds.
+  await expect(main(page)).toContainText('If that is less than 20, nothing is charged');
+  await button(page, 'Seal and join').click();
+  await again(4);
+  await button(page, 'Close joining').click();
+  await again(5);
+  await button(page, 'Lower the price').click();
+  await again(6);
+  await passTime(52);
+  await page.reload();
+  await button(page, 'Check the price').click();
+  await again(7);
+  await passTime(46);
+  await page.reload();
+  await button(page, 'Open the payout').click();
+  await again(8);
+  await button(page, 'Collect').click();
+  await expect(title(page, 'See what you received')).toBeVisible();
+  await page.reload();
+  await expect(title(page, 'See what you received')).toBeVisible();
+  expect(await sent(account)).toBe(8);
+  await page.goto(`/#/try/${String(id)}`);
+  await expect(title(page, 'See what you received')).toBeVisible();
+});
+
+test('a reload while a transaction waits never leads to sending it twice', async ({ page }) => {
+  await demoRound();
+  const account = await newAccount();
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  await at(page, 1);
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Get test money').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    await expect(button(page, 'Get test money')).toBeDisabled();
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await at(page, 2);
+  expect(await sent(account)).toBe(1);
+});
+
+test('when someone else takes the steps, the page goes on from wherever the round is', async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await demoRound();
+  const account = await joined(id, 'joined');
+  const before = await sent(account);
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  await at(page, 4);
+  await send('closeJoining', id);
+  await expect(main(page).getByText('Step 5 of 8')).toBeVisible(SOON);
+  await expect(main(page)).toContainText('Someone else has done step 4 for this round. You go on from here.');
+  await finishClosing(id);
+  await drop();
+  await observe(id);
+  await expect(main(page).getByText('Step 6 of 8')).toBeVisible(SOON);
+  await passTime(50);
+  await observe(id);
+  await expect(main(page).getByText('Step 7 of 8')).toBeVisible(SOON);
+  await passTime(46);
+  await observe(id);
+  // Triggered, and not settled yet.
+  await expect(button(page, 'Work out the amounts')).toBeVisible(SOON);
+  await send('settle', id);
+  await expect(main(page).getByText('Step 8 of 8')).toBeVisible(SOON);
+  await button(page, 'Collect').click();
+  await expect(title(page, 'See what you received')).toBeVisible();
+  expect((await sent(account)) - before).toBe(1);
+});
+
+test('someone a moment faster: nothing is sent, and a refusal by the helper is no failure', async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = await demoRound();
+  const account = await joined(id, 'joined');
+  const wallet = await addWallet(page, account);
+  await page.clock.install();
+  await page.goto('/#/try');
+  await at(page, 4);
+  await page.waitForLoadState('networkidle');
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await send('closeJoining', id);
+  await button(page, 'Close joining').click();
+  await page.clock.resume();
+  await expect(main(page)).toContainText('The round has moved on in the meantime, so nothing was sent');
+  await at(page, 5);
+  expect(await wallet.asked()).toEqual([]);
+
+  await finishClosing(id);
+  await drop();
+  await observe(id);
+  await passTime(50);
+  await observe(id);
+  await passTime(46);
+  await page.reload();
+  await expect(button(page, 'Open the payout')).toBeVisible();
+  // Both are under way, and the other one is mined first.
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Open the payout').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    const call = { address: DEPLOYMENT.quietCover, abi: quietCoverAbi, args: [BigInt(id)] } as const;
+    const fees = { maxPriorityFeePerGas: 10n ** 10n, maxFeePerGas: 10n ** 11n };
+    const [other] = await chain.getAddresses();
+    await chain.writeContract({ ...call, ...fees, functionName: 'observe', account: other!, gas: 300_000n });
+    await chain.writeContract({ ...call, ...fees, functionName: 'settle', account: other!, gas: 15_000_000n });
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await at(page, 8);
+  await expect(main(page)).toContainText('Someone else’s transaction did this step, so this one was not needed.');
+  await expect(main(page).getByRole('alert')).toHaveCount(0);
+});
+
+test('a check that is missed starts the timer again, and the page says so and leads on', async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await demoRound();
+  const account = await joined(id, 'closing');
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  await button(page, 'Lower the price').click();
+  await at(page, 6);
+  await passTime(95);
+  await expect(title(page, 'Start the timer again')).toBeVisible(SOON);
+  await at(page, 5);
+  await expect(main(page)).toContainText('The last check is too long ago, so the timer starts again from zero.');
+  await shot(page, 'missed-a-check');
+  await button(page, 'Check the price').click();
+  await at(page, 6);
+
+  // The next one is sent in time, but arrives too late.
+  await passTime(52);
+  await expect(button(page, 'Check the price')).toBeVisible(SOON);
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Check the price').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    await passTime(60);
+  } finally {
+    await chain.setAutomine(true);
+  }
+  await expect(main(page)).toContainText('so the timer has started again from zero.');
+  await at(page, 6);
+});
+
+test('a drop that ends too soon is waited out, and then the price can fall again', async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await demoRound();
+  const account = await joined(id, 'closing');
+  await drop();
+  await passTime(DROP_SECONDS - 100);
+  const wallet = await addWallet(page, account);
+  await page.goto('/#/try');
+  await at(page, 5);
+  await expect(main(page)).toContainText(/The price can fall again in 3 minutes \d+ seconds/);
+  await expect(main(page)).toContainText('Someone else has just lowered the demo price');
+  await expect(button(page, 'Lower the price')).toHaveCount(0);
+  await shot(page, 'waiting-for-the-next-drop');
+  await passTime(100 + REST_SECONDS);
+  await page.reload();
+  await expect(main(page)).toContainText(/The price can fall again in \d seconds?|This starts your cover/);
+  await button(page, 'Lower the price').click(SOON);
+  await at(page, 6);
+  expect((await wallet.asked()).length).toBe(1);
+
+  await passTime(DROP_SECONDS);
+  await page.reload();
+  await expect(title(page, 'The price is going back up')).toBeVisible();
+  await passTime(REST_SECONDS + 5);
+  await page.reload();
+  await expect(title(page, 'Let the price fall again')).toBeVisible();
+  await button(page, 'Lower the price').click();
+  await at(page, 6);
+});
+
+test('without time for a payout, the round is finished at its end, and the premium is spent', async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = await demoRound();
+  const account = await joined(id, 'active');
+  const wallet = await addWallet(page, account);
+  const [{ expiry }] = await chain.readContract({
+    address: DEPLOYMENT.quietCover,
+    abi: quietCoverAbi,
+    functionName: 'getRound',
+    args: [BigInt(id)],
+  });
+  await passTime(expiry - Number((await chain.getBlock()).timestamp) - 100);
+  // A signature that opens amounts is dated by the device, and Zama's network compares it with the chain.
+  await page.clock.setSystemTime(Number((await chain.getBlock()).timestamp) * 1_000);
+  await page.goto('/#/try');
+  await expect(title(page, 'No payout in this round')).toBeVisible();
+  await expect(main(page)).toContainText(/Cover ends in 1 minute/);
+  await passTime(200);
+  await page.reload();
+  await expect(title(page, 'Cover has ended')).toBeVisible();
+  await button(page, 'Work out the amounts').click();
+  await expect(main(page)).toContainText('The round ended without a payout.');
+  await button(page, 'Collect').click();
+  await button(page, 'Open my result').click();
+  await expect(title(page, 'You paid 20. You received 0.')).toBeVisible();
+  expect((await wallet.asked()).filter((one) => one === 'eth_sendTransaction')).toHaveLength(2);
+});
+
+test('when the last place goes to someone else, the page moves to the next round with the choice kept', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const first = await demoRound();
+  const second = await demoRound({ cutoffIn: 5.5 * 86_400 });
+  const account = await newAccount();
+  const wallet = await addWallet(page, account);
+  await page.goto(`/#/try/${String(first)}`);
+  await main(page).getByText('Change', { exact: true }).click();
+  await page.getByRole('radio', { name: 'Invest' }).check();
+  await page.getByLabel(/^How much to invest/).fill('250');
+  await button(page, 'Get test money').click();
+  await button(page, 'Allow for one hour').click();
+  await at(page, 3);
+  await joinAs(await newAccount(), first, 'invest', 10n);
+  await expect(page.getByRole('alert')).toContainText(
+    `Round ${String(first)} takes no more joins, so you go on with round ${String(second)}. Nothing was charged.`,
+    SOON,
+  );
+  await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`));
+  await expect(main(page)).toContainText('You invest 250.');
+  await shot(page, 'moved-to-the-next-round');
+  await button(page, 'Seal and join').click();
+  await at(page, 4);
+  expect(await wallet.asked()).toHaveLength(3);
+});
+
+test('without an open round, the page says so and offers the tour, before and after connecting', async ({ page }) => {
+  const id = await openVisitorRound(NEW);
+  // Not one of the wallets that fill the round.
+  await addWallet(page, (await chain.getAddresses())[15]!, { connected: false });
+  await page.goto('/#/try');
+  await expect(title(page, 'No demo round is open right now')).toBeVisible();
+  await expect(main(page).getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#/tour');
+  await shot(page, 'no-round-open');
+  await main(page).getByText('Have you begun the demo already?').click();
+  await button(page, 'Connect wallet').click();
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await expect(page.getByRole('button', { name: /^Your wallet/ })).toBeVisible();
+  await expect(title(page, 'No demo round is open right now')).toBeVisible();
+  await fillRound(id);
+  await expect(main(page).getByText('Step 1 of 8')).toBeVisible(SOON);
+});
+
+test('saying no in the wallet is no error, and the same step can be tried again', async ({ page }) => {
+  await demoRound();
+  const account = await newAccount();
+  const wallet = await addWallet(page, account);
+  await page.goto('/#/try');
+  await at(page, 1);
+  await wallet.refuse('eth_sendTransaction');
+  await button(page, 'Get test money').click();
+  await expect(main(page)).toContainText('You said no in your wallet, so nothing was sent.');
+  await expect(main(page).getByRole('alert')).toHaveCount(0);
+  await at(page, 1);
+  await wallet.refuse();
+  await button(page, 'Get test money').click();
+  await button(page, 'Allow for one hour').click();
+  await at(page, 3);
+  await wallet.refuse('eth_sendTransaction');
+  await button(page, 'Seal and join').click();
+  await expect(main(page)).toContainText('You said no in your wallet, so nothing was sent.');
+  await expect(main(page)).toContainText('You buy 1,000 of cover for 20.');
+  await wallet.refuse();
+  await button(page, 'Seal and join').click();
+  await at(page, 4);
+  await wallet.refuse('eth_sendTransaction');
+  await button(page, 'Close joining').click();
+  await expect(main(page)).toContainText('You said no in your wallet, so nothing was sent.');
+  await at(page, 4);
+});
+
+test('a wallet without tBNB is led to the bot, and goes on when the money arrives', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await demoRound();
+  const account = await newAccount();
+  const balance = await chain.getBalance({ address: account });
+  await chain.setBalance({ address: account, value: 0n });
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  await expect(title(page, 'Get a little tBNB')).toBeVisible();
+  await expect(main(page)).toContainText('@bnbchain_official_bot');
+  await expect(main(page)).toContainText(account);
+  await shot(page, 'before-tbnb');
+  await button(page, 'Copy my address').click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(account);
+  await expect(main(page).getByRole('link', { name: 'How to reach the bot' })).toHaveAttribute(
+    'href',
+    'https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/',
+  );
+  await chain.setBalance({ address: account, value: balance });
+  await expect(main(page).getByText('Step 1 of 8')).toBeVisible(SOON);
+});
+
+test('if the test money cannot be had in one go, the three direct steps take over', async ({ page }) => {
+  await demoRound();
+  const account = await newAccount();
+  await addWallet(page, account);
+  await chain.setCode({ address: DEPLOYMENT.demoHelper, bytecode: '0xfe' });
+  await page.goto('/#/try');
+  await button(page, 'Get test money').click();
+  await button(page, 'Get 10,000 test USDC').click();
+  await button(page, 'Allow 10,000').click();
+  await button(page, 'Make 10,000 private').click();
+  await at(page, 2);
+});
+
+test('while the price is low nobody can join: the page counts down, and goes on by itself', async ({ page }) => {
+  await demoRound();
+  const wallet = await addWallet(page, await newAccount());
+  await drop();
+  await page.goto('/#/try');
+  await button(page, 'Get test money').click();
+  await button(page, 'Allow for one hour').click();
+  await expect(title(page, 'Joining is paused')).toBeVisible();
+  await expect(main(page)).toContainText(/Joining opens again in \d+ minutes/);
+  await shot(page, 'step-3-paused');
+  await passTime(DROP_SECONDS + 5);
+  await expect(button(page, 'Seal and join')).toBeVisible(SOON);
+  expect(await wallet.asked()).toHaveLength(2);
+});
+
+test('nothing about the choice is kept or written, and another account never sees it', async ({ page }) => {
+  await demoRound();
+  const [first, second] = [await newAccount(), (await chain.getAddresses())[15]!];
+  const written: string[] = [];
+  page.on('console', (message) => written.push(message.text()));
+  const wallet = await addWallet(page, first);
+  await page.goto('/#/try');
+  await main(page).getByText('Change', { exact: true }).click();
+  await page.getByRole('radio', { name: 'Invest' }).check();
+  await page.getByLabel(/^How much to invest/).fill('4321.5');
+  await expect(main(page)).toContainText('You invest 4,321.5.');
+  await expect(main(page)).toContainText('You can lose money');
+  const kept = await page.evaluate(() =>
+    JSON.stringify([location.href, document.title, Object.entries(localStorage), Object.entries(sessionStorage)]),
+  );
+  for (const text of [kept, ...written]) expect(text).not.toMatch(/4,?321|\bbuy\b|\binvest\b/i);
+  await wallet.switchTo(second);
+  await expect(main(page)).toContainText('You buy 1,000 of cover for 20.');
+});
+
+test('someone who leaves half way finds the way back on the other pages', async ({ page }) => {
+  const id = await demoRound();
+  await addWallet(page, await joined(id, 'closing'));
+  const back = page.getByRole('link', { name: 'Continue the demo' });
+  for (const path of ['/#/', '/#/positions', '/#/public', `/#/join/${String(id)}`]) {
+    await page.goto(path);
+    await expect(back.first()).toHaveAttribute('href', `#/try/${String(id)}`);
+  }
+  await back.first().click();
+  await at(page, 5);
+});
+
+for (const width of [320, 390, 1280]) {
+  test(`at ${String(width)} px every page of the demo and the tour fits, and the button is in view`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await demoRound();
+    await addWallet(page, await newAccount());
+    const fits = async () => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    };
+    await page.goto('/#/try');
+    await expect(button(page, 'Get test money')).toBeInViewport({ ratio: 1 });
+    await fits();
+    await main(page).getByText('Change', { exact: true }).click();
+    await main(page).getByText('What happens here?').click();
+    await fits();
+    await page.goto('/#/tour');
+    for (let screen = 1; screen <= 5; screen++) {
+      const next = main(page).getByRole('link', { name: screen < 5 ? 'Next' : 'Try it yourself' });
+      await expect(next).toBeInViewport({ ratio: 1 });
+      await fits();
+      if (screen < 5) await next.click();
+    }
+  });
+}
+
+test('the tour goes on and back with the keyboard, and uses our recorded copy when the node is down', async ({
+  page,
+}) => {
+  await page.route(RPC_URLS[0], (route) => route.abort());
+  await page.goto('/#/tour');
+  await expect(title(page, 'Buying cover tells everyone what you fear')).toBeVisible();
+  const next = main(page).getByRole('link', { name: 'Next' });
+  for (const name of ['QuietCover seals it first', 'What the world sees instead']) {
+    await next.focus();
+    await page.keyboard.press('Enter');
+    await expect(title(page, name)).toBeVisible();
+    await expect(main(page)).toBeFocused();
+  }
+  await expect(main(page)).toContainText('Our copy: BNB testnet has not answered yet.');
+  await expect(main(page)).toContainText('0xb2b2b2b2');
+  await page.goBack();
+  await expect(title(page, 'QuietCover seals it first')).toBeVisible();
+  await page.goto('/#/tour/9');
+  await expect(page).toHaveURL(/tour$/);
+});
+
+test('the tour shows the references that the chain holds', async ({ page }) => {
+  // The example of this build is the first buyer of the fourth round.
+  for (let i = 0; i < 3; i++) await openVisitorRound(NEW);
+  const id = await demoRound();
+  expect(id).toBe(3);
+  const [who] = await chain.getAddresses();
+  const [, cover] = await chain.readContract({
+    address: DEPLOYMENT.quietCover,
+    abi: quietCoverAbi,
+    functionName: 'getPosition',
+    args: [BigInt(id), who!],
+  });
+  expect(cover).not.toBe(zeroHash);
+  await page.goto('/#/tour/3');
+  await expect(main(page)).toContainText('Read from BNB testnet just now.');
+  await expect(main(page)).toContainText(cover.slice(0, 10));
+});
