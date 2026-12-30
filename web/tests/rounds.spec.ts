@@ -395,9 +395,11 @@ test('an unexpected error leaves a page that explains and offers a way on', asyn
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Something went wrong on this page' })).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Nothing you own is affected');
-  await expect(page.getByRole('link', { name: 'Your positions' })).toBeVisible();
-  await page.getByRole('link', { name: 'Public view' }).click();
   await expect(page.getByRole('button', { name: 'Reload the page' })).toBeVisible();
+  // A page that formats no number still works.
+  await page.getByRole('link', { name: 'Your positions' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your positions' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('the first page offers two things, and is short at 390 px with eight rounds', async ({ page }) => {
