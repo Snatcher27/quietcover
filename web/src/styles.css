@@ -602,6 +602,10 @@ details .slip {
 .guide__act--pair .button--quiet {
   border-color: var(--line);
 }
+/* Only where a wallet is likely an app of its own. */
+.guide__phone {
+  display: none;
+}
 .guide__deadline {
   text-align: center;
 }
@@ -1691,5 +1695,8 @@ fieldset:disabled label {
 @media (max-width: 480px) {
   .hero__acts {
     display: grid;
+  }
+  .guide__phone {
+    display: block;
   }
 }

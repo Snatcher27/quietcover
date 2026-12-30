@@ -1,7 +1,9 @@
 import { useId, useRef } from 'react';
+import { Link } from 'react-router';
 import { useConnect, useConnection, useConnectors, useDisconnect } from 'wagmi';
 
 import { explorerUrl } from '../lib/config';
+import { useCopy } from '../lib/useCopy';
 import { shortAddress, walletProblem } from '../lib/wallet';
 import { Button } from './ui';
 
@@ -23,6 +25,7 @@ export function WalletButton() {
   const account = isConnected ? address : undefined;
   const { mutate: connect, isPending, error, reset } = useConnect();
   const { mutate: disconnect } = useDisconnect();
+  const { copied, copy } = useCopy();
   const close = () => dialog.current?.close();
 
   return (
@@ -83,10 +86,21 @@ export function WalletButton() {
             <h2 id={title}>No wallet found in this browser</h2>
             <p>
               To join a round you need a wallet extension, such as <a href="https://metamask.io/download/">MetaMask</a>{' '}
-              or <a href="https://rabby.io/">Rabby</a>. Install one, then reload this page. On a phone, open this page
-              inside your wallet app.
+              or <a href="https://rabby.io/">Rabby</a>. Install one, then reload this page.
             </p>
-            <p>You can read the rounds without one.</p>
+            <p>On a phone, copy this page’s address and open it in the browser inside your wallet app.</p>
+            <Button onClick={() => void copy(location.href)}>Copy this page’s address</Button>
+            <p role="status">
+              {copied === 'yes' && 'Copied. Now paste it in your wallet app’s browser.'}
+              {copied === 'failed' && 'Copying did not work here. Copy it from the address bar.'}
+            </p>
+            <p>
+              Without a wallet you can{' '}
+              <Link to="/tour" onClick={close}>
+                see how it works
+              </Link>
+              .
+            </p>
           </>
         )}
         {/* Kept on the page so that its text is announced when it appears. */}

@@ -77,10 +77,7 @@ test('one wallet goes from a round’s own page to a payout, also without the de
   await expect(main(page)).toContainText(
     'Every place is taken now, so you can start cover yourself, and go on to a payout.',
   );
-  await expect(page.getByRole('link', { name: 'Continue the demo' }).first()).toHaveAttribute(
-    'href',
-    `#/try/${String(id)}`,
-  );
+  await expect(page.getByRole('link', { name: 'Continue the demo' })).toHaveAttribute('href', `#/try/${String(id)}`);
   await main(page).getByRole('link', { name: 'Your positions' }).click();
 
   await expect(card(page, id)).toContainText('You are in the round, and every place is taken.');

@@ -307,11 +307,17 @@ test('once cover is over, the next step is marked and no drop is called too late
   await expect(round(page, 1).getByText('Next', { exact: true })).toHaveCount(0);
 });
 
-test('without a wallet installed, connecting explains what to do', async ({ page }) => {
+test('without a wallet installed, connecting explains what to do', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await mock(page, chain());
   await page.goto('/');
   await page.getByRole('button', { name: 'Connect wallet' }).click();
-  await expect(page.getByRole('dialog', { name: 'No wallet found in this browser' })).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'No wallet found in this browser' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Copy this page’s address' }).click();
+  await expect(dialog).toContainText('Copied.');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
+  await expect(dialog.getByRole('link', { name: 'see how it works' })).toHaveAttribute('href', '#/tour');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Connect wallet' })).toBeFocused();

@@ -48,10 +48,9 @@ const round = (part: Partial<Round> = {}, droppedUntil = 0): Round => ({
 });
 
 test('before joining, a step that is done already is skipped', () => {
-  expect(beforeJoining({ balance: null, hasOperator: false }).number).toBe(1);
-  expect(beforeJoining({ balance: null, hasOperator: true }).number).toBe(1);
-  expect(beforeJoining({ balance: '0x01', hasOperator: false }).number).toBe(2);
-  expect(beforeJoining({ balance: '0x01', hasOperator: true }).number).toBe(3);
+  for (const hasOperator of [false, true]) expect(beforeJoining({ hasOperator }, false).number).toBe(1);
+  expect(beforeJoining({ hasOperator: false }, true).number).toBe(2);
+  expect(beforeJoining({ hasOperator: true }, true).number).toBe(3);
   expect(DEMO_KINDS).toHaveLength(8);
 });
 
@@ -92,17 +91,18 @@ for (const terms of TERMS) {
   });
 }
 
-test('a check that could open the payout by the time it arrives has the gas to settle', () => {
+test('a check after which others could open the payout has the gas to settle', () => {
   const kindAt = (now: number) =>
     afterJoining(round({ lowFor: 120, maxGap: 100, lowSince: T, lastReading: T }, until), now).advance?.kind;
-  expect(kindAt(T + 59)).toBe('check');
-  expect(kindAt(T + 60)).toBe('payout');
+  for (const now of [T, T + 59, T + 99, T + 200]) expect(kindAt(now)).toBe('payout');
+  // Only the first one is sure to start the timer, and no more.
+  expect(afterJoining(round({}, until), T).advance?.kind).toBe('check');
 });
 
 test('checks that came too far apart lead back to a first one', () => {
   const late = round({ lowSince: T, lastReading: T }, until);
   expect(afterJoining(late, T + 89).number).toBe(6);
-  expect(afterJoining(late, T + 90)).toEqual({ number: 5, advance: { kind: 'check', dropPrice: true } });
+  expect(afterJoining(late, T + 90)).toEqual({ number: 5, advance: { kind: 'payout', dropPrice: true } });
   expect([hasLapsed(late, T + 89), hasLapsed(late, T + 90)]).toEqual([false, true]);
   expect(hasLapsed(round(), T + 90)).toBe(false);
 });

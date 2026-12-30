@@ -6,6 +6,7 @@ import { NetworkNotice } from './components/NetworkNotice';
 import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
 import { ADDRESSES, DEMO_HELPER, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
+import { canCloseEarly } from './lib/roundStatus';
 import { usePageChange } from './lib/usePageChange';
 import { useUnfinishedDemo } from './lib/useUnfinishedDemo';
 import { Rounds } from './pages/Rounds';
@@ -67,11 +68,13 @@ const GUIDES = ['try', 'tour'];
 /** The way back, for someone who left the demo half way. */
 function ContinueDemo() {
   const round = useUnfinishedDemo();
-  if (round === undefined) return null;
+  const { pathname } = useLocation();
+  // Right after joining, the page of the round itself says the same.
+  if (!round || (canCloseEarly(round) && pathname === `/join/${String(round.id)}`)) return null;
   return (
     <div className="page continue">
       <p>You are in the middle of the demo.</p>
-      <Link className="button" to={`/try/${String(round)}`}>
+      <Link className="button" to={`/try/${String(round.id)}`}>
         Continue the demo
       </Link>
     </div>

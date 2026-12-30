@@ -138,7 +138,7 @@ function screensFor(
             <li key={seconds}>
               <strong>{formatPrice(dropped8)}</strong>
               <span>
-                {i === 0 ? 'First check' : `${String(seconds)} seconds later`}
+                {i === 0 ? 'First check' : `${String(seconds)} seconds after the first`}
                 {i === checks.length - 1 && ': payout'}
               </span>
             </li>

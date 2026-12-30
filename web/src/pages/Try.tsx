@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import { useConnection } from 'wagmi';
 
 import { ChoiceFields, Outcomes, SIDE_NAME } from '../components/Choice';
@@ -26,7 +26,16 @@ import {
   explorerUrl,
 } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
-import { afterJoining, beforeJoining, DEMO_KINDS, hasLapsed, pickDemo, type Demo, type DemoStep } from '../lib/demo';
+import {
+  afterJoining,
+  beforeJoining,
+  DEMO_COSTS,
+  DEMO_KINDS,
+  hasLapsed,
+  pickDemo,
+  type Demo,
+  type DemoStep,
+} from '../lib/demo';
 import { visitorRound } from '../lib/drop';
 import { DROP_SECONDS, DROPPED_PRICE } from '../lib/feed';
 import { formatAmount, formatDuration, formatPrice, formatTbnb, formatTime, timeLeft } from '../lib/format';
@@ -37,9 +46,11 @@ import { isTooLate, joinPause, MIN_PER_SIDE, Phase, statusOf, type Round } from 
 import { tokenAbi } from '../lib/tokenAbi';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
 import { useChoice } from '../lib/useChoice';
+import { useCopy } from '../lib/useCopy';
 import { useDemoAct } from '../lib/useDemoAct';
 import { useFocusKeeper } from '../lib/useFocusWhen';
 import { STAGE_TEXT, useJoin } from '../lib/useJoin';
+import { useKnownMoney } from '../lib/useKnownMoney';
 import { useOpen } from '../lib/useOpen';
 import { feesFor, useWalletState, type WalletState } from '../lib/walletState';
 
@@ -105,14 +116,14 @@ function Stranger({ snapshot, ...props }: ChoiceProps & { snapshot: Snapshot }) 
       <div className="guide__act">
         <WalletButton />
       </div>
+      <p className="guide__phone">On a phone, this page must be open in your wallet app’s own browser.</p>
       <Fold>
         <p>
-          You need a browser wallet, such as MetaMask. On a phone, open this page inside your wallet app. Connecting
-          shows your address to this site and moves no money.
+          You need a browser wallet, such as MetaMask. Connecting shows your address to this site and moves no money.
         </p>
         <p>
           The demo is {STEPS} steps, and your wallet asks you to confirm each one. The network fees are paid in tBNB,
-          which is free: about {formatTbnb(feesFor(DEMO_KINDS, GAS_PRICE), 'up')} for all of them.
+          which is free: about {formatTbnb(feesFor(DEMO_COSTS, GAS_PRICE), 'up')} for all of them.
         </p>
         <p>
           <Link to="/tour">See how it works first, without a wallet</Link>
@@ -165,7 +176,16 @@ function Fold({ title = 'What happens here?', children }: { title?: string; chil
 }
 
 /** What the visitor will join with, in one line. It is chosen already, and can be changed. */
-function ChoiceLine({ round, choice, setChoice }: ChoiceProps & { round: Round }) {
+function ChoiceLine({
+  round,
+  choice,
+  setChoice,
+  onChange,
+}: ChoiceProps & {
+  round: Round;
+  /** Leads back to where it can be changed, if that is not here. */
+  onChange?: () => void;
+}) {
   const made = madeChoice(choice, round);
   const amount = made && formatAmount(made.amount);
   return (
@@ -188,13 +208,22 @@ function ChoiceLine({ round, choice, setChoice }: ChoiceProps & { round: Round }
           {amountProblem(choice.amount, round)}
         </p>
       )}
-      <details>
-        <summary>Change</summary>
-        <div className="choice">
-          <ChoiceFields {...{ round, choice, setChoice }} legend={<span className="hidden">What you join with</span>} />
-          <Outcomes round={round} choice={choice} />
-        </div>
-      </details>
+      {onChange ? (
+        <button type="button" className="link" onClick={onChange}>
+          Change
+        </button>
+      ) : (
+        <details>
+          <summary>Change</summary>
+          <div className="choice">
+            <ChoiceFields
+              {...{ round, choice, setChoice }}
+              legend={<span className="hidden">What you join with</span>}
+            />
+            <Outcomes round={round} choice={choice} />
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -223,6 +252,8 @@ function OfAccount({ account, snapshot, ...props }: ChoiceProps & { account: Add
   // Which round was on offer before, to say so if it went to someone else.
   const [seen, setSeen] = useState<{ id: number; joined: boolean } | null>(null);
   const [gone, setGone] = useState<number | null>(null);
+  // The private balance of which its owner has said that it is enough for the choice.
+  const [said, setSaid] = useState<Hex | null>(null);
   const joined = demo?.position !== undefined;
   if (current !== undefined && (seen?.id !== current || seen.joined !== joined)) {
     setSeen({ id: current, joined });
@@ -238,7 +269,12 @@ function OfAccount({ account, snapshot, ...props }: ChoiceProps & { account: Add
   if (!demo) return <NoRound />;
   const others = snapshot.rounds.filter((round) => round.id !== demo.round.id);
   return (
-    <OneRound key={demo.round.id} {...{ account, tx, now, demo, gone }} next={visitorRound(others, now)} {...props} />
+    <OneRound
+      key={demo.round.id}
+      {...{ account, tx, now, demo, gone, said, setSaid }}
+      next={visitorRound(others, now)}
+      {...props}
+    />
   );
 }
 
@@ -271,6 +307,8 @@ interface OneRoundProps extends ChoiceProps {
   demo: Demo;
   /** The round that was on offer until someone else took its last place. */
   gone: number | null;
+  said: Hex | null;
+  setSaid: (balance: Hex | null) => void;
   /** Another round to do it again with. */
   next: Round | undefined;
 }
@@ -297,6 +335,8 @@ function Step({
   round,
   position,
   gone,
+  said,
+  setSaid,
   choice,
   setChoice,
 }: Omit<OneRoundProps, 'demo' | 'next'> & Demo) {
@@ -306,22 +346,32 @@ function Step({
   const { stage, problem, join } = useJoin(account, round, tx);
   const { working, note, act } = useDemoAct(round.id, tx);
 
-  const step = position ? afterJoining(round, now) : wallet && beforeJoining(wallet);
+  // Making the test money in one go may fail, for example if the token behind it changes. Then in three steps. An error
+  // that says little may have been the wallet's own, so after a first one the single button is offered again.
+  const [trouble, setTrouble] = useState<{ last: object | null; count: number }>({ last: null, count: 0 });
+  const failure = tx.ended?.how === 'reverted' ? tx.ended : tx.failed?.refused === false ? tx.failed : null;
+  if (failure && failure !== trouble.last && tx.subject?.kind === 'money') {
+    setTrouble({ last: failure, count: trouble.count + (failure === tx.ended ? 2 : 1) });
+  }
+  const direct = trouble.count >= 2;
+
+  // From the last of the three, too: here they make the same amount.
+  const isKnown = useKnownMoney(account, tx, query.state?.balance, direct ? ['money', 'wrap'] : ['money']);
+  const hasMoney = wallet !== undefined && wallet.balance !== null;
+  const hasSaid = !isKnown && hasMoney && wallet.balance === said;
+  // Whether the join was sent with enough money for sure. Otherwise it may have been in vain, and nobody can tell.
+  const [isPaid, setPaid] = useState(false);
+
+  const step = position ? afterJoining(round, now) : wallet && beforeJoining(wallet, isKnown || hasSaid);
   const number = step?.number ?? 0;
   const pause = number === 3 && !stage ? joinPause(round, now) : null;
   const isSending = tx.asking !== null || tx.pending !== null;
   const busy = isSending || stage !== null || working !== null || wallet?.busy === true;
   // Up to joining, for the whole way: nobody should get stuck in the middle.
   const fees =
-    !wallet || !step ? 0n : feesFor(number <= 3 ? DEMO_KINDS.slice(number - 1) : [kindOf(step)], wallet.gasPrice);
+    !wallet || !step ? 0n : feesFor(number <= 3 ? DEMO_COSTS.slice(number - 1) : [kindOf(step)], wallet.gasPrice);
   const isShort = wallet !== undefined && !busy && wallet.tbnb < fees;
   const news = useNews(step, round, tx);
-
-  // Making the test money in one go may fail, for example if the token behind it changes. Then in three steps.
-  const [direct, setDirect] = useState(false);
-  if (!direct && tx.subject?.kind === 'money' && (tx.ended?.how === 'reverted' || tx.failed?.refused === false)) {
-    setDirect(true);
-  }
 
   useFocusKeeper(heading, `${String(number)} ${String(isShort)} ${String(step?.wait !== undefined || pause !== null)}`);
   useEffect(() => {
@@ -331,12 +381,11 @@ function Step({
   if (!step || !wallet) return <Reading query={query} />;
   if (isShort) return <GetFees {...{ account, wallet, fees, heading }} />;
 
-  const words = wordsFor(step, round, now);
+  const words = wordsFor(step, round, now, { hasMoney, isPaid });
   const isUndone = !isSending && tx.ended?.how === 'success' && hasLapsed(round, now);
   const made = madeChoice(choice, round);
   const isFallback = number === 1 && direct;
-  // Known only in this visit. Otherwise nobody but the owner can tell how much there is.
-  const hasEnough = tx.subject?.kind === 'money' || tx.subject?.kind === 'operator';
+  const cost = made && formatAmount(costOf(made.side, made.amount, round.rateBps));
   const press = () => {
     if (number === 1 && DEMO_HELPER) {
       // The same for every choice, and enough for any.
@@ -346,7 +395,9 @@ function Step({
       const args = [ADDRESSES.quietCover, now + 3_600];
       void tx.send('operator', { address: ADDRESSES.token, abi: tokenAbi, functionName: 'setOperator', args });
     } else if (number === 3) {
-      if (made) void join(made.side, made.amount);
+      if (!made) return;
+      setPaid(isKnown);
+      void join(made.side, made.amount);
     } else {
       void act(number);
     }
@@ -373,13 +424,23 @@ function Step({
           {stage ? (
             <Sealing stage={stage} choice={choice} round={round} />
           ) : (
-            <ChoiceLine {...{ round, choice, setChoice }} />
+            <ChoiceLine
+              {...{ round, choice, setChoice }}
+              // What was said held for this choice only.
+              onChange={
+                hasSaid
+                  ? () => {
+                      setSaid(null);
+                    }
+                  : undefined
+              }
+            />
           )}
           <p>{OURS}</p>
         </>
       )}
       {isFallback ? (
-        <GetTestMoney wallet={wallet} tx={tx} />
+        <GetTestMoney wallet={wallet} tx={tx} largest />
       ) : wait ? (
         <Countdown title={wait.title} seconds={wait.until === null ? null : wait.until - now} />
       ) : (
@@ -387,7 +448,7 @@ function Step({
           <Button key={number} busy={busy || (number === 3 && !made)} onClick={press}>
             {words.button}
           </Button>
-          {step.deadline && !isSending && (
+          {step.deadline && tx.pending === null && (
             <p className="guide__deadline">
               Confirm within <strong>{timeLeft(step.deadline.at - now)}</strong>, or{' '}
               {step.deadline.canRestart ? 'the timer starts again.' : 'the price is back up before the payout opens.'}
@@ -418,34 +479,33 @@ function Step({
           <TransactionStatus tx={tx} fate={tx.ended?.overtaken ? 'done' : 'due'} />
         )}
       </div>
+      {number === 1 && !busy && hasMoney && cost && (
+        <p>
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setSaid(wallet.balance);
+            }}
+          >
+            I have at least {cost}, go on
+          </button>
+        </p>
+      )}
       {number === 1 && !busy && !isFallback && (
         <p className="fine">
           All {STEPS} steps together cost at most {formatTbnb(fees, 'up')} tBNB in network fees. You have{' '}
           {formatTbnb(wallet.tbnb, 'down')}.
         </p>
       )}
-      {number === 3 && !hasEnough && made && !stage && (
+      {number === 3 && hasSaid && cost && !stage && (
         <p className="fine">
-          This wallet had private test money already. If that is less than{' '}
-          {formatAmount(costOf(made.side, made.amount, round.rateBps))}, nothing is charged, you are not in the round,
-          and this wallet cannot join it again. You can get more below.
+          You said that you have at least {cost}. With less, nothing is charged, you are not in the round, and this
+          wallet cannot join it again.
         </p>
       )}
       <Fold>
         {words.more}
-        {number === 3 && (
-          <Button
-            quiet
-            busy={busy}
-            onClick={() => {
-              if (!DEMO_HELPER) return;
-              const args = [round.maxAmount];
-              void tx.send('money', { address: DEMO_HELPER, abi: demoHelperAbi, functionName: 'testMoney', args });
-            }}
-          >
-            Get {formatAmount(round.maxAmount)} more test money
-          </Button>
-        )}
         <p className="fine">
           This is round {round.id}. <Link to={`/public/${String(round.id)}`}>See its public record</Link>
         </p>
@@ -528,7 +588,15 @@ interface Words {
   more: ReactNode;
 }
 
-function wordsFor({ number, wait }: DemoStep, round: Round, now: number): Words {
+interface Known {
+  /** There is a private balance, of whatever size. */
+  hasMoney: boolean;
+  /** The join was sent with enough money for sure. */
+  isPaid: boolean;
+}
+
+function wordsFor(step: DemoStep, round: Round, now: number, { hasMoney, isPaid }: Known): Words {
+  const { number, wait } = step;
   const low = formatDuration(round.lowFor);
   const gap = formatDuration(round.maxGap);
   const price = formatPrice(DROPPED_PRICE);
@@ -543,7 +611,9 @@ function wordsFor({ number, wait }: DemoStep, round: Round, now: number): Words 
     case 1:
       return {
         title: 'Get free test money',
-        text: 'It is private: only you can open your balance.',
+        text: hasMoney
+          ? 'You have some, but how much is sealed, also to this page. More is free.'
+          : 'Your balance is stored encrypted.',
         button: 'Get test money',
         more: (
           <>
@@ -594,27 +664,44 @@ function wordsFor({ number, wait }: DemoStep, round: Round, now: number): Words 
           </>
         ),
       };
-    case 4:
+    case 4: {
+      const doubt = !isPaid && (
+        <p>
+          This page cannot tell whether this wallet had enough to pay. If it had too little, it paid nothing and is not
+          in the round. <Link to={`/join/${String(round.id)}`}>Open your position</Link> to find out.
+        </p>
+      );
       return wait
         ? {
-            title: 'You are in the round',
+            title: isPaid ? 'You are in the round' : 'Your join has arrived',
             text: 'It goes on once every place is taken, or when the time to join ends.',
             button: '',
-            more: <p>{round.maxParticipants - round.participants} places are still free.</p>,
+            more: (
+              <>
+                {doubt}
+                <p>{round.maxParticipants - round.participants} places are still free.</p>
+              </>
+            ),
           }
         : {
             title: 'Close joining',
-            text: 'You are in. Every place is taken, so nobody has to wait.',
+            text: isPaid
+              ? 'You are in. Every place is taken, so nobody has to wait.'
+              : 'Your join has arrived, and counts if this wallet had enough to pay. Every place is taken now.',
             button: 'Close joining',
             more: (
-              <p>
-                Closing lets the contract check, while everything stays sealed, whether at least {MIN_PER_SIDE} buyers
-                and {MIN_PER_SIDE} investors have paid. It also shares out the cover. Anyone can do this step.
-              </p>
+              <>
+                {doubt}
+                <p>
+                  Closing lets the contract check, while everything stays sealed, whether at least {MIN_PER_SIDE} buyers
+                  and {MIN_PER_SIDE} investors have paid. It also shares out the cover. Anyone can do this step.
+                </p>
+              </>
             ),
           };
+    }
     case 5:
-      return { ...wordsForDrop(wait?.why, round, now), more: <DropMore round={round} timer={timer} /> };
+      return { ...wordsForDrop(step, round, now), more: <DropMore step={step} round={round} timer={timer} /> };
     case 6:
       return {
         title: 'Check the price again',
@@ -670,7 +757,8 @@ function wordsFor({ number, wait }: DemoStep, round: Round, now: number): Words 
   }
 }
 
-function wordsForDrop(why: string | undefined, round: Round, now: number): Omit<Words, 'more'> {
+function wordsForDrop({ wait, advance }: DemoStep, round: Round, now: number): Omit<Words, 'more'> {
+  const why = wait?.why;
   const price = formatPrice(DROPPED_PRICE);
   if (why === 'late') {
     return {
@@ -684,6 +772,13 @@ function wordsForDrop(why: string | undefined, round: Round, now: number): Omit<
       title: 'Finish the round',
       text: 'Too little time is left for cover to run, so it will be cancelled and everyone gets back what they paid.',
       button: 'Finish the round',
+    };
+  }
+  if (advance?.dropPrice === false) {
+    return {
+      title: 'Start cover',
+      text: `Too little time is left for a payout. Cover runs until ${formatTime(round.expiry)}, and then you can finish the round and collect.`,
+      button: 'Start cover',
     };
   }
   const isAgain = round.phase === Phase.Active && round.lastReading !== 0;
@@ -716,7 +811,7 @@ function wordsForDrop(why: string | undefined, round: Round, now: number): Omit<
   };
 }
 
-const DropMore = ({ round, timer }: { round: Round; timer: ReactNode }) => (
+const DropMore = ({ step, round, timer }: { step: DemoStep; round: Round; timer: ReactNode }) => (
   <>
     {round.phase === Phase.Closing && (
       <p>
@@ -725,12 +820,18 @@ const DropMore = ({ round, timer }: { round: Round; timer: ReactNode }) => (
         take back what they paid.
       </p>
     )}
-    <p>
-      The demo price then falls for {formatDuration(DROP_SECONDS)} and goes back up by itself. It is not the real USDT
-      price. It is one price for all demo rounds that use it, so it falls for all of them, and nobody can join one while
-      it is low.
-    </p>
-    {timer}
+    {step.advance?.dropPrice === false || step.wait?.why === 'late' ? (
+      <p>Without a payout, the premium for the cover that a buyer got is spent.</p>
+    ) : (
+      <>
+        <p>
+          The demo price then falls for {formatDuration(DROP_SECONDS)} and goes back up by itself. It is not the real
+          USDT price. It is one price for all demo rounds that use it, so it falls for all of them, and nobody can join
+          one while it is low.
+        </p>
+        {timer}
+      </>
+    )}
   </>
 );
 
@@ -743,15 +844,7 @@ interface GetFeesProps {
 
 /** The wallet cannot pay the network fees: first the address to send, then where to. */
 function GetFees({ account, wallet, fees, heading }: GetFeesProps) {
-  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(account);
-      setCopied('yes');
-    } catch {
-      setCopied('failed');
-    }
-  };
+  const { copied, copy } = useCopy();
   return (
     <Guide {...BEFORE} heading={heading} title="Get a little tBNB">
       <p className="guide__lead">
@@ -764,7 +857,7 @@ function GetFees({ account, wallet, fees, heading }: GetFeesProps) {
             How to reach the bot
           </a>
         ) : (
-          <Button onClick={() => void copy()}>Copy my address</Button>
+          <Button onClick={() => void copy(account)}>Copy my address</Button>
         )}
       </div>
       <div role="status" className="progress-note">

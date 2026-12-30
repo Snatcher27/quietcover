@@ -19,9 +19,20 @@ export const MONEY_STEPS = ['mint', 'approve', 'wrap'] as const satisfies readon
  * Free test USDC, made private. What is done and what comes next is read from the wallet's own state,
  * so this carries on after a reload or a refusal.
  */
-export function GetTestMoney({ wallet, tx }: { wallet: WalletState; tx: Transactions }) {
+export function GetTestMoney({
+  wallet,
+  tx,
+  largest = false,
+}: {
+  wallet: WalletState;
+  tx: Transactions;
+  /** The largest size, without a choice. */
+  largest?: boolean;
+}) {
   const { account, ordinary, allowance } = wallet;
-  const [size, setSize] = useState<bigint>(() => SIZES.findLast((one) => ordinary >= one) ?? DEFAULT_SIZE);
+  const [size, setSize] = useState<bigint>(
+    () => (largest ? undefined : SIZES.findLast((one) => ordinary >= one)) ?? DEFAULT_SIZE,
+  );
   const next = ordinary < size ? 'mint' : allowance < size ? 'approve' : 'wrap';
   const amount = formatAmount(size);
   const working = tx.asking !== null || tx.pending !== null;
@@ -46,25 +57,29 @@ export function GetTestMoney({ wallet, tx }: { wallet: WalletState; tx: Transact
 
   return (
     <div className="money">
-      <fieldset className="sizes" disabled={working}>
-        <legend>How much test money?</legend>
-        {SIZES.map((one) => (
-          <label key={one}>
-            <input
-              type="radio"
-              name="size"
-              checked={one === size}
-              onChange={() => {
-                setSize(one);
-              }}
-            />
-            <span>{formatAmount(one)}</span>
-          </label>
-        ))}
-      </fieldset>
-      <p className="fine">
-        These amounts are public. The amount you join with is not. Take more than you need: it gives less away.
-      </p>
+      {!largest && (
+        <>
+          <fieldset className="sizes" disabled={working}>
+            <legend>How much test money?</legend>
+            {SIZES.map((one) => (
+              <label key={one}>
+                <input
+                  type="radio"
+                  name="size"
+                  checked={one === size}
+                  onChange={() => {
+                    setSize(one);
+                  }}
+                />
+                <span>{formatAmount(one)}</span>
+              </label>
+            ))}
+          </fieldset>
+          <p className="fine">
+            These amounts are public. The amount you join with is not. Take more than you need: it gives less away.
+          </p>
+        </>
+      )}
       <ol className="todo">
         {MONEY_STEPS.map((kind, i) => {
           const done = i < MONEY_STEPS.indexOf(next);

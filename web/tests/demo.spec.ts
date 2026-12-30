@@ -11,8 +11,10 @@ import {
   finishClosing,
   joinAs,
   newAccount,
+  openRound,
   openVisitorRound,
   passTime,
+  prepare,
   send,
 } from './local/chain.ts';
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
@@ -106,6 +108,7 @@ for (const terms of [NEW, OLD]) {
       (window as unknown as { finishSealing: () => void }).finishSealing();
     });
     await at(page, 4);
+    await expect(main(page)).toContainText('You are in. Every place is taken');
     await shot(page, 'step-4');
     await button(page, 'Close joining').click();
     await at(page, 5);
@@ -170,8 +173,6 @@ test('a reload finds the same step again, at every step', async ({ page }) => {
   await again(2);
   await button(page, 'Allow for one hour').click();
   await again(3);
-  // Nobody but the owner can tell how much an earlier balance holds.
-  await expect(main(page)).toContainText('If that is less than 20, nothing is charged');
   await button(page, 'Seal and join').click();
   await again(4);
   await button(page, 'Close joining').click();
@@ -311,6 +312,9 @@ test('a check that is missed starts the timer again, and the page says so and le
   await chain.setAutomine(false);
   try {
     await button(page, 'Check the price').click();
+    // The time left stays in sight while the wallet asks.
+    await expect(page.getByText('Confirm in your wallet.')).toBeVisible();
+    await expect(main(page)).toContainText(/Confirm within \d+ seconds/);
     await expect(page.getByText('Waiting for the network.')).toBeVisible();
     await passTime(60);
   } finally {
@@ -406,6 +410,107 @@ test('when the last place goes to someone else, the page moves to the next round
   expect(await wallet.asked()).toHaveLength(3);
 });
 
+test('money that may be too little is not passed over: more is offered, or its owner says that it is enough', async ({
+  page,
+}) => {
+  await demoRound();
+  const account = await newAccount();
+  await prepare(account, 5n, false);
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  await at(page, 1);
+  await expect(main(page)).toContainText('You have some, but how much is sealed, also to this page.');
+  await shot(page, 'step-1-with-money');
+  // The word is given for one choice. Another one asks again.
+  await button(page, 'I have at least 20, go on').click();
+  await button(page, 'Allow for one hour').click();
+  await at(page, 3);
+  await expect(main(page)).toContainText('You said that you have at least 20. With less, nothing is charged');
+  await shot(page, 'step-3-on-your-word');
+  await button(page, 'Change').click();
+  await at(page, 1);
+  await button(page, 'I have at least 20, go on').click();
+  await button(page, 'Seal and join').click();
+  await at(page, 4);
+  await expect(main(page)).toContainText('counts if this wallet had enough to pay');
+  await expect(main(page)).not.toContainText('You are in');
+  await shot(page, 'step-4-in-doubt');
+});
+
+test('a request for money that was refused does not count as money', async ({ page }) => {
+  await demoRound();
+  const account = await newAccount();
+  await prepare(account, 5n);
+  const wallet = await addWallet(page, account);
+  await page.goto('/#/try');
+  await wallet.refuse('eth_sendTransaction');
+  await button(page, 'Get test money').click();
+  await expect(main(page)).toContainText('You said no in your wallet, so nothing was sent.');
+  await at(page, 1);
+  await wallet.refuse();
+  // Once it has arrived, there is enough whatever was there before, and the permission is still good.
+  await button(page, 'Get test money').click();
+  await at(page, 3);
+  await expect(main(page)).not.toContainText('You said that you have');
+  await button(page, 'Seal and join').click();
+  await expect(main(page)).toContainText('You are in. Every place is taken');
+});
+
+test('money that never arrived, or was spent since, is offered again, also when the permission has ended', async ({
+  page,
+}) => {
+  const id = await openRound();
+  await demoRound();
+  const account = await newAccount();
+  await prepare(account, 5n, false);
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  await at(page, 1);
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Get test money').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    const note = () => page.evaluate((key) => localStorage.getItem(key), `quietcover:pending:${account.toLowerCase()}`);
+    await expect.poll(note).toContain('nonce');
+    const { hash } = JSON.parse((await note())!) as { hash: Hex };
+    await chain.dropTransaction({ hash });
+    await expect.poll(note, SOON).toContain('missingSince');
+    await page.clock.install({ time: Date.now() + 61_000 });
+    await page.reload();
+    await button(page, 'Stop waiting').click();
+  } finally {
+    await chain.setAutomine(true);
+  }
+  await at(page, 1);
+  await button(page, 'Get test money').click();
+  await button(page, 'Allow for one hour').click();
+  await at(page, 3);
+  // The permission ends, and the money is still there.
+  await passTime(3_600);
+  await page.reload();
+  await at(page, 2);
+  // The money is spent in a round that is not one of the demo's.
+  await joinAs(account, id, 'invest', 10_000n, 1n);
+  await page.reload();
+  await at(page, 1);
+});
+
+test('without time for a payout, cover starts without the promise of one', async ({ page }) => {
+  const id = await demoRound();
+  const account = await joined(id, 'closing');
+  const { expiry } = await chain
+    .readContract({ address: DEPLOYMENT.quietCover, abi: quietCoverAbi, functionName: 'getRound', args: [BigInt(id)] })
+    .then(([terms]) => terms);
+  await passTime(expiry - Number((await chain.getBlock()).timestamp) - 130);
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  await expect(title(page, 'Start cover')).toBeVisible();
+  await expect(main(page)).toContainText('Too little time is left for a payout.');
+  await expect(main(page)).not.toContainText(/price then falls|lowers the demo price/);
+  await button(page, 'Start cover').click();
+  await expect(title(page, 'No payout in this round')).toBeVisible();
+});
+
 test('without an open round, the page says so and offers the tour, before and after connecting', async ({ page }) => {
   const id = await openVisitorRound(NEW);
   // Not one of the wallets that fill the round.
@@ -473,12 +578,36 @@ test('a wallet without tBNB is led to the bot, and goes on when the money arrive
   await expect(main(page).getByText('Step 1 of 8')).toBeVisible(SOON);
 });
 
+test('after one unclear error of the wallet, the single button for money is offered again first', async ({ page }) => {
+  await demoRound();
+  await addWallet(page, await newAccount());
+  await page.goto('/#/try');
+  await at(page, 1);
+  await page.evaluate(() => {
+    const { testWallet } = window as unknown as { testWallet: { refuses: string[] } };
+    // Nothing is sent, and what went wrong is not said.
+    testWallet.refuses = {
+      includes: (method: string) => {
+        if (method === 'eth_sendTransaction') throw new Error('Internal error');
+        return false;
+      },
+    } as unknown as string[];
+  });
+  await button(page, 'Get test money').click();
+  await expect(main(page).getByRole('alert')).toBeVisible();
+  await expect(button(page, 'Get test money')).toBeEnabled();
+  await button(page, 'Get test money').click();
+  await expect(button(page, 'Get 10,000 test USDC')).toBeVisible();
+});
+
 test('if the test money cannot be had in one go, the three direct steps take over', async ({ page }) => {
   await demoRound();
   const account = await newAccount();
   await addWallet(page, account);
   await chain.setCode({ address: DEPLOYMENT.demoHelper, bytecode: '0xfe' });
   await page.goto('/#/try');
+  await button(page, 'Get test money').click();
+  // This node calls the first failure an error, and the page cannot tell yet what it means.
   await button(page, 'Get test money').click();
   await button(page, 'Get 10,000 test USDC').click();
   await button(page, 'Allow 10,000').click();

@@ -131,7 +131,7 @@ function Hero() {
                 Try it
               </Link>
             ) : (
-              <Link className="button" to={`/try/${String(unfinished)}`}>
+              <Link className="button" to={`/try/${String(unfinished.id)}`}>
                 Continue the demo
               </Link>
             )}

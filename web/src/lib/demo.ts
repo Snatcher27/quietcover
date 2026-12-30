@@ -18,8 +18,8 @@ export const DEMO_KINDS = [
   'collect',
 ] as const satisfies readonly Kind[];
 
-/** In seconds: how long after the button is pressed a transaction may still arrive, on a slow phone. */
-const TO_ARRIVE = 60;
+/** The same by what each may cost at most: a check has the gas to settle, in case it is the one that opens the payout. */
+export const DEMO_COSTS: readonly Kind[] = DEMO_KINDS.map((kind) => (kind === 'check' ? 'payout' : kind));
 
 export type Wait =
   /** Until someone takes the places left, or joining ends. */
@@ -42,9 +42,12 @@ export interface DemoStep {
   advance?: { kind: AdvanceKind; dropPrice: boolean };
 }
 
-/** The next step of someone who has not joined. A private balance says nothing about how much is in it. */
-export const beforeJoining = ({ balance, hasOperator }: Pick<WalletState, 'balance' | 'hasOperator'>): DemoStep => ({
-  number: balance === null ? 1 : hasOperator ? 3 : 2,
+/**
+ * The next step of someone who has not joined. That there is a private balance says nothing about how much is in it, so
+ * the test money is skipped only if there is `enough`.
+ */
+export const beforeJoining = ({ hasOperator }: Pick<WalletState, 'hasOperator'>, enough: boolean): DemoStep => ({
+  number: !enough ? 1 : hasOperator ? 3 : 2,
 });
 
 /** The next step of someone who is in the round, up to collecting. */
@@ -65,13 +68,13 @@ export function afterJoining(round: Round, now: number): DemoStep {
     }
     case Phase.Active: {
       if (readAt >= expiry) return { number: 7, advance: { kind: 'payout', dropPrice: false } };
+      // Once the timer has run, anyone's checks in between can make this the one that opens the payout and settles.
+      const kind = lowSince === 0 ? 'check' : 'payout';
       const drop = dropOf(round, now);
       if (drop?.state !== 'low' || drop.checkAt === null || drop.deadline === null || !drop.canFinish) {
-        return lower(round, now, 'check');
+        return lower(round, now, kind);
       }
       const { checkAt, deadline, canRestart } = drop;
-      // With someone else's check in between, this one could open the payout and settle: it needs the gas for that.
-      const kind = now + TO_ARRIVE >= lowSince + lowFor ? 'payout' : 'check';
       const isLast = checkAt >= lowSince + lowFor;
       // One in between that is mined a moment too early would need yet another after it.
       const from = isLast ? checkAt : Math.min(checkAt + CLOCK_ERROR, deadline - TO_SEND);
