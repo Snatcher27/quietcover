@@ -274,9 +274,6 @@ main:focus {
   display: grid;
   gap: 20px;
 }
-.hero__pitch .button {
-  justify-self: start;
-}
 .hero__acts {
   display: flex;
   flex-wrap: wrap;
@@ -1694,7 +1691,5 @@ fieldset:disabled label {
 @media (max-width: 480px) {
   .hero__acts {
     display: grid;
-    justify-self: stretch;
-    width: 100%;
   }
 }
