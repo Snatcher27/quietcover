@@ -1,12 +1,12 @@
 // The rounds a wallet has joined, asked of the contract round by round. That needs no history, which a
 // public node may refuse. One request holds them all: at 1,000 rounds it takes a tenth of a second.
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import { zeroHash, type Address, type Hex, type PublicClient } from 'viem';
 import { usePublicClient } from 'wagmi';
 
 import { quietCoverAbi } from './abi';
 import { ADDRESSES, CHAIN } from './config';
-import { minBlock, readAtOrAfter, WALLET_KEY } from './contract';
+import { minBlock, readAtOrAfter, SHARED, WALLET_KEY } from './contract';
 
 /** What the contract stores for one wallet in one round. Every value is only a reference to a sealed number. */
 export interface Position {
@@ -66,23 +66,29 @@ export async function fetchPositions(
   return { block, positions };
 }
 
-/** Every position of `account`, newest first, or `undefined` while none is as new as its last transaction. */
-export function usePositions(account: Address) {
+/**
+ * Every position of `account`, newest first, or `undefined` while none is as new as its last transaction, or without
+ * an account.
+ */
+export function usePositions(account: Address | undefined) {
   const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
   const query = useQuery({
     queryKey: [...WALLET_KEY, account, 'positions'],
-    queryFn: async () => {
-      const { block, results } = await readAtOrAfter(
-        client,
-        [{ ...quietCover, functionName: 'roundCount' }],
-        minBlock(),
-      );
-      const [count] = results;
-      if (count.status !== 'success') throw count.error;
-      const asked = Array.from({ length: Number(count.result) }, (_, round) => ({ round, who: account })).reverse();
-      return fetchPositions(client, asked, block);
-    },
+    queryFn: !account
+      ? skipToken
+      : async () => {
+          const { block, results } = await readAtOrAfter(
+            client,
+            [{ ...quietCover, functionName: 'roundCount' }],
+            minBlock(),
+          );
+          const [count] = results;
+          if (count.status !== 'success') throw count.error;
+          const asked = Array.from({ length: Number(count.result) }, (_, round) => ({ round, who: account }));
+          return fetchPositions(client, asked.reverse(), block);
+        },
     refetchInterval: ({ state }) => (state.data ? 15_000 : false),
+    staleTime: SHARED,
     retry: false,
   });
   const isCurrent = query.data && query.data.block >= minBlock();

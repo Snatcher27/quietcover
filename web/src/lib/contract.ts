@@ -148,6 +148,9 @@ export function chainOffset(chainTime: number, deviceMs: number, current: number
   return current !== undefined && Math.abs(offset - current) <= 5 ? current : offset;
 }
 
+/** How long parts of a page that open one after the other share one answer. A receipt asks again at once. */
+export const SHARED = 5_000;
+
 const ROUNDS_KEY = ['rounds'] as const;
 /** The start of the key of every query about one wallet, so that a receipt refreshes them. */
 export const WALLET_KEY = ['wallet'] as const;
@@ -170,6 +173,7 @@ export function useRounds() {
       queryFn: () => refreshRounds(client, queryClient),
       // After a failed first load the page offers a retry, and must not flicker between the two.
       refetchInterval: ({ state }) => (state.data ? 15_000 : false),
+      staleTime: SHARED,
       // The transport already tries both nodes.
       retry: false,
     }),

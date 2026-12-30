@@ -39,13 +39,14 @@ export default async function setUp() {
     const { contractAddress } = await mined(await chain.deployContract({ abi, bytecode, args, account: DEPLOYER }));
     if (contractAddress?.toLowerCase() !== expected.toLowerCase()) throw new Error(`${name} is not where it should be`);
   };
-  const { underlying, token, quietCover, demoFeed, publicDemoFeed } = DEPLOYMENT;
+  const { underlying, token, quietCover, demoFeed, publicDemoFeed, demoHelper } = DEPLOYMENT;
   await deploy('test/TestWrapper', 'TestUnderlying', [], underlying);
   await deploy('test/TestWrapper', 'TestWrapper', [underlying], token);
   await deploy('QuietCover', 'QuietCover', [token], quietCover);
   await deploy('prices/DemoPriceFeed', 'DemoPriceFeed', ['Demo USDT/USD'], demoFeed);
 
   await deploy('prices/PublicDemoFeed', 'PublicDemoFeed', [], publicDemoFeed);
+  await deploy('DemoHelper', 'DemoHelper', [quietCover, publicDemoFeed, token], demoHelper);
 
   // viem has the code of this contract, but does not export it.
   const viem = new URL('../../node_modules/viem/_esm/constants/contracts.js', import.meta.url);

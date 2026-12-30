@@ -19,10 +19,15 @@ import { publicDemoFeedAbi, quietCoverAbi } from './abi';
 import { ADDRESSES, CHAIN, GAS, PUBLIC_DEMO_FEED } from './config';
 import { useAfterReceipt, WALLET_KEY } from './contract';
 import { isDone, PUBLIC_KINDS } from './nextStep';
-import type { Phase } from './roundStatus';
+import { Phase } from './roundStatus';
 import { isRefusal, isSurelyUnsent, walletProblem } from './wallet';
 
 export type Kind = keyof typeof GAS;
+
+/** The kinds that call `DemoHelper.advance`. They differ in how much gas they may use. */
+export const ADVANCE_KINDS = ['start', 'check', 'payout'] as const satisfies readonly Kind[];
+export type AdvanceKind = (typeof ADVANCE_KINDS)[number];
+const isAdvance = (kind: Kind) => ADVANCE_KINDS.some((one) => one === kind);
 
 export interface Pending {
   kind: Kind;
@@ -111,7 +116,7 @@ async function wasOvertaken(client: PublicClient, { kind, round }: Pending, bloc
       ]);
       return timestamp < droppedUntil;
     }
-    if (!step || round === undefined) return false;
+    if ((!step && !isAdvance(kind)) || round === undefined) return false;
     const [, phase, , , lastReading, triggered] = await readContract(client, {
       address: ADDRESSES.quietCover,
       abi: quietCoverAbi,
@@ -119,6 +124,8 @@ async function wasOvertaken(client: PublicClient, { kind, round }: Pending, bloc
       args: [BigInt(round)],
       blockNumber,
     });
+    // The helper has nothing to do only in a round that is over already.
+    if (!step) return phase === Phase.Settled || phase === Phase.Cancelled;
     return isDone(step, { phase: phase as Phase, lastReading, triggered });
   } catch {
     return false;

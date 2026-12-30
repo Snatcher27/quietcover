@@ -18,6 +18,19 @@ import { joinObstacle, readBeforeJoin, type Obstacle } from './walletState';
 export const STAGES = ['preparing', 'sealing', 'confirming', 'waiting'] as const;
 export type Stage = (typeof STAGES)[number];
 
+export const STAGE_TEXT: Record<Stage, { title: string; text: string }> = {
+  preparing: { title: 'Preparing', text: 'Checking the round, and fetching the public key that locks your choice.' },
+  sealing: {
+    title: 'Sealing in your browser',
+    text: 'Usually 5 to 15 seconds. Your side and amount do not leave this page until they are encrypted.',
+  },
+  confirming: {
+    title: 'Confirm in your wallet',
+    text: 'It shows a join with unreadable data. That is your sealed choice. If nothing shows, open your wallet.',
+  },
+  waiting: { title: 'Waiting for the network', text: '' },
+};
+
 /** In seconds: what sealing and confirming take, and confirming alone. */
 const TO_SEAL = 20;
 const TO_CONFIRM = 5;

@@ -1,36 +1,31 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useParams } from 'react-router';
 import type { Address } from 'viem';
 import { useConnection } from 'wagmi';
 
+import { ChoiceFields, Locked, Outcomes, SIDE_NAME } from '../components/Choice';
 import { GetTestMoney, MONEY_STEPS } from '../components/GetTestMoney';
 import { useSwitchNetwork } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
-import { OURS } from '../lib/ours';
 import { Button, Compare, DemoBadge, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
 import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
-import { amountProblem, buyerGets, costOf, investorGets, ONE, type Side } from '../lib/choice';
+import { amountProblem, costOf, NO_CHOICE, type Choice, type Side } from '../lib/choice';
 import { ADDRESSES, CHAIN, OWN_WALLETS, transactionUrl } from '../lib/config';
 import { useChainNow, useRound } from '../lib/contract';
-import {
-  formatAbout,
-  formatAmount,
-  formatDuration,
-  formatPrice,
-  formatRate,
-  formatTime,
-  parseAmount,
-} from '../lib/format';
 import { isVisitorRound, otherRound, wholeWay } from '../lib/drop';
-import { useRoundPositions } from '../lib/positions';
+import { formatAmount, formatDuration, formatPrice, formatTime, parseAmount } from '../lib/format';
 import { joinStep, type JoinStep } from '../lib/joinSteps';
+import { OURS } from '../lib/ours';
+import { useRoundPositions } from '../lib/positions';
 import { canCloseEarly, currentStep, isDemo, joinPause, statusOf, takesJoins, type Round } from '../lib/roundStatus';
 import { tokenAbi } from '../lib/tokenAbi';
 import { isAbout, useTransactions, type Kind, type Transactions } from '../lib/transactions';
-import { STAGES, useJoin, type Stage } from '../lib/useJoin';
+import { useChoice } from '../lib/useChoice';
+import { useFocusKeeper } from '../lib/useFocusWhen';
+import { STAGES, STAGE_TEXT, useJoin, type Stage } from '../lib/useJoin';
 import { useOpen, type Opener } from '../lib/useOpen';
 import { shortAddress } from '../lib/wallet';
 import { useWalletState, type WalletState } from '../lib/walletState';
@@ -72,14 +67,6 @@ function JoinPage() {
   );
 }
 
-/** What is typed, as it is typed. Never stored anywhere, so a reload starts it afresh. */
-interface Choice {
-  side: Side | null;
-  amount: string;
-}
-
-const NO_CHOICE: Choice = { side: null, amount: '' };
-
 interface ChoiceProps {
   round: Round;
   /** Another one to join, for when this one is gone. */
@@ -91,13 +78,7 @@ interface ChoiceProps {
 function JoinRound({ round, rounds, offset }: { round: Round; rounds: readonly Round[]; offset: number }) {
   const now = useChainNow(offset);
   const { address, chainId, isConnected } = useConnection();
-  const [choice, setChoice] = useState(NO_CHOICE);
-  // A choice made before connecting is kept, but one account's choice is never shown to another.
-  const [owner, setOwner] = useState(address);
-  if (address && address !== owner) {
-    setOwner(address);
-    if (owner) setChoice(NO_CHOICE);
-  }
+  const [choice, setChoice] = useChoice(address, NO_CHOICE);
   const status = statusOf(round, now);
   const props = { round, other: otherRound(rounds, round, now), now, choice, setChoice };
   const what = isDemo(round) ? `the demo ${round.coin} price` : round.coin;
@@ -252,6 +233,21 @@ function Desk({
   );
 }
 
+function ChoiceForm({ round, choice, setChoice, locked }: ChoiceProps & { locked: boolean }) {
+  return (
+    <form
+      className="choice"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+      }}
+    >
+      <ChoiceFields {...{ round, choice, setChoice, locked }} legend={<h2>Your choice</h2>} />
+      <Outcomes round={round} choice={choice} />
+    </form>
+  );
+}
+
 function ConnectToSee() {
   return (
     <>
@@ -291,152 +287,6 @@ function SwitchPanel() {
     </div>
   );
 }
-
-const SIDES: { side: Side; title: string; text: string }[] = [
-  { side: 'buy', title: 'Buy cover', text: 'Pay a small premium. Get paid if the price stays low.' },
-  { side: 'invest', title: 'Invest', text: 'Put up the money that pays buyers. Earn their premiums.' },
-];
-
-function ChoiceForm({ round, choice, setChoice, locked }: ChoiceProps & { locked: boolean }) {
-  const { side, amount: text } = choice;
-  const [touched, setTouched] = useState(false);
-  const field = useId();
-  const problem = amountProblem(text, round);
-  const shown = touched && text !== '' ? problem : null;
-  const ready = side && !problem;
-  return (
-    <form
-      className="choice"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-      }}
-    >
-      <fieldset disabled={locked}>
-        <legend>
-          <h2>Your choice</h2>
-        </legend>
-        <div className="sides" role="radiogroup" aria-label="Your side">
-          {SIDES.map(({ side: one, title, text }) => (
-            <label key={one} className="side">
-              <input
-                type="radio"
-                name="side"
-                checked={side === one}
-                onChange={() => {
-                  setChoice({ ...choice, side: one });
-                }}
-              />
-              <span>
-                <strong>{title}</strong>
-                {text}
-              </span>
-            </label>
-          ))}
-        </div>
-        <div className="amount">
-          <label htmlFor={field}>{side === 'invest' ? 'How much to invest' : 'How much cover'}</label>
-          <div className="amount__field">
-            <input
-              id={field}
-              inputMode="decimal"
-              autoComplete="off"
-              value={text}
-              aria-invalid={shown ? true : undefined}
-              aria-describedby={`${field}-hint`}
-              onChange={(event) => {
-                setChoice({ ...choice, amount: event.target.value });
-              }}
-              onBlur={() => {
-                setTouched(true);
-              }}
-            />
-            <span>test USDC</span>
-          </div>
-          <p id={`${field}-hint`} className={shown ? 'amount__problem' : 'fine'} role={shown ? 'alert' : undefined}>
-            {shown ?? `From ${formatAmount(round.minAmount)} to ${formatAmount(round.maxAmount)}`}
-          </p>
-        </div>
-      </fieldset>
-      {ready ? (
-        <Outcomes round={round} side={side} amount={parseAmount(text) ?? 0n} />
-      ) : (
-        <p className="choice__empty">
-          Choose a side and an amount to see what you would pay, and everything you could get back.
-        </p>
-      )}
-    </form>
-  );
-}
-
-function Outcomes({ round, side, amount }: { round: Round; side: Side; amount: bigint }) {
-  const { rateBps, triggerPrice8, lowFor, expiry } = round;
-  const cost = formatAmount(costOf(side, amount, rateBps));
-  const what = isDemo(round) ? 'the demo price' : round.coin;
-  const full = buyerGets(amount, rateBps, ONE);
-  const half = buyerGets(amount, rateBps, ONE / 2n);
-  const range = investorGets(amount, rateBps);
-  const buying = side === 'buy';
-  return (
-    <div className="outcomes">
-      <dl>
-        <div className="outcomes__now">
-          <dt>You pay now</dt>
-          <dd>{cost}</dd>
-          <dd className="fine">
-            {buying ? `${formatRate(rateBps)} of your cover` : 'All of it, until the round ends'}
-          </dd>
-        </div>
-        <div>
-          <dt>
-            If {what} stays at or below {formatPrice(triggerPrice8)} for {formatDuration(lowFor)}, you get
-          </dt>
-          <dd>
-            {buying
-              ? formatAmount(full.payout)
-              : `About ${formatAbout(range.payout[0])} to ${formatAmount(range.payout[1])}`}
-          </dd>
-          <dd className="fine">
-            {buying
-              ? `If only half of your cover can be filled: ${formatAmount(half.payout)}`
-              : 'You can lose money: buyers are paid from it. The more cover was bought, the less is left.'}
-          </dd>
-        </div>
-        <div>
-          <dt>If it does not, you get</dt>
-          <dd>
-            {buying
-              ? formatAmount(full.quiet)
-              : `${formatAmount(range.quiet[0])} to about ${formatAbout(range.quiet[1])}`}
-          </dd>
-          <dd className="fine">
-            {buying
-              ? `The premium is spent. If only half was filled: ${formatAmount(half.quiet)}`
-              : 'Your money, and a share of the premiums. The totals are sealed, so nobody can say how big it is.'}
-          </dd>
-        </div>
-        <div>
-          <dt>If the round is cancelled, you get</dt>
-          <dd>{cost}</dd>
-          <dd className="fine">Exactly what you paid</dd>
-        </div>
-      </dl>
-      {buying && (
-        <p>
-          Cover may be partly filled if buyers ask for more than the pool holds. Unused premium comes back at the end.
-        </p>
-      )}
-      <Locked expiry={expiry} />
-    </div>
-  );
-}
-
-const Locked = ({ expiry }: { expiry: number }) => (
-  <p>
-    <strong>Your money is locked until this round ends.</strong> You can usually collect soon after {formatTime(expiry)}
-    , or earlier if the round pays out or is cancelled.
-  </p>
-);
 
 const WALLET_KINDS: readonly Kind[] = [...MONEY_STEPS, 'operator'];
 
@@ -556,15 +406,6 @@ function WithWallet({ account, ...props }: WithWalletProps) {
       </Desk>
     </>
   );
-}
-
-/** Moves the focus to the heading when the button that had it is gone, so that it is not lost. */
-function useFocusKeeper(heading: RefObject<HTMLHeadingElement | null>, step: string) {
-  const before = useRef(step);
-  useEffect(() => {
-    if (before.current !== step && document.activeElement === document.body) heading.current?.focus();
-    before.current = step;
-  }, [heading, step]);
 }
 
 interface PanelProps {
@@ -734,19 +575,6 @@ function SealPanel({ round, now, choice, wallet, tx, opener, join, heading }: Se
   );
 }
 
-const STAGE_TEXT: Record<Stage, { title: string; text: string }> = {
-  preparing: { title: 'Preparing', text: 'Checking the round, and fetching the public key that locks your choice.' },
-  sealing: {
-    title: 'Sealing in your browser',
-    text: 'Usually 5 to 15 seconds. Your side and amount do not leave this page until they are encrypted.',
-  },
-  confirming: {
-    title: 'Confirm in your wallet',
-    text: 'It shows a join with unreadable data. That is your sealed choice. If nothing shows, open your wallet.',
-  },
-  waiting: { title: 'Waiting for the network', text: '' },
-};
-
 function Sealing({ stage, tx, heading }: { stage: Stage; tx: Transactions; heading: PanelProps['heading'] }) {
   const at = STAGES.indexOf(stage);
   return (
@@ -773,8 +601,6 @@ function Sealing({ stage, tx, heading }: { stage: Stage; tx: Transactions; headi
     </div>
   );
 }
-
-const SIDE_NAME: Record<Side, string> = { buy: 'Buying cover', invest: 'Investing' };
 
 /** The same join as its owner and as everyone else see it. It seals before the visitor's eyes. */
 function WhoSees({ account, round, choice, stage }: { account: Address; stage: Stage | null } & ChoiceProps) {
@@ -866,14 +692,14 @@ function Joined({
           </div>
         )}
         <OpeningStatus opener={opener} />
-        {canCloseEarly(round) && !(known && paidValue === 0n) && (
+        {canCloseEarly(round) && isVisitorRound(round) && !(known && paidValue === 0n) && (
           <>
             <p>
-              <strong>Every place is taken now, so you can start cover yourself.</strong> Close joining, get the answer,
-              lower the demo price, and collect. Each step is a button on the next page.
+              <strong>Every place is taken now, so you can start cover yourself,</strong> and go on to a payout. The
+              demo leads you through it, one step at a time.
             </p>
-            <Link className="button" to="/positions">
-              Next: close joining
+            <Link className="button" to={`/try/${String(round.id)}`}>
+              Continue the demo
             </Link>
           </>
         )}

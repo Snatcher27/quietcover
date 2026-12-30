@@ -1052,3 +1052,153 @@ export const publicDemoFeedAbi = [
     type: 'function',
   },
 ] as const;
+
+export const demoHelperAbi = [
+  {
+    inputs: [
+      {
+        internalType: 'contract QuietCover',
+        name: 'quietCover_',
+        type: 'address',
+      },
+      {
+        internalType: 'contract PublicDemoFeed',
+        name: 'feed_',
+        type: 'address',
+      },
+      {
+        internalType: 'contract IERC7984ERC20Wrapper',
+        name: 'token_',
+        type: 'address',
+      },
+    ],
+    stateMutability: 'nonpayable',
+    type: 'constructor',
+  },
+  {
+    inputs: [
+      {
+        internalType: 'address',
+        name: 'where',
+        type: 'address',
+      },
+    ],
+    name: 'NoCode',
+    type: 'error',
+  },
+  {
+    inputs: [
+      {
+        internalType: 'uint256',
+        name: 'id',
+        type: 'uint256',
+      },
+    ],
+    name: 'NotADemoRound',
+    type: 'error',
+  },
+  {
+    inputs: [
+      {
+        internalType: 'enum QuietCover.Phase',
+        name: 'phase',
+        type: 'uint8',
+      },
+    ],
+    name: 'NothingToDo',
+    type: 'error',
+  },
+  {
+    inputs: [
+      {
+        internalType: 'uint256',
+        name: 'id',
+        type: 'uint256',
+      },
+      {
+        internalType: 'bool',
+        name: 'dropPrice',
+        type: 'bool',
+      },
+      {
+        internalType: 'bytes',
+        name: 'cleartexts',
+        type: 'bytes',
+      },
+      {
+        internalType: 'bytes',
+        name: 'proof',
+        type: 'bytes',
+      },
+    ],
+    name: 'advance',
+    outputs: [],
+    stateMutability: 'nonpayable',
+    type: 'function',
+  },
+  {
+    inputs: [],
+    name: 'feed',
+    outputs: [
+      {
+        internalType: 'contract PublicDemoFeed',
+        name: '',
+        type: 'address',
+      },
+    ],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [],
+    name: 'quietCover',
+    outputs: [
+      {
+        internalType: 'contract QuietCover',
+        name: '',
+        type: 'address',
+      },
+    ],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [
+      {
+        internalType: 'uint64',
+        name: 'amount',
+        type: 'uint64',
+      },
+    ],
+    name: 'testMoney',
+    outputs: [],
+    stateMutability: 'nonpayable',
+    type: 'function',
+  },
+  {
+    inputs: [],
+    name: 'token',
+    outputs: [
+      {
+        internalType: 'contract IERC7984ERC20Wrapper',
+        name: '',
+        type: 'address',
+      },
+    ],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [],
+    name: 'underlying',
+    outputs: [
+      {
+        internalType: 'contract IFreeToken',
+        name: '',
+        type: 'address',
+      },
+    ],
+    stateMutability: 'view',
+    type: 'function',
+  },
+] as const;

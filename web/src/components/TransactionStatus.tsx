@@ -18,6 +18,10 @@ const DONE: Record<Kind, string> = {
   reveal: 'Done. Your cover has been worked out, and only you can open it.',
   drop: 'Done. The demo price is low now.',
   collect: 'Collected. The money is in your private balance.',
+  money: 'Your test money has arrived.',
+  start: 'Done. That step is on the chain.',
+  check: 'Done. The price has been checked.',
+  payout: 'Done. That step is on the chain.',
 };
 
 /**

@@ -23,6 +23,7 @@ export const DEPLOYMENT = {
   quietCover: deployed(2n),
   demoFeed: deployed(3n),
   publicDemoFeed: deployed(4n),
+  demoHelper: deployed(5n),
   chainlinkSource: '0x0000000000000000000000000000000000000001',
 };
 
@@ -41,6 +42,10 @@ export const GAS = {
   reveal: 2_000_000n,
   collect: 5_000_000n,
   drop: 80_000n,
+  money: 1_500_000n,
+  start: 3_000_000n,
+  check: 300_000n,
+  payout: 15_000_000n,
 } as const;
 export const GAS_PRICE = 100_000_000n;
 
@@ -60,4 +65,13 @@ export const OWN_EXAMPLE = {
   deposit: 0n,
   paid: 10_000_000n,
   received: 500_000_000n,
+  sealed: {
+    paid: `0x${'a1'.repeat(32)}`,
+    cover: `0x${'b2'.repeat(32)}`,
+    deposit: `0x${'c3'.repeat(32)}`,
+    payout: `0x${'d4'.repeat(32)}`,
+  },
+  lowFor: 90,
+  dropped8: 90_000_000n,
+  checks: [0, 43, 86, 98],
 } as const;

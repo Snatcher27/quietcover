@@ -13,9 +13,12 @@ export const ADDRESSES = {
   demoFeed: DEPLOYMENT.demoFeed as Address,
 };
 
-const { publicDemoFeed } = DEPLOYMENT as { publicDemoFeed?: string };
+const { publicDemoFeed, demoHelper } = DEPLOYMENT as { publicDemoFeed?: string; demoHelper?: string };
 /** The demo price that anyone can lower, written as the contract returns addresses. Not every deployment has it. */
 export const PUBLIC_DEMO_FEED = publicDemoFeed === undefined ? undefined : getAddress(publicDemoFeed);
+
+/** Joins several steps of a demo round in one transaction. Not every deployment has it. */
+export const DEMO_HELPER = demoHelper === undefined ? undefined : getAddress(demoHelper);
 
 /** Names the Telegram bot that gives tBNB. */
 export const FAUCET_BOT = '@bnbchain_official_bot';

@@ -32,13 +32,20 @@ export const GAS = {
   reveal: 300_000n,
   collect: 900_000n,
   drop: 80_000n,
+  // Those of contracts/DemoHelper.sol, estimated by a node before it was deployed: all that a visitor gets test money
+  // with, then what takes a round out of closing, one check of the price, and whatever may also settle.
+  money: 600_000n,
+  start: 900_000n,
+  check: 150_000n,
+  payout: 2_900_000n,
 } as const;
 /** In wei for each unit of gas: 0.1 gwei. The network's own price is used if it is higher. */
 export const GAS_PRICE = 100_000_000n;
 
 /**
  * What the owner of one of those wallets sees in one finished round, in the token's smallest units, as we opened it: docs/rehearsal.json.
- * Shown on the public view, and nowhere if this is `null` or about another contract.
+ * The references are those the contract stores for it, and the checks are the times of the round's `Reading` events, in
+ * seconds after the first. Shown on the public view and in the tour, and nowhere if this is `null`.
  */
 export const OWN_EXAMPLE: OwnExample | null = {
   quietCover: '0x57456c29F64E28b628460F5bC9815Ba51b2ed102',
@@ -48,6 +55,15 @@ export const OWN_EXAMPLE: OwnExample | null = {
   deposit: 0n,
   paid: 10_000_000n,
   received: 500_000_000n,
+  sealed: {
+    paid: '0x18c6c375fbf2b0eec7c01b8111c46cd48509cc5b48ff00000000000000610500',
+    cover: '0x49c4f3926baf39a1e9b98a77fac31ceb67b92dc0d1ff00000000000000610500',
+    deposit: '0xd725b65edef7f4eb1c49b9f2e9cfc0eae3b7b8712bff00000000000000610500',
+    payout: '0xcceb997949313501408387db04071fd92e4175cbcdff00000000000000610500',
+  },
+  lowFor: 90,
+  dropped8: 90_000_000n,
+  checks: [0, 43, 86, 98],
 };
 
 /**

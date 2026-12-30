@@ -6,6 +6,7 @@ const CONTRACTS = {
   quietCoverAbi: 'QuietCover.sol/QuietCover',
   priceSourceAbi: 'prices/IPriceSource.sol/IPriceSource',
   publicDemoFeedAbi: 'prices/PublicDemoFeed.sol/PublicDemoFeed',
+  demoHelperAbi: 'DemoHelper.sol/DemoHelper',
 };
 
 const parts = Object.entries(CONTRACTS).map(([name, path]) => {

@@ -1,5 +1,5 @@
 // The rounds and the wallet that show a newcomer the most.
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 
 import { ADDRESSES, OWN_EXAMPLE } from './config';
 import { currentStep, type Round } from './roundStatus';
@@ -12,6 +12,12 @@ export interface OwnExample {
   deposit: bigint;
   paid: bigint;
   received: bigint;
+  /** The references that the contract stores in place of these amounts. */
+  sealed: { paid: Hex; cover: Hex; deposit: Hex; payout: Hex };
+  /** How long the price had to stay low in this round, what it fell to, and when it was checked: in seconds after the first check. */
+  lowFor: number;
+  dropped8: bigint;
+  checks: readonly number[];
 }
 
 /** What we recorded about one of our own wallets in this round, if anything. */

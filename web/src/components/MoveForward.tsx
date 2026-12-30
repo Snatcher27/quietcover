@@ -4,7 +4,8 @@ import { usePublicClient } from 'wagmi';
 
 import { quietCoverAbi } from '../lib/abi';
 import { ADDRESSES, CHAIN } from '../lib/config';
-import { chainNow, minBlock, readAtOrAfter, useRounds } from '../lib/contract';
+import { chainNow, useRounds } from '../lib/contract';
+import { fetchAnswer } from '../lib/answer';
 import { formatDuration } from '../lib/format';
 import { isDone, nextStep, PUBLIC_KINDS, type PublicKind } from '../lib/nextStep';
 import { canCloseEarly, isDemo, isTooLate, MIN_PER_SIDE, Phase, type Round } from '../lib/roundStatus';
@@ -148,18 +149,6 @@ function useStep(shown: Round, tx: Transactions) {
     return due;
   };
 
-  const fetchAnswer = async () => {
-    const read = await readAtOrAfter(
-      client,
-      [{ ...quietCover, functionName: 'enoughHandle', args: [BigInt(id)] }],
-      minBlock(),
-    );
-    const [handle] = read.results;
-    if (handle.status !== 'success') throw handle.error;
-    const { openPublicAnswer } = await import('../lib/publicAnswer');
-    return openPublicAnswer(handle.result);
-  };
-
   const act = async (step: PublicKind) => {
     setNote(null);
     setWorking('checking');
@@ -168,7 +157,7 @@ function useStep(shown: Round, tx: Transactions) {
       let args: readonly unknown[] = [BigInt(id)];
       if (step === 'finish') {
         setWorking('answer');
-        args = [...args, ...(await fetchAnswer())];
+        args = [...args, ...(await fetchAnswer(client, id))];
         setWorking('checking');
         if (!(await isDue(step))) return;
       }

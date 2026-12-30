@@ -44,3 +44,17 @@ export function investorGets(deposit: bigint, rateBps: number) {
     payout: [(deposit * ((rate * ONE) / 10_000n)) / ONE, deposit],
   } as const;
 }
+
+/** What is typed, as it is typed. Never stored anywhere, so a reload starts it afresh. */
+export interface Choice {
+  side: Side | null;
+  amount: string;
+}
+
+export const NO_CHOICE: Choice = { side: null, amount: '' };
+
+/** The choice, once it is complete and the round takes it. */
+export function madeChoice({ side, amount: text }: Choice, limits: Pick<Round, 'minAmount' | 'maxAmount'>) {
+  const amount = amountProblem(text, limits) ? null : parseAmount(text);
+  return side && amount !== null ? { side, amount } : null;
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 /** Takes over the focus when `done` turns true, if the button that had it is gone by then. */
 export function useFocusWhen<T extends HTMLElement>(done: boolean) {
@@ -34,4 +34,13 @@ export function useFocusAfter<T extends HTMLElement>(act: object | null, ready: 
     };
   }, [act, ready]);
   return target;
+}
+
+/** Moves the focus to the heading when the button that had it is gone, so that it is not lost. */
+export function useFocusKeeper(heading: RefObject<HTMLElement | null>, step: string) {
+  const before = useRef(step);
+  useEffect(() => {
+    if (before.current !== step && document.activeElement === document.body) heading.current?.focus();
+    before.current = step;
+  }, [heading, step]);
 }
