@@ -180,9 +180,11 @@ function ChoiceLine({
   round,
   choice,
   setChoice,
+  startOpen,
   onChange,
 }: ChoiceProps & {
   round: Round;
+  startOpen?: boolean;
   /** Leads back to where it can be changed, if that is not here. */
   onChange?: () => void;
 }) {
@@ -213,7 +215,7 @@ function ChoiceLine({
           Change
         </button>
       ) : (
-        <details>
+        <details open={startOpen}>
           <summary>Change</summary>
           <div className="choice">
             <ChoiceFields
@@ -233,6 +235,17 @@ function useSteady<T>(value: T | undefined, hold: boolean) {
   const [last, setLast] = useState(value);
   if (value !== undefined && value !== last) setLast(value);
   return value ?? (hold ? last : undefined);
+}
+
+/**
+ * While a transaction is under way, the first answer stays, whatever is read in the meantime: its parts arrive one by one,
+ * and mean something only together. Without one under way, it is always the current answer.
+ */
+function useFrozen<T>(value: T | undefined, hold: boolean) {
+  const [last, setLast] = useState(value);
+  const current = hold ? (last ?? value) : value;
+  if (current !== last) setLast(current);
+  return current;
 }
 
 function OfAccount({ account, snapshot, ...props }: ChoiceProps & { account: Address; snapshot: Snapshot }) {
@@ -356,13 +369,27 @@ function Step({
   const direct = trouble.count >= 2;
 
   // From the last of the three, too: here they make the same amount.
-  const isKnown = useKnownMoney(account, tx, query.state?.balance, direct ? ['money', 'wrap'] : ['money']);
+  const isKnownNow = useKnownMoney(account, tx, query.state?.balance, direct ? ['money', 'wrap'] : ['money']);
+  const enough = useFrozen(
+    !query.state
+      ? undefined
+      : isKnownNow
+        ? 'known'
+        : said !== null && query.state.balance === said
+          ? 'said'
+          : 'unknown',
+    tx.pending !== null,
+  );
+  const [isKnown, hasSaid] = [enough === 'known', enough === 'said'];
   const hasMoney = wallet !== undefined && wallet.balance !== null;
-  const hasSaid = !isKnown && hasMoney && wallet.balance === said;
   // Whether the join was sent with enough money for sure. Otherwise it may have been in vain, and nobody can tell.
   const [isPaid, setPaid] = useState(false);
+  // Someone who comes back to change the choice finds it open.
+  const [isChanging, setChanging] = useState(false);
 
-  const step = position ? afterJoining(round, now) : wallet && beforeJoining(wallet, isKnown || hasSaid);
+  // The wallet may be read before the positions are.
+  const step =
+    position || wallet?.joined ? afterJoining(round, now) : wallet && beforeJoining(wallet, isKnown || hasSaid);
   const number = step?.number ?? 0;
   const pause = number === 3 && !stage ? joinPause(round, now) : null;
   const isSending = tx.asking !== null || tx.pending !== null;
@@ -418,7 +445,7 @@ function Step({
           Round {gone} takes no more joins, so you go on with round {round.id}. Nothing was charged.
         </p>
       )}
-      {number === 1 && !busy && <ChoiceLine {...{ round, choice, setChoice }} />}
+      {number === 1 && !busy && <ChoiceLine {...{ round, choice, setChoice }} startOpen={isChanging} />}
       {number === 3 && (
         <>
           {stage ? (
@@ -431,6 +458,7 @@ function Step({
                 hasSaid
                   ? () => {
                       setSaid(null);
+                      setChanging(true);
                     }
                   : undefined
               }

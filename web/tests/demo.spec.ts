@@ -157,6 +157,71 @@ for (const terms of [NEW, OLD]) {
   });
 }
 
+/** Slows the node down, and notes every step that is shown from now on, however briefly. */
+async function watchSteps(page: Page) {
+  await page.route(RPC_URLS[0], async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 600));
+    await route.continue().catch(() => undefined);
+  });
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver(() => {
+      const label = document.querySelector('.guide__at p')?.textContent;
+      if (label && label !== seen.at(-1)) seen.push(label);
+    }).observe(document, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+}
+const steps = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => `Step ${String(from + i)} of 8`);
+
+test('with a slow node, no step that is done is ever shown again, from the first to the result', async ({ page }) => {
+  test.setTimeout(150_000);
+  await demoRound();
+  const seen = await watchSteps(page);
+  await addWallet(page, await newAccount());
+  await page.goto('/#/try');
+  const press = (name: string) => button(page, name).click({ timeout: 25_000 });
+  await press('Get test money');
+  await press('Allow for one hour');
+  await press('Seal and join');
+  await press('Close joining');
+  await press('Lower the price');
+  await expect(main(page).getByText('Step 6 of 8')).toBeVisible(SOON);
+  await passTime(50);
+  await press('Check the price');
+  await expect(main(page).getByText('Step 7 of 8')).toBeVisible(SOON);
+  await passTime(44);
+  await press('Open the payout');
+  await press('Collect');
+  await press('Open my result');
+  await expect(title(page, 'You paid 20. You received 1,000.')).toBeVisible(SOON);
+  expect(await seen()).toEqual([...steps(1, 8), 'All steps done']);
+});
+
+test('nor on the owner’s word, and changing the choice opens it', async ({ page }) => {
+  test.setTimeout(90_000);
+  await demoRound();
+  const account = await newAccount();
+  await prepare(account, 500n, false);
+  const seen = await watchSteps(page);
+  await addWallet(page, account);
+  await page.goto('/#/try');
+  const press = (name: string) => button(page, name).click({ timeout: 25_000 });
+  await press('I have at least 20, go on');
+  await press('Allow for one hour');
+  await at(page, 3);
+  await press('Change');
+  await page.getByLabel(/^How much cover/).fill('2000');
+  await press('I have at least 40, go on');
+  await press('Seal and join');
+  await press('Close joining');
+  await expect(main(page).getByText('Step 5 of 8')).toBeVisible(SOON);
+  // Step 1 comes back once, because it was asked for.
+  expect(await seen()).toEqual([...steps(1, 3), 'Step 1 of 8', ...steps(3, 5)]);
+});
+
 test('a reload finds the same step again, at every step', async ({ page }) => {
   test.setTimeout(150_000);
   const id = await demoRound();
