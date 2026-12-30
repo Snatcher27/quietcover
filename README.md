@@ -23,40 +23,22 @@ nobody has to trust an operator's word that the cover is backed.
 
 ## Try it
 
-| Time            | You need                | What to do                                                                                                                  |
-| --------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 1 minute        | Nothing                 | Open **Public view** and pick round 1: a finished round as the world sees it.                                               |
-| About 5 minutes | A wallet, a little tBNB | **Open the payout of a running round.** When the box "Try the whole thing in a few minutes" names one, drop its demo price. |
-| About 8 minutes | A wallet, 0.002 tBNB    | **Go from joining to a payout yourself.** The steps are below.                                                              |
+| You have                   | What to do                                                               |
+| -------------------------- | ------------------------------------------------------------------------ |
+| A minute, no wallet        | Press **See how it works**: five screens about a real finished round.    |
+| A wallet and a little tBNB | Press **Try it**: buy cover, let the price fall, and collect the payout. |
 
-The box is on the first page and shows only what is possible right now. Without it, no such round is open.
+**Try it** shows one step at a time, eight in all, and each is one transaction: get test money, allow the payment, seal and
+join, close joining, lower the demo price, check it, open the payout, collect. The page finds your step again after a
+reload. The checks need you to stay for about two minutes.
 
-**Public view needs no wallet at all.** To join a round you need **tBNB**, which pays the network fees. The web faucets
-of [QuickNode](https://faucet.quicknode.com/binance-smart-chain/bnb-testnet) and [BNB
-Chain](https://www.bnbchain.org/en/testnet-faucet) both ask for a small mainnet balance in the wallet that claims (BNB
-Chain: 0.002 BNB). BNB Chain also has a Telegram bot, named in [its
-documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/), and [its
-blog](https://www.bnbchain.org/en/blog/bnb-agent-studio-v3-turnkey-joins-as-a-wallet-option) says that the bot needs no
-mainnet balance. On 27 December 2026 the bot, @bnbchain_official_bot, sent us 0.1 tBNB within a minute of a message with
-our address. The terms of the two web faucets come from search results, and we have not claimed from them. The test USDC
-is free, on the site.
+All eight cost about 0.001 tBNB at a gas price of 0.1 gwei. tBNB is free: send your address to BNB Chain's Telegram bot,
+@bnbchain_official_bot, named in [its documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/).
+On 27 December 2026 it sent us 0.1 tBNB within a minute. The test USDC is free, on the site.
 
-**The whole path**, at any hour, with nobody else needed:
-
-1. **Take the round that the box names for joining.** It has 7 places and six of our test wallets are already in it: the
-   last one is yours.
-2. **Join.** Get test USDC, make it private, choose to buy or invest, and enter an amount: five transactions the first
-   time. Then open your own position with a signature.
-3. **Start cover** by closing joining: two transactions. The round is full, so this need not wait. Cover starts if at
-   least 3 buyers and 3 investors paid.
-4. **Drop the demo price** to $0.90, then check the price when the page asks. After 90 seconds of low prices (120 in
-   older rounds), usually three checks, the payout opens.
-5. **Settle**: one transaction works out the amounts for everyone.
-6. **Collect**: one transaction pays you.
-
-These rounds take joiners for five days, and cover ends a day after that, as the page shows. While anyone's drop lasts,
-10 minutes, nobody can join: wait for it to end. Anyone may take steps 3 to 5, so another visitor may be faster. Our
-script leaves each step of a full round to you for 10 minutes.
+A demo round has seven places. Six are taken by our own wallets, so we can work out your side and nearly your amount.
+Strangers outside the round cannot. While anyone's drop lasts, 10 minutes, nobody can join. If no demo round is open, the
+page says so.
 
 ## How a round works
 
@@ -163,7 +145,7 @@ BNB Smart Chain testnet, chain 97. All five of ours are verified on Sourcify.
 | [PublicDemoFeed](contracts/prices/PublicDemoFeed.sol), anyone can lower it for 10 minutes | [0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974](https://testnet.bscscan.com/address/0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974) | [verified](https://sourcify.dev/server/repo-ui/97/0xfD5Ff7E0e1c417d6928E76BAa5D59ce8a89B5974) |
 | [ChainlinkSource](contracts/prices/ChainlinkSource.sol)                                   | [0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE](https://testnet.bscscan.com/address/0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE) | [verified](https://sourcify.dev/server/repo-ui/97/0x6e00ac64EE9547F3ad61DC240f8a2caD70D48dDE) |
 | [DemoPriceFeed](contracts/prices/DemoPriceFeed.sol), set by us, for the test run          | [0xF348b33b220E3c003405b800a239A6023Ad0765e](https://testnet.bscscan.com/address/0xF348b33b220E3c003405b800a239A6023Ad0765e) | [verified](https://sourcify.dev/server/repo-ui/97/0xF348b33b220E3c003405b800a239A6023Ad0765e) |
-| [DemoHelper](contracts/DemoHelper.sol), joins steps of a demo round, holds nothing        | 0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930                                                                                   | https://sourcify.dev/server/repo-ui/97/0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930             |
+| [DemoHelper](contracts/DemoHelper.sol), joins steps of a demo round, holds nothing        | [0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930](https://testnet.bscscan.com/address/0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930) | [verified](https://sourcify.dev/server/repo-ui/97/0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930) |
 | cUSDCMock, Zama's private test USDC                                                       | [0xbD875FBC6048461f703691793049Da082CeF9e78](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78) | not ours                                                                                      |
 | Chainlink USDT/USD                                                                        | [0xEca2605f0BCF2BA5966372C99837b1F182d3D620](https://testnet.bscscan.com/address/0xEca2605f0BCF2BA5966372C99837b1F182d3D620) | not ours                                                                                      |
 
@@ -176,11 +158,11 @@ the test run. Version 1 of the contract, without the join price or the early clo
 payout was decrypted by its owner and matched a separate calculation. [measurements.md](docs/measurements.md) has the
 results, gas and times, and [rehearsal.json](docs/rehearsal.json) lists all 83 transactions.
 
-On 28 December 2026 a scripted Chromium browser with a new wallet also took demo round 4 through the site alone, from
-[joining](https://testnet.bscscan.com/tx/0xbb8921d821ed75e8a8052967488cd1f2d55e845e4216a36876078baa1b779966) to
-[collecting](https://testnet.bscscan.com/tx/0x7b0736bd8b242b88e5be9bad0cc24331d41f82c4ba5478733f3049f117c0fae3). It paid 20 and
-received 1,000 test USDC, with 13 transactions and 0.0008 tBNB. From the first page to the finished round took under four
-minutes; collecting was a second visit to the page. A person will need longer.
+On 30 December 2026 a scripted Chromium browser with a new wallet took demo round 6 through **Try it**, from
+[test money](https://testnet.bscscan.com/tx/0x5bccae26f22c171f2f7162e728edcd0a8d1dab4976153072074e75d98f9ed244) over
+[joining](https://testnet.bscscan.com/tx/0xb87b755ca93f356c20e239374437367666f0fe323ecb905c0c336e5efb83e65b) to
+[collecting](https://testnet.bscscan.com/tx/0x7bc44656f63b6e9e389e0aa9217ec6b535afe45ef0ba01d4d338ee0c23667f0c): 8
+transactions, 0.0008 tBNB, three and a half minutes. It paid 20 and received 1,000 test USDC. A person will need longer.
 
 ## Run and test
 
