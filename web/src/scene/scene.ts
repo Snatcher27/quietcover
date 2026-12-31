@@ -273,6 +273,8 @@ export function paint(): Picture | null {
   // Its own clock, which stands still when the picture does.
   let time = 0;
   let last = 0;
+  /** The size of the frame that was drawn last. */
+  let size = '';
   let thrift: Thrift = 0;
   let isTiming = true;
   let timed: number[] = [];
@@ -292,6 +294,7 @@ export function paint(): Picture | null {
     thrift = next;
   }
 
+  const sizeOf = ({ width, height }: Frame) => `${String(width)} ${String(height)}`;
   function moment(seconds: number) {
     if (!host || !live) return;
     const { frame, at: to, glides } = live();
@@ -302,6 +305,7 @@ export function paint(): Picture | null {
     pointer.x += (pointer.toX - pointer.x) * 0.06;
     pointer.y += (pointer.toY - pointer.y) * 0.06;
     view?.fit(frame);
+    size = sizeOf(frame);
     view?.draw(at, isStill() ? 9 : time, pointer.x, pointer.y);
     host.dataset.ready = 'yes';
   }
@@ -324,8 +328,11 @@ export function paint(): Picture | null {
     const isSeen = host !== null && isOnScreen && !document.hidden && !isLost && live?.().paused === false;
     if (!isSeen || isStill()) {
       stop();
-      // Without motion, one frame shows each new state.
-      if (isSeen)
+      // Without motion, one frame shows each new state. A paused picture is drawn again only when its frame has another
+      // size, as on a phone that is turned: it would be stretched.
+      const now = live?.();
+      const isStretched = isOnScreen && !isLost && now?.paused === true && size !== '' && size !== sizeOf(now.frame);
+      if (isSeen || isStretched)
         loop = requestAnimationFrame(() => {
           loop = 0;
           moment(0);

@@ -197,7 +197,7 @@ function Desk({
   const { round, other, now } = props;
   if (!takesJoins(round, now) && !stage) {
     return (
-      <section className="closed panel">
+      <section className="panel">
         <h2>
           {statusOf(round, now).label === 'Full'
             ? 'Every place in this round is taken'

@@ -1190,10 +1190,6 @@ main:has(.guide) + .footer {
 .desk__next > div > .guide__at {
   margin-bottom: 26px;
 }
-.closed {
-  padding-top: 28px;
-  border-top: 1px solid var(--rule);
-}
 .panel__acts {
   display: flex;
   flex-wrap: wrap;
@@ -1210,7 +1206,7 @@ main:has(.guide) + .footer {
   gap: 18px;
   justify-items: start;
 }
-.panel > *:not(.button),
+.panel > *:not(.button, .dialog),
 .choice > *,
 .outcomes > *,
 .money > *:not(.button) {
@@ -2038,11 +2034,8 @@ fieldset:disabled .side:hover strong {
   .contracts li {
     row-gap: 0;
   }
-  .sizes {
-    display: grid;
-    grid-template-columns: repeat(3, auto);
-  }
   .sizes label {
+    flex: 1 1 auto;
     gap: 8px;
     padding-inline: 11px;
   }
@@ -2090,7 +2083,7 @@ fieldset:disabled .side:hover strong {
     position: relative;
     inset: auto;
     order: 1;
-    flex: 1 0 116px;
+    flex: 1 0 132px;
     margin-inline: calc(-1 * var(--gut));
   }
   .guide__text {
@@ -2258,7 +2251,9 @@ fieldset:disabled .side:hover strong {
   .letter .sealed {
     justify-self: start;
   }
-  .picker label {
+  .picker label,
+  .picker > div,
+  .picker select {
     width: 100%;
   }
   .limits > div {

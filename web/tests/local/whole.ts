@@ -36,7 +36,7 @@ export async function expectWholeThings(page: Page) {
       .poll(
         async () => {
           const { picture, ...rest } = await page.evaluate(look);
-          return { ...rest, isWhole: picture === 0 || picture >= 115 };
+          return { ...rest, isWhole: picture === 0 || picture >= 131 };
         },
         `at 390x${String(height)}`,
       )

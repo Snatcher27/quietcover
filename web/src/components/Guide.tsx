@@ -45,10 +45,12 @@ interface GuideProps extends WhereProps {
 /** How far the picture reaches beyond its place on a phone, above and below. As in styles.css. */
 const ABOVE = 40;
 const BELOW = 220;
-const room = (host: HTMLElement): Room => ({ top: ABOVE, bottom: host.clientHeight - BELOW });
+/** What stays free between the coin at its lowest and the text below it. */
+const CLEAR = 14;
+const room = (host: HTMLElement): Room => ({ top: ABOVE, bottom: host.clientHeight - BELOW - CLEAR });
 
 /** The least that shows the coin above the net, in pixels. */
-const LEAST = 116;
+const LEAST = 132;
 /** How far the bar at the bottom fades out above itself. */
 const FADE = 18;
 

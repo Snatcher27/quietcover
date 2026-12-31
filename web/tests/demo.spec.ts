@@ -115,6 +115,14 @@ for (const terms of [NEW, OLD]) {
     const sofar = await draws();
     await page.waitForTimeout(700);
     expect(await draws()).toBe(sofar);
+    // On a screen of another shape it is drawn again, once, so that it is not stretched.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(draws).toBeGreaterThan(sofar);
+    await page.waitForTimeout(300);
+    const turned = await draws();
+    await page.waitForTimeout(700);
+    expect(await draws()).toBe(turned);
+    await page.setViewportSize({ width: 390, height: 844 });
     await shot(page, 'step-3-sealing');
     await page.evaluate(() => {
       (window as unknown as { finishSealing: () => void }).finishSealing();
