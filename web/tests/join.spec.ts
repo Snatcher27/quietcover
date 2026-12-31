@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { decodeFunctionData, type Hex } from 'viem';
+import { decodeFunctionData, decodeFunctionResult, encodeFunctionResult, multicall3Abi, type Hex } from 'viem';
 
 import { quietCoverAbi } from '../src/lib/abi.ts';
+import { tokenAbi } from '../src/lib/tokenAbi.ts';
 import { chain, hasJoined, joinAs, newAccount, openRound, passTime, prepare, timeLeft } from './local/chain.ts';
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { addWallet } from './local/wallet.ts';
@@ -561,6 +562,14 @@ test('switching account while sealing drops the join, the choice and every opene
   expect(await hasJoined(id, second)).toBe(false);
 });
 
+/** When the permission just given ends, as the wallet was asked to set it. */
+async function permissionEnd() {
+  const { input } = await lastTransaction();
+  const { args } = decodeFunctionData({ abi: tokenAbi, data: input });
+  return Number(args[1]);
+}
+const secondsUntil = async (time: number) => time - Number((await chain.getBlock()).timestamp);
+
 test('a permission about to end is asked for again', async ({ page }) => {
   const account = await newAccount();
   const id = await openRound();
@@ -569,7 +578,48 @@ test('a permission about to end is asked for again', async ({ page }) => {
   await go(page, id);
   await button(page, 'Allow for one hour').click();
   await expect(button(page, /^Seal and join/)).toBeVisible();
-  await passTime(3_600);
+  const end = await permissionEnd();
+
+  // BNB testnet's nodes can say whether it will still hold in a few minutes. The local one cannot, so this does.
+  const askedFor: number[] = [];
+  await page.route(RPC_URLS[0], async (route) => {
+    const body = route.request().postDataJSON() as { method: string; params: [unknown, string, unknown, unknown] };
+    const time = body.method === 'eth_call' && (body.params[3] as { time?: Hex } | undefined)?.time;
+    if (!time) return route.continue();
+    askedFor.push(Number(time));
+    const response = await route.fetch({ postData: { ...body, params: body.params.slice(0, 2) } });
+    const answer = (await response.json()) as { result: Hex };
+    const results = decodeFunctionResult({ abi: multicall3Abi, functionName: 'aggregate3', data: answer.result });
+    const holds = encodeFunctionResult({ abi: tokenAbi, functionName: 'isOperator', result: Number(time) <= end });
+    const result = encodeFunctionResult({
+      abi: multicall3Abi,
+      functionName: 'aggregate3',
+      // After the number and the time of the block.
+      result: results.map((one, i) => (i === 2 ? { success: true, returnData: holds } : one)),
+    });
+    return route.fulfill({ json: { ...answer, result } });
+  });
+  await passTime((await secondsUntil(end)) - 600);
+  await page.reload();
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+  await passTime((await secondsUntil(end)) - 200);
+  await page.reload();
+  await expect(button(page, 'Allow for one hour')).toBeVisible();
+  // It still holds at this moment.
+  expect(await secondsUntil(end)).toBeGreaterThan(0);
+  expect(askedFor.length).toBeGreaterThan(1);
+});
+
+test('a permission that has ended is asked for again, also by a node that knows only the present', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await prepare(account, 100n, false);
+  await addWallet(page, account);
+  await go(page, id);
+  await button(page, 'Allow for one hour').click();
+  await expect(button(page, /^Seal and join/)).toBeVisible();
+  // It holds up to and including the second in which it ends.
+  await passTime((await secondsUntil(await permissionEnd())) + 1);
   await page.reload();
   await expect(button(page, 'Allow for one hour')).toBeVisible();
 });
