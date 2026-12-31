@@ -443,6 +443,24 @@ main:has(.guide) + .footer {
   translate: 0 calc(2.2 * var(--unit));
 }
 
+/* The coin on the right, and higher above a net that is nearer. */
+@media (min-width: 821px) {
+  .scene__still::before {
+    top: calc(var(--middle) + 0.7 * var(--unit));
+  }
+  .scene__coin {
+    top: calc(var(--middle) - (0.74 + 1.5) * var(--unit));
+    left: calc(50% + (2.75 - 1.5) * var(--unit));
+  }
+  .scene__line {
+    top: calc(var(--middle) + (0.54 - 0.8) * var(--unit));
+    left: calc(50% + (2.75 - 2.6) * var(--unit));
+  }
+  [data-place='net'] .scene__coin {
+    translate: 0 calc(2.46 * var(--unit));
+  }
+}
+
 /* Dims the net behind a text, so that it can be read. */
 .opening__text > div::before,
 .guide__text::before,
@@ -1743,9 +1761,6 @@ fieldset:disabled label {
     border-top: 1px solid var(--rule);
   }
 
-  .scene__still::before {
-    top: calc(var(--middle) + 1.6 * var(--unit));
-  }
   .opening__text,
   .opening__text:last-child {
     padding-block: 96px 0;
