@@ -152,6 +152,64 @@ test('retrying after a failed first load keeps the message and the focus until t
   await expect(button).toBeFocused();
 });
 
+test('the public view keeps its message, our own record and the focus while it tries again', async ({ page }) => {
+  const down = { now: true };
+  await mock(page, chain(), down);
+  await page.goto('/#/public');
+  const button = page.getByRole('alert').getByRole('button');
+  await expect(button).toHaveText('Try again');
+  const copy = page.getByRole('region', { name: 'Until then, a record of our own' });
+  await expect(copy).toBeVisible();
+  await page.unrouteAll();
+  await page.route(/bsc-testnet/, () => undefined);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveText('Trying again');
+  await expect(button).toBeFocused();
+  await expect(copy).toBeVisible();
+  await expect(page.getByText('Reading the round')).toHaveCount(0);
+});
+
+for (const width of [390, 1280]) {
+  test(`at ${String(width)} px the record reads as a table with each value under its side, and each row named once`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mock(page, chain(), { now: true });
+    await page.goto('/#/public');
+    const table = page.getByRole('region', { name: 'Until then, a record of our own' }).getByRole('table');
+    await expect(table).toMatchAriaSnapshot(`
+      - table:
+        - rowgroup:
+          - row:
+            - cell
+            - columnheader /^Everyone sees/
+            - columnheader /^Its owner sees/
+        - rowgroup:
+          - row /^Wallet 0x\\w{40} 0x\\w{4}…\\w{4}$/:
+            - rowheader "Wallet"
+            - cell /^0x\\w{40}$/
+            - cell /^0x\\w{4}…\\w{4}$/
+          - row /^Joined/:
+            - rowheader "Joined"
+            - cell /in this transaction$/
+            - cell /^\\d+ \\w+ \\d+, [^ ]+ [^ ]+$/
+          - row /^Side/:
+            - rowheader "Side"
+            - cell "Cannot be told from the next two values"
+            - cell /^(Buyer|Investor)$/
+          - row /^Cover asked for/:
+            - rowheader "Cover asked for"
+            - cell /^A reference, 0x/
+            - cell /^[\\d,.]+ test USDC$/
+    `);
+    // Every row has as many cells as the head, or a reader would put values under the wrong side.
+    for (const row of await table.getByRole('row').all()) {
+      await expect(row.locator(':is(th, td)').and(row.locator(':visible'))).toHaveCount(3);
+    }
+  });
+}
+
 test('a failed RPC shows a retry message, and trying again loads the rounds', async ({ page }) => {
   const down = { now: true };
   await mock(page, chain(), down);
@@ -524,6 +582,30 @@ for (const width of [320, 390, 768, 1280]) {
 
 const openRounds = (page: Page) => page.getByRole('heading', { name: 'Open rounds' });
 const topOf = (page: Page) => openRounds(page).evaluate((one) => one.getBoundingClientRect().top);
+
+for (const width of [390, 1280]) {
+  test(`at ${String(width)} px a reload of the address of the list lands on the list`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mock(page, chain());
+    await page.goto('/#/#rounds');
+    // From the top, from the list and from the end, with the answer of the chain sooner or later.
+    for (const from of [0, 1, 0.5, 0, 1, 0.5]) {
+      await expect(round(page, 0)).toBeVisible();
+      await page.evaluate((share) => {
+        scrollTo(0, share * document.body.scrollHeight);
+      }, from);
+      await page.waitForTimeout(150);
+      await page.reload();
+      await expect(round(page, 0)).toBeVisible();
+      // The browser puts back the place it had kept late, if at all.
+      await page.waitForTimeout(400);
+      expect(await topOf(page)).toBeGreaterThan(68);
+      expect(await topOf(page)).toBeLessThan(200);
+    }
+    // From then on the browser keeps the places for Back again.
+    expect(await page.evaluate(() => history.scrollRestoration)).toBe('auto');
+  });
+}
 
 for (const width of [390, 1280]) {
   test(`at ${String(width)} px links to the rounds land on the list from every page, and the logo on the top`, async ({

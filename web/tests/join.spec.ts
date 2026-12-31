@@ -74,6 +74,29 @@ test('someone with an empty wallet gets test money, gives permission, and buys c
   await expect(page.getByRole('status')).toContainText(['You asked for 1,000 of cover and paid 20.']);
 });
 
+test('each step has its name, and its button is on the first screen of a small laptop', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const account = await newAccount();
+  const id = await openRound();
+  await addWallet(page, account, { connected: false });
+  await go(page, id);
+  const step = async (name: string, act: string | RegExp) => {
+    await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      scrollTo(0, 0);
+    });
+    await expect(button(page, act)).toBeInViewport({ ratio: 1 });
+    await button(page, act).click();
+  };
+  await step('Step 1 of 4: connect a wallet', 'Connect wallet');
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await step('Step 2 of 4: get private money', /^Get [\d,]+ test USDC$/);
+  await step('Step 2 of 4: get private money', /^Allow [\d,]+$/);
+  await step('Step 2 of 4: get private money', /^Make [\d,]+ private$/);
+  await step('Step 3 of 4: give permission', 'Allow for one hour');
+  await step('Step 4 of 4: seal and join', `Seal and join round ${String(id)}`);
+});
+
 test('buying and investing send transactions that look the same, and nothing about the choice is kept', async ({
   page,
 }) => {

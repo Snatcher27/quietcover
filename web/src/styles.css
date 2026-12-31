@@ -383,7 +383,13 @@ main:has(.guide) + .footer {
 .contracts li {
   display: grid;
   grid-template-columns: minmax(150px, 1fr) auto auto;
-  gap: 4px 20px;
+  align-items: center;
+  column-gap: 20px;
+}
+/* High enough for a finger. */
+.contracts a {
+  justify-self: start;
+  padding-block: 11px;
 }
 
 /* The picture. Its measures come from src/scene/frame.ts: `--unit` and `--middle`. */
@@ -707,7 +713,7 @@ main:has(.guide) + .footer {
 /* One round in short: what it is, how it stands, its price, and one thing to do, each in a column of its own. */
 .line {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.95fr) minmax(0, 0.95fr) 176px;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.95fr) minmax(0, 0.95fr) 200px;
   gap: 6px 28px;
   align-items: center;
   padding-block: 24px 10px;
@@ -1047,6 +1053,12 @@ main:has(.guide) + .footer {
 .guide__status:not(:has(p)) {
   display: none;
 }
+/* No line of the net runs through these. */
+.guide__status,
+.guide__deadline {
+  background: var(--ink);
+  box-shadow: 0 0 0 8px var(--ink);
+}
 .guide .notice {
   margin-block: 0;
 }
@@ -1108,7 +1120,7 @@ main:has(.guide) + .footer {
 .join {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: clamp(28px, 3.4vw, 44px);
+  gap: clamp(24px, 2.6vw, 34px);
   padding-top: clamp(20px, 3vw, 40px);
 }
 .join .notice {
@@ -1141,44 +1153,67 @@ main:has(.guide) + .footer {
 .head > p {
   grid-column: 1 / -1;
 }
+/* Beside the step to take, so narrow and low. */
+.head--terms {
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 12px 20px;
+}
+.head--terms h1 {
+  font-size: clamp(2rem, 4vw, 2.9rem);
+}
+.head--terms h1 + p {
+  margin-top: 8px;
+}
+.head--terms .drawing {
+  --unit: 27px;
+  --middle: 27px;
+
+  height: 116px;
+}
+/* Room for the coin in the net. */
+.head--terms .drawing[data-place='net'] {
+  height: 148px;
+}
 /* When a round pays out. */
 .pays {
-  display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: 1.25fr 1fr 1.25fr;
   border-block: 1px solid #4c4a45;
 }
 .pays > div {
   display: grid;
-  align-content: space-between;
-  gap: 10px;
-  padding: 18px 24px 20px;
-  border-left: 1px solid var(--rule);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding-block: 8px;
 }
-.pays > div:first-child {
-  padding-left: 0;
-  border-left: 0;
+.pays > div + div {
+  border-top: 1px solid var(--rule);
 }
 .pays dt {
   color: var(--soft);
 }
 .pays dd {
-  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  font-size: 1.25rem;
   font-weight: 640;
   font-stretch: 112%;
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
 .pays .is-low {
-  font-size: clamp(3.4rem, 7vw, 5.2rem);
+  font-size: 2.5rem;
   letter-spacing: -0.05em;
-  line-height: 0.95;
+  line-height: 1;
 }
 .desk {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   gap: 44px clamp(40px, 6vw, 88px);
   align-items: start;
+}
+.desk__round {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 34px;
 }
 .desk__next {
   position: sticky;
@@ -1188,7 +1223,16 @@ main:has(.guide) + .footer {
   gap: 36px;
 }
 .desk__next > div > .guide__at {
-  margin-bottom: 26px;
+  margin-bottom: 20px;
+}
+/* On a level with the link above the round, so that the button of each step is on the first screen. */
+@media (min-width: 821px) {
+  .back + .desk .desk__next {
+    margin-top: -44px;
+  }
+  .desk__next :is(.panel, .money) {
+    gap: 14px;
+  }
 }
 .panel__acts {
   display: flex;
@@ -1712,6 +1756,11 @@ fieldset:disabled .side:hover strong {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+.letter__window a {
+  display: inline-block;
+  margin-block: -4px;
+  padding-block: 12px;
+}
 .reference {
   width: 100%;
 }
@@ -1999,20 +2048,17 @@ fieldset:disabled .side:hover strong {
   .drawing {
     display: none;
   }
-  .pays {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .pays > div {
-    padding: 12px 14px 14px;
+    padding-block: 6px;
   }
-  .pays > div:first-child {
-    grid-column: 1 / -1;
-    padding-inline: 0;
-    border-bottom: 1px solid var(--rule);
+  .pays dd {
+    font-size: 1.05rem;
   }
-  .pays > div:nth-child(2) {
-    padding-left: 0;
-    border-left: 0;
+  .pays .is-low {
+    font-size: 2rem;
+  }
+  .desk__round {
+    gap: 24px;
   }
   .compare tr > * {
     padding-right: 6px;
@@ -2026,13 +2072,6 @@ fieldset:disabled .side:hover strong {
   .compare .sealed {
     min-width: 84px;
     padding-inline: 6px;
-  }
-  .contracts a {
-    justify-self: start;
-    padding-block: 11px;
-  }
-  .contracts li {
-    row-gap: 0;
   }
   .sizes label {
     flex: 1 1 auto;
@@ -2165,7 +2204,8 @@ fieldset:disabled .side:hover strong {
   .letter__table {
     grid-template-columns: minmax(0, 1fr);
   }
-  .letter__table [role='rowheader'] {
+  .letter__table [role='rowheader'],
+  .letter__table thead [role='cell'] {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2173,9 +2213,6 @@ fieldset:disabled .side:hover strong {
     padding: 0;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-  .letter__table thead [role='cell'] {
-    display: none;
   }
   .letter__table [role='columnheader'] {
     grid-row: 1;
@@ -2220,7 +2257,9 @@ fieldset:disabled .side:hover strong {
     padding-block: 8px;
   }
   .letter__table [data-label]::after {
+    /* A screen reader has the name from the header of the row. */
     content: attr(data-label);
+    content: attr(data-label) / '';
     order: -1;
     font-size: 0.88rem;
     line-height: 1.3;
@@ -2268,7 +2307,8 @@ fieldset:disabled .side:hover strong {
     padding: 6px 6px 6px 0;
     font-size: 0.85rem;
   }
-  .everyone__table .link {
+  .everyone__table .link,
+  .everyone__table td span {
     white-space: nowrap;
   }
   .everyone__table .sealed {
@@ -2304,6 +2344,43 @@ fieldset:disabled .side:hover strong {
   }
 }
 @media (max-width: 620px) {
+  /* Joining: close together, so that the step to take is near. */
+  .desk__round .head > p {
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+  .desk:has(> .desk__round) {
+    gap: 30px;
+  }
+  .desk__round .choice,
+  .desk__round .outcomes {
+    gap: 14px;
+  }
+  .desk__round .amount {
+    margin-top: 14px;
+  }
+  .desk__round .outcomes dl > div {
+    grid-template-columns: minmax(0, 1fr) fit-content(52%);
+    grid-template-rows: auto;
+    gap: 2px 14px;
+    padding-block: 9px;
+  }
+  .desk__round .outcomes dt {
+    grid-row: auto;
+    font-size: 0.95rem;
+    line-height: 1.4;
+  }
+  .desk__round .outcomes dd:not(.fine) {
+    font-size: 1.2rem;
+    text-align: right;
+  }
+  .desk__round .outcomes dd.fine {
+    grid-column: 1 / -1;
+  }
+  .desk__round .outcomes > p {
+    font-size: 0.95rem;
+    line-height: 1.45;
+  }
   .contracts {
     display: grid;
     gap: 12px;
@@ -2359,7 +2436,8 @@ fieldset:disabled .side:hover strong {
   .everyone__table {
     font-size: 0.8rem;
   }
-  .everyone__table .link {
+  .everyone__table .link,
+  .everyone__table td span {
     white-space: normal;
     overflow-wrap: anywhere;
   }
