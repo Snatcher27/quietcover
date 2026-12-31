@@ -1181,7 +1181,7 @@ main:has(.guide) + .footer {
 }
 .pays > div {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(min-content, 1fr) auto;
   gap: 16px;
   align-items: center;
   padding-block: 8px;
@@ -1193,6 +1193,7 @@ main:has(.guide) + .footer {
   color: var(--soft);
 }
 .pays dd {
+  text-align: right;
   font-size: 1.25rem;
   font-weight: 640;
   font-stretch: 112%;
@@ -1226,7 +1227,7 @@ main:has(.guide) + .footer {
   margin-bottom: 20px;
 }
 /* On a level with the link above the round, so that the button of each step is on the first screen. */
-@media (min-width: 821px) {
+@media (min-width: 901px) {
   .back + .desk .desk__next {
     margin-top: -44px;
   }
