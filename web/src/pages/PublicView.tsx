@@ -263,7 +263,7 @@ function Picker({
         >
           {sorted.map((one) => (
             <option key={one.id} value={one.id}>
-              {`${String(one.id)}: ${statusOf(one, now).label.toLowerCase()}, ${wallets(one.participants)}`}
+              {`${String(one.id)}: ${wallets(one.participants)}, ${statusOf(one, now).label.toLowerCase()}`}
             </option>
           ))}
         </select>
