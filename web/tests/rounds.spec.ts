@@ -497,3 +497,26 @@ test('the picture rests while it is out of sight', async ({ page }) => {
   await page.waitForTimeout(500);
   expect(await draws()).toBe(before);
 });
+
+for (const width of [320, 390, 768, 1280]) {
+  test(`at ${String(width)} px nothing shows through the header, however far the page is scrolled`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mock(page, chain());
+    for (const path of ['', 'tour/4', 'join/0', 'positions', 'public/1']) {
+      await page.goto(`/#/${path}`);
+      await page.getByRole('heading').first().waitFor();
+      const header = page.locator('.masthead');
+      const atTop = await header.screenshot();
+      const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+      for (let y = 90; y < end; y += 170) {
+        await page.evaluate((to) => {
+          scrollTo(0, to);
+        }, y);
+        expect(atTop.equals(await header.screenshot()), `${path} at ${String(y)} px`).toBe(true);
+      }
+    }
+  });
+}

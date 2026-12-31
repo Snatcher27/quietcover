@@ -301,7 +301,16 @@ main > .page:has(+ .opening) {
   position: sticky;
   top: 0;
   z-index: 5;
-  background: linear-gradient(var(--ink) 60%, transparent);
+  background: var(--ink);
+}
+/* What scrolls under the header fades out before it. */
+.masthead::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 18px;
+  pointer-events: none;
+  background: linear-gradient(var(--ink), transparent);
 }
 .masthead__row {
   display: flex;
