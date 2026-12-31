@@ -269,7 +269,8 @@ function OfAccount({ account, snapshot, ...props }: ChoiceProps & { account: Add
   const wanted = /^\d{1,9}$/.test(id) ? Number(id) : undefined;
   const tx = useTransactions(account);
   const query = usePositions(account);
-  const positions = useSteady(query.positions, tx.pending !== null);
+  // Also while it is not clear whether something was sent: the step below counts what went wrong, and must stay.
+  const positions = useSteady(query.positions, tx.pending !== null || tx.asking !== null || tx.failed !== null);
 
   const isJoining = tx.subject?.kind === 'join' && !tx.failed && (tx.ended?.how ?? 'success') === 'success';
   const joining = isJoining ? tx.subject?.round : undefined;
