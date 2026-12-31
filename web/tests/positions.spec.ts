@@ -156,6 +156,8 @@ test('a slow or failing opening shows progress and a way to try again', async ({
   await expect(card(page, id)).toContainText('You invested50');
   await expect(main(page).getByRole('alert')).toHaveCount(0);
 
+  // The page's clock has been moved on. The local network refuses a signature from later than its newest block.
+  await passTime(60);
   await page.reload();
   await expect(button(page, 'Open my amounts')).toBeVisible();
   await page.evaluate(() => {
