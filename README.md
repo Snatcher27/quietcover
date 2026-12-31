@@ -7,10 +7,10 @@ sold it, or for how much. It runs on BNB Smart Chain testnet with free test mone
 **[Live demo](https://quietcover.snatcher.workers.dev)** · **[Video](VIDEO_URL)** · [Contracts](#contracts) ·
 [Test run on BNB testnet](docs/measurements.md) · [Design](docs/design.md)
 
-![The public view page of round 1. On the left, what the world sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, side and amounts are marked as sealed.](docs/images/public-view.png)
+![The public view page of round 1. On the left, what everyone sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, what its owner sees: a buyer who asked for 500 of cover, paid 10 and received 500.](docs/images/public-view.png)
 
-_The site showing round 1, read from BNB testnet without a wallet. The wallet is one of our own test wallets. Its amounts
-appear only as references to encrypted numbers._
+_The site showing round 1, read from BNB testnet without a wallet. The wallet is one of our own, so the
+site can show what its owner sees. On the chain, its amounts are only references to encrypted numbers._
 
 ## Who it is for
 
