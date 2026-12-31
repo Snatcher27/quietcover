@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { showDetails } from './local/details.ts';
+import { countDraws, scene } from './local/scene.ts';
 import { answerRpc, SOURCES, type MockState } from './mockChain.ts';
 
 const NOW = 1_800_000_000;
@@ -418,7 +419,81 @@ test('the first page offers two things, and is short at 390 px with eight rounds
   // Every open round has one thing to do in sight, and the rest behind its details.
   for (const one of await page.getByRole('article').all()) await expect(one.getByRole('link')).toHaveCount(1);
   await expect(round(page, 0).getByText('Wallets joined')).toBeHidden();
-  const height = await page.evaluate(() => document.documentElement.scrollHeight);
-  console.log(`Height at 390 px with eight rounds: ${String(height)} px`);
+  // Without the three texts over the picture, which are three and a half screens on their own.
+  const height = await page.evaluate(
+    () => document.documentElement.scrollHeight - (document.querySelector('.opening')?.clientHeight ?? 0),
+  );
+  console.log(`Height at 390 px with eight rounds, after the opening: ${String(height)} px`);
   expect(height).toBeLessThan(4_000);
+});
+
+const coin = (page: Page) => scene(page).locator('.scene__coin');
+
+test('without WebGL a still drawing stands in, and everything works', async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  const problems: string[] = [];
+  page.on('pageerror', ({ message }) => problems.push(message));
+  await mock(page, chain());
+  const loaded = page.waitForResponse(/assets\/scene-/);
+  await page.goto('/');
+  await loaded;
+  await expect(round(page, 0)).toBeVisible();
+  await expect(coin(page)).toBeVisible();
+  await page.getByRole('link', { name: 'See how it works' }).click();
+  await page.getByRole('link', { name: 'Next' }).click();
+  await expect(page).toHaveURL(/tour\/2$/);
+  await expect(coin(page)).toBeVisible();
+  await expect(scene(page).locator('canvas')).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test('the still drawing gives way to the moving one, and comes back when WebGL is lost', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(coin(page)).toBeHidden();
+  const canvas = scene(page).locator('canvas');
+  await canvas.evaluate((one: HTMLCanvasElement) => {
+    const lose = one.getContext('webgl2')?.getExtension('WEBGL_lose_context');
+    Object.assign(window, { lose });
+    lose?.loseContext();
+  });
+  await expect(coin(page)).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { lose: WEBGL_lose_context }).lose.restoreContext();
+  });
+  await expect(coin(page)).toBeHidden();
+});
+
+test('with reduced motion nothing moves by itself, and the picture still follows the page', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const draws = await countDraws(page);
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(round(page, 0)).toBeVisible();
+  await expect(coin(page)).toBeHidden();
+  await page.waitForTimeout(500);
+  const first = await draws();
+  expect(first).toBeGreaterThan(0);
+  await page.waitForTimeout(1_000);
+  expect(await draws()).toBe(first);
+  await page.evaluate(() => {
+    scrollTo(0, innerHeight);
+  });
+  await expect.poll(draws).toBeGreaterThan(first);
+});
+
+test('the picture rests while it is out of sight', async ({ page }) => {
+  const draws = await countDraws(page);
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(coin(page)).toBeHidden();
+  await page.evaluate(() => {
+    scrollTo(0, document.body.scrollHeight);
+  });
+  await page.waitForTimeout(500);
+  const before = await draws();
+  await page.waitForTimeout(500);
+  expect(await draws()).toBe(before);
 });

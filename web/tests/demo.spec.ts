@@ -18,6 +18,7 @@ import {
   send,
 } from './local/chain.ts';
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
+import { countDraws, scene } from './local/scene.ts';
 import { addWallet } from './local/wallet.ts';
 
 const NEW = { lowFor: 90, maxGap: 89 };
@@ -77,6 +78,8 @@ for (const terms of [NEW, OLD]) {
     const id = await demoRound(terms);
     const account = await newAccount();
     const wallet = await addWallet(page, account, { connected: false });
+    const draws = await countDraws(page);
+    const coinIs = (place: string) => expect(scene(page)).toHaveAttribute('data-place', place);
     await page.goto('/');
     await page.getByRole('link', { name: 'Try it', exact: true }).click();
 
@@ -97,12 +100,18 @@ for (const terms of [NEW, OLD]) {
     await button(page, 'Allow for one hour').click();
     await at(page, 3);
     await expect(main(page)).toContainText('The six wallets already in this round are ours');
+    await coinIs('up');
     await shot(page, 'step-3');
     await page.evaluate(() => {
       Object.assign(window, { sealing: new Promise((resolve) => Object.assign(window, { finishSealing: resolve })) });
     });
     await button(page, 'Seal and join').click();
     await expect(main(page)).toContainText('Sealing in your browser. Usually 5 to 15 seconds.');
+    // The picture leaves the processor to the encryption.
+    await page.waitForTimeout(300);
+    const sofar = await draws();
+    await page.waitForTimeout(700);
+    expect(await draws()).toBe(sofar);
     await shot(page, 'step-3-sealing');
     await page.evaluate(() => {
       (window as unknown as { finishSealing: () => void }).finishSealing();
@@ -118,7 +127,11 @@ for (const terms of [NEW, OLD]) {
     });
     await button(page, 'Lower the price').click();
     await expect(main(page)).toContainText('Waiting for Zama, about 20 seconds.');
+    await coinIs('line');
     await shot(page, 'step-5-waiting-for-zama');
+    const before = await draws();
+    await page.waitForTimeout(300);
+    expect(await draws()).toBeGreaterThan(before);
     await page.evaluate(() => {
       (window as unknown as { answer: () => void }).answer();
     });
@@ -127,6 +140,7 @@ for (const terms of [NEW, OLD]) {
     await expect(title(page, 'Check the price again')).toBeFocused();
     await expect(main(page)).toContainText(/Next check in \d+ seconds/);
     await expect(button(page, 'Check the price')).toHaveCount(0);
+    await coinIs('net');
     await shot(page, 'step-6-countdown');
     await passTime(terms === NEW ? 52 : 62);
     await expect(button(page, 'Check the price')).toBeVisible(SOON);
@@ -141,6 +155,7 @@ for (const terms of [NEW, OLD]) {
     await shot(page, 'step-7');
     await button(page, 'Open the payout').click();
     await at(page, 8);
+    await coinIs('net');
     await shot(page, 'step-8');
     await button(page, 'Collect').click();
 
@@ -150,6 +165,7 @@ for (const terms of [NEW, OLD]) {
     await button(page, 'Open my result').click();
     await expect(title(page, 'You paid 20. You received 1,000.')).toBeVisible();
     await expect(page.getByRole('row', { name: /^Received/ })).toHaveText(/1,000Sealed$/);
+    await coinIs('back');
     await shot(page, 'result');
     expect((await wallet.asked()).filter((one) => one === 'eth_sendTransaction')).toHaveLength(8);
     await page.getByRole('link', { name: 'See what everyone else sees' }).click();
@@ -670,6 +686,11 @@ test('if the test money cannot be had in one go, the three direct steps take ove
   const account = await newAccount();
   await addWallet(page, account);
   await chain.setCode({ address: DEPLOYMENT.demoHelper, bytecode: '0xfe' });
+  // As slow as a real one. The page reads everything again after an unclear error, and must not lose count meanwhile.
+  await page.route(RPC_URLS[0], async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await route.continue().catch(() => undefined);
+  });
   await page.goto('/#/try');
   await button(page, 'Get test money').click();
   // This node calls the first failure an error, and the page cannot tell yet what it means.
