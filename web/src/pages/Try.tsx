@@ -10,7 +10,7 @@ import { useSwitchNetwork } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { TransactionStatus } from '../components/TransactionStatus';
-import { Button, Compare, Loading, Notice, Sealed } from '../components/ui';
+import { Button, Compare, Loading, Notice, Price, Sealed } from '../components/ui';
 import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { demoHelperAbi } from '../lib/abi';
@@ -37,7 +37,7 @@ import {
   type DemoStep,
 } from '../lib/demo';
 import { visitorRound } from '../lib/drop';
-import { DROP_SECONDS, DROPPED_PRICE } from '../lib/feed';
+import { DROP_SECONDS, DROPPED_PRICE, priceAt } from '../lib/feed';
 import { formatAmount, formatDuration, formatPrice, formatTbnb, formatTime, timeLeft } from '../lib/format';
 import { OURS } from '../lib/ours';
 import { usePositions, type Position } from '../lib/positions';
@@ -53,6 +53,7 @@ import { STAGE_TEXT, useJoin } from '../lib/useJoin';
 import { useKnownMoney } from '../lib/useKnownMoney';
 import { useOpen } from '../lib/useOpen';
 import { feesFor, useWalletState, type WalletState } from '../lib/walletState';
+import { BACK, isLow, storyOf, UP } from '../scene/story';
 
 const STEPS = DEMO_KINDS.length;
 const FIRST_CHOICE: Choice = { side: 'buy', amount: '1000' };
@@ -85,7 +86,7 @@ function TryPage() {
       )}
       {!data ? (
         !query.error && (
-          <div className="page guide">
+          <div className="page guide-wait">
             <Loading what="the demo" />
           </div>
         )
@@ -102,7 +103,9 @@ function TryPage() {
   );
 }
 
-const BEFORE = { label: 'Before you start', at: 0, of: STEPS };
+/** After collecting, the coin is up again. */
+const DONE = { label: 'All steps done', done: STEPS, of: STEPS, story: BACK };
+const BEFORE = { label: 'Before you start', done: 0, of: STEPS, story: UP };
 
 /** Without a wallet: which round it would be, and connecting. */
 function Stranger({ snapshot, ...props }: ChoiceProps & { snapshot: Snapshot }) {
@@ -110,25 +113,32 @@ function Stranger({ snapshot, ...props }: ChoiceProps & { snapshot: Snapshot }) 
   const round = visitorRound(snapshot.rounds, now);
   if (!round) return <NoRound mayBeIn />;
   return (
-    <Guide {...BEFORE} title="Try it with free test money">
+    <Guide
+      {...BEFORE}
+      story={storyOf(round, 1, now)}
+      title="Try it with free test money"
+      act={<WalletButton />}
+      more={
+        <>
+          <p className="guide__phone">On a phone, this page must be open in your wallet app’s own browser.</p>
+          <Fold>
+            <p>
+              You need a browser wallet, such as MetaMask. Connecting shows your address to this site and moves no
+              money.
+            </p>
+            <p>
+              The demo is {STEPS} steps, and your wallet asks you to confirm each one. The network fees are paid in
+              tBNB, which is free: about {formatTbnb(feesFor(DEMO_COSTS, GAS_PRICE), 'up')} for all of them.
+            </p>
+            <p>
+              <Link to="/tour">See how it works first, without a wallet</Link>
+            </p>
+          </Fold>
+        </>
+      }
+    >
       <p className="guide__lead">Buy cover, let the price fall, and collect the payout. No real money is involved.</p>
       <ChoiceLine round={round} {...props} />
-      <div className="guide__act">
-        <WalletButton />
-      </div>
-      <p className="guide__phone">On a phone, this page must be open in your wallet app’s own browser.</p>
-      <Fold>
-        <p>
-          You need a browser wallet, such as MetaMask. Connecting shows your address to this site and moves no money.
-        </p>
-        <p>
-          The demo is {STEPS} steps, and your wallet asks you to confirm each one. The network fees are paid in tBNB,
-          which is free: about {formatTbnb(feesFor(DEMO_COSTS, GAS_PRICE), 'up')} for all of them.
-        </p>
-        <p>
-          <Link to="/tour">See how it works first, without a wallet</Link>
-        </p>
-      </Fold>
     </Guide>
   );
 }
@@ -136,32 +146,36 @@ function Stranger({ snapshot, ...props }: ChoiceProps & { snapshot: Snapshot }) 
 function WrongNetwork() {
   const { button, problem } = useSwitchNetwork();
   return (
-    <Guide {...BEFORE} title="Switch to BNB testnet">
+    <Guide {...BEFORE} title="Switch to BNB testnet" act={button}>
       <p className="guide__lead" role={problem ? 'alert' : undefined}>
         {problem ?? 'The demo runs only there. Your wallet will ask you to confirm.'}
       </p>
-      <div className="guide__act">{button}</div>
     </Guide>
   );
 }
 
 function NoRound({ mayBeIn }: { mayBeIn?: boolean }) {
   return (
-    <Guide {...BEFORE} title="No demo round is open right now">
-      <p className="guide__lead">
-        You can still see how it works, with a round that is over. Come back later to try it yourself.
-      </p>
-      <div className="guide__act">
+    <Guide
+      {...BEFORE}
+      title="No demo round is open right now"
+      act={
         <Link className="button" to="/tour">
           See how it works
         </Link>
-      </div>
-      {mayBeIn && (
-        <Fold title="Have you begun the demo already?">
-          <p>Connect the wallet you joined with, and you go on where you were.</p>
-          <WalletButton />
-        </Fold>
-      )}
+      }
+      more={
+        mayBeIn && (
+          <Fold title="Have you begun the demo already?">
+            <p>Connect the wallet you joined with, and you go on where you were.</p>
+            <WalletButton quiet />
+          </Fold>
+        )
+      }
+    >
+      <p className="guide__lead">
+        You can still see how it works, with a round that is over. Come back later to try it yourself.
+      </p>
     </Guide>
   );
 }
@@ -293,7 +307,7 @@ function OfAccount({ account, snapshot, ...props }: ChoiceProps & { account: Add
 
 function Reading({ query }: { query: { error: unknown; isFetching: boolean; refetch: () => unknown } }) {
   return (
-    <div className="page guide">
+    <div className="page guide-wait">
       {query.error ? (
         <Notice
           title="Your wallet’s state could not be read"
@@ -431,13 +445,108 @@ function Step({
   };
   const wait = pause ? { title: 'Joining opens again in', until: pause.until } : step.wait && waitFor(step.wait);
 
+  const [source] = round.sources;
+  const price8 = source && priceAt(source, now);
+  const story = storyOf(round, number, now);
+  // While it says something about this step.
+  const hasPrice = price8 != null && number <= 7 && round.phase <= Phase.Active && (number >= 4 || isLow(round, now));
+
   return (
     <Guide
       label={`Step ${String(number)} of ${String(STEPS)}`}
-      at={number}
+      done={number - 1}
       of={STEPS}
       heading={heading}
       title={pause ? 'Joining is paused' : words.title}
+      story={story}
+      // Sealing takes all the browser has.
+      paused={stage === 'preparing' || stage === 'sealing'}
+      price={
+        hasPrice && (
+          <span className={isLow(round, now) ? 'is-low' : undefined}>
+            <Price price8={price8} demo={source?.demo ?? null} />
+          </span>
+        )
+      }
+      act={
+        isFallback ? (
+          <GetTestMoney wallet={wallet} tx={tx} largest />
+        ) : wait ? (
+          <Countdown title={wait.title} seconds={wait.until === null ? null : wait.until - now} />
+        ) : (
+          <>
+            <Button key={number} busy={busy || (number === 3 && !made)} onClick={press}>
+              {words.button}
+            </Button>
+            {step.deadline && tx.pending === null && (
+              <p className="guide__deadline">
+                Confirm within <strong>{timeLeft(step.deadline.at - now)}</strong>, or{' '}
+                {step.deadline.canRestart ? 'the timer starts again.' : 'the price is back up before the payout opens.'}
+              </p>
+            )}
+          </>
+        )
+      }
+      status={
+        <>
+          <div role="status" className="progress-note">
+            {working === 'checking' && <p>Checking that this step is still needed.</p>}
+            {working === 'zama' && <p>Waiting for Zama, about 20 seconds. Then your wallet asks you to confirm.</p>}
+            {(stage === 'preparing' || stage === 'sealing') && (
+              <p>
+                {STAGE_TEXT[stage].title}. {STAGE_TEXT[stage].text}
+              </p>
+            )}
+            {wallet.busy && !isSending && (
+              <p>Your wallet still has a transaction waiting. This page goes on by itself when it is done.</p>
+            )}
+            {!busy && note && !note.failed && <p>{note.text}</p>}
+            {!busy && !note && news && <p>{news}</p>}
+            {!busy && step.deadline && !step.wait && <p className="hidden">You can press the button now.</p>}
+          </div>
+          {!busy && note?.failed && <Notice title="Nothing was sent">{note.text}</Notice>}
+          {!stage && problem && (!problem.passing || pause) && <Notice title={problem.title}>{problem.text}</Notice>}
+          {/* "Done" would be odd below the news that the step has to be done again. */}
+          {isOurs(tx, round.id) && !isUndone && working === null && (stage === null || isSending) && (
+            <TransactionStatus tx={tx} fate={tx.ended?.overtaken ? 'done' : 'due'} />
+          )}
+        </>
+      }
+      more={
+        <>
+          {number === 1 && !busy && hasMoney && cost && (
+            <p>
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  setSaid(wallet.balance);
+                }}
+              >
+                I have at least {cost}, go on
+              </button>
+            </p>
+          )}
+          {number === 1 && !busy && !isFallback && (
+            <p className="fine">
+              All {STEPS} steps together cost at most {formatTbnb(fees, 'up')} tBNB in network fees. You have{' '}
+              {formatTbnb(wallet.tbnb, 'down')}.
+            </p>
+          )}
+          {number === 3 && hasSaid && cost && !stage && (
+            <p className="fine">
+              You said that you have at least {cost}. With less, nothing is charged, you are not in the round, and this
+              wallet cannot join it again.
+            </p>
+          )}
+          <Fold>
+            {words.more}
+            <p className="fine">
+              This is round {round.id}. <Link to={`/public/${String(round.id)}`}>See its public record</Link>
+            </p>
+          </Fold>
+        </>
+      }
     >
       <p className="guide__lead">{pause ? statusOf(round, now).detail : words.text}</p>
       {gone !== null && number <= 3 && (
@@ -467,77 +576,6 @@ function Step({
           <p>{OURS}</p>
         </>
       )}
-      {isFallback ? (
-        <GetTestMoney wallet={wallet} tx={tx} largest />
-      ) : wait ? (
-        <Countdown title={wait.title} seconds={wait.until === null ? null : wait.until - now} />
-      ) : (
-        <div className="guide__act">
-          <Button key={number} busy={busy || (number === 3 && !made)} onClick={press}>
-            {words.button}
-          </Button>
-          {step.deadline && tx.pending === null && (
-            <p className="guide__deadline">
-              Confirm within <strong>{timeLeft(step.deadline.at - now)}</strong>, or{' '}
-              {step.deadline.canRestart ? 'the timer starts again.' : 'the price is back up before the payout opens.'}
-            </p>
-          )}
-        </div>
-      )}
-      <div className="guide__status">
-        <div role="status" className="progress-note">
-          {working === 'checking' && <p>Checking that this step is still needed.</p>}
-          {working === 'zama' && <p>Waiting for Zama, about 20 seconds. Then your wallet asks you to confirm.</p>}
-          {(stage === 'preparing' || stage === 'sealing') && (
-            <p>
-              {STAGE_TEXT[stage].title}. {STAGE_TEXT[stage].text}
-            </p>
-          )}
-          {wallet.busy && !isSending && (
-            <p>Your wallet still has a transaction waiting. This page goes on by itself when it is done.</p>
-          )}
-          {!busy && note && !note.failed && <p>{note.text}</p>}
-          {!busy && !note && news && <p>{news}</p>}
-          {!busy && step.deadline && !step.wait && <p className="hidden">You can press the button now.</p>}
-        </div>
-        {!busy && note?.failed && <Notice title="Nothing was sent">{note.text}</Notice>}
-        {!stage && problem && (!problem.passing || pause) && <Notice title={problem.title}>{problem.text}</Notice>}
-        {/* "Done" would be odd below the news that the step has to be done again. */}
-        {isOurs(tx, round.id) && !isUndone && working === null && (stage === null || isSending) && (
-          <TransactionStatus tx={tx} fate={tx.ended?.overtaken ? 'done' : 'due'} />
-        )}
-      </div>
-      {number === 1 && !busy && hasMoney && cost && (
-        <p>
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setSaid(wallet.balance);
-            }}
-          >
-            I have at least {cost}, go on
-          </button>
-        </p>
-      )}
-      {number === 1 && !busy && !isFallback && (
-        <p className="fine">
-          All {STEPS} steps together cost at most {formatTbnb(fees, 'up')} tBNB in network fees. You have{' '}
-          {formatTbnb(wallet.tbnb, 'down')}.
-        </p>
-      )}
-      {number === 3 && hasSaid && cost && !stage && (
-        <p className="fine">
-          You said that you have at least {cost}. With less, nothing is charged, you are not in the round, and this
-          wallet cannot join it again.
-        </p>
-      )}
-      <Fold>
-        {words.more}
-        <p className="fine">
-          This is round {round.id}. <Link to={`/public/${String(round.id)}`}>See its public record</Link>
-        </p>
-      </Fold>
     </Guide>
   );
 }
@@ -874,40 +912,50 @@ interface GetFeesProps {
 function GetFees({ account, wallet, fees, heading }: GetFeesProps) {
   const { copied, copy } = useCopy();
   return (
-    <Guide {...BEFORE} heading={heading} title="Get a little tBNB">
-      <p className="guide__lead">
-        It pays the network fees, and is free. Send your address to the Telegram bot {FAUCET_BOT}.
-      </p>
-      <p className="address guide__address">{account}</p>
-      <div className="guide__act">
-        {copied === 'yes' ? (
+    <Guide
+      {...BEFORE}
+      heading={heading}
+      title="Get a little tBNB"
+      act={
+        copied === 'yes' ? (
           <a className="button" href={FAUCET_BOT_URL} target="_blank" rel="noreferrer">
             How to reach the bot
           </a>
         ) : (
           <Button onClick={() => void copy(account)}>Copy my address</Button>
-        )}
-      </div>
-      <div role="status" className="progress-note">
-        {copied === 'yes' && <p>Copied. Paste it to the bot, then come back.</p>}
-        {copied === 'failed' && <p>Copying did not work here. Press and hold the address to copy it.</p>}
-      </div>
-      <p className="fine">
-        You need {formatTbnb(fees, 'up')} tBNB and have {formatTbnb(wallet.tbnb, 'down')}. This page goes on by itself
-        when it arrives.
+        )
+      }
+      status={
+        <div role="status" className="progress-note">
+          {copied === 'yes' && <p>Copied. Paste it to the bot, then come back.</p>}
+          {copied === 'failed' && <p>Copying did not work here. Press and hold the address to copy it.</p>}
+        </div>
+      }
+      more={
+        <>
+          <p className="fine">
+            You need {formatTbnb(fees, 'up')} tBNB and have {formatTbnb(wallet.tbnb, 'down')}. This page goes on by
+            itself when it arrives.
+          </p>
+          <Fold title="Other ways to get it">
+            <p>
+              According to BNB Chain, the bot asks for no BNB on the main network. The{' '}
+              <a href={FAUCET_URL} target="_blank" rel="noreferrer">
+                web faucet
+              </a>{' '}
+              is a second way, but asks for 0.002 BNB there.
+            </p>
+            <p>
+              <a href={explorerUrl(account)}>See this wallet on BscScan</a>
+            </p>
+          </Fold>
+        </>
+      }
+    >
+      <p className="guide__lead">
+        It pays the network fees, and is free. Send your address to the Telegram bot {FAUCET_BOT}.
       </p>
-      <Fold title="Other ways to get it">
-        <p>
-          According to BNB Chain, the bot asks for no BNB on the main network. The{' '}
-          <a href={FAUCET_URL} target="_blank" rel="noreferrer">
-            web faucet
-          </a>{' '}
-          is a second way, but asks for 0.002 BNB there.
-        </p>
-        <p>
-          <a href={explorerUrl(account)}>See this wallet on BscScan</a>
-        </p>
-      </Fold>
+      <p className="address guide__address">{account}</p>
     </Guide>
   );
 }
@@ -947,41 +995,43 @@ function Result({
   if (!isOpen) {
     const handles = [paid, cover, deposit, payout].filter((handle) => handle !== null);
     return (
-      <Guide label="All steps done" at={STEPS + 1} of={STEPS} heading={heading} title="See what you received">
-        <p className="guide__lead">
-          Sign once in your wallet to open it, for you alone. It is free and moves no money.
-        </p>
-        <div className="guide__act">
+      <Guide
+        {...DONE}
+        heading={heading}
+        title="See what you received"
+        act={
           <Button
             busy={opening !== null}
             onClick={() => void open(handles.map((handle) => ({ handle, contract: ADDRESSES.quietCover })))}
           >
             {opening ? 'Opening' : 'Open my result'}
           </Button>
-        </div>
-        <div className="guide__status">
-          <OpeningStatus opener={opener} />
-        </div>
-        <Fold>
-          <p>
-            Your money has arrived in your private balance already. The amounts are sealed, also to this page. Your
-            signature proves to Zama’s network that you are the owner. It is not a transaction.
-          </p>
-          <p>What you open stays on this page, and is gone when you reload or leave it.</p>
-          <p>
-            This was round {round.id}. <Link to={record}>See its public record</Link>
-          </p>
-          {again}
-        </Fold>
+        }
+        status={<OpeningStatus opener={opener} />}
+        more={
+          <Fold>
+            <p>
+              Your money has arrived in your private balance already. The amounts are sealed, also to this page. Your
+              signature proves to Zama’s network that you are the owner. It is not a transaction.
+            </p>
+            <p>What you open stays on this page, and is gone when you reload or leave it.</p>
+            <p>
+              This was round {round.id}. <Link to={record}>See its public record</Link>
+            </p>
+            {again}
+          </Fold>
+        }
+      >
+        <p className="guide__lead">
+          Sign once in your wallet to open it, for you alone. It is free and moves no money.
+        </p>
       </Guide>
     );
   }
   const isBuyer = coverValue > 0n;
   return (
     <Guide
-      label="All steps done"
-      at={STEPS + 1}
-      of={STEPS}
+      {...DONE}
       heading={heading}
       title={
         paidValue === 0n ? (
@@ -992,6 +1042,24 @@ function Result({
             <span className="guide__received">You received {formatAmount(received)}.</span>
           </>
         )
+      }
+      act={
+        <Link className="button" to={record}>
+          See what everyone else sees
+        </Link>
+      }
+      more={
+        <>
+          <Fold title="More about this result">
+            <p>{resultOf(round, { paid: paidValue, cover: coverValue, deposit: depositValue }, received)}</p>
+            <p>
+              All amounts are in test USDC. Only you can open them. But the six other wallets in this round are ours, so
+              we can work out your side, and nearly your amount, if you were the only other one. Strangers outside the
+              round cannot.
+            </p>
+          </Fold>
+          {again}
+        </>
       }
     >
       <Compare
@@ -1006,20 +1074,6 @@ function Result({
           { label: 'Received', you: formatAmount(received), everyone: <Sealed /> },
         ]}
       />
-      <div className="guide__act">
-        <Link className="button" to={record}>
-          See what everyone else sees
-        </Link>
-      </div>
-      <Fold title="More about this result">
-        <p>{resultOf(round, { paid: paidValue, cover: coverValue, deposit: depositValue }, received)}</p>
-        <p>
-          All amounts are in test USDC. Only you can open them. But the six other wallets in this round are ours, so we
-          can work out your side, and nearly your amount, if you were the only other one. Strangers outside the round
-          cannot.
-        </p>
-      </Fold>
-      {again}
     </Guide>
   );
 }

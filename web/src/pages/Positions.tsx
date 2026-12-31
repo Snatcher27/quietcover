@@ -8,7 +8,7 @@ import { GetAccount, useAccount } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
-import { Button, DemoBadge, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
+import { Button, DemoBadge, Loading, Notice, Sealed, Window } from '../components/ui';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { quietCoverAbi } from '../lib/abi';
 import { ADDRESSES } from '../lib/config';
@@ -43,13 +43,11 @@ function PositionsPage() {
       </header>
       <NotAnswering query={rounds} />
       {!account ? (
-        <Envelope className="envelope--single">
-          <Window className="panel">
-            <h2>Connect the wallet you joined with</h2>
-            <p>Your rounds are found on the chain by your address. Nothing about them is kept in this browser.</p>
-            <GetAccount />
-          </Window>
-        </Envelope>
+        <Window className="panel">
+          <h2>Connect the wallet you joined with</h2>
+          <p>Your rounds are found on the chain by your address. Nothing about them is kept in this browser.</p>
+          <GetAccount />
+        </Window>
       ) : rounds.data ? (
         // Everything opened goes at once with the account, before another one is shown.
         <OfAccount key={account} account={account} snapshot={rounds.data} />
@@ -112,15 +110,13 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
   }
   if (positions.length === 0) {
     return (
-      <Envelope className="envelope--single">
-        <Window className="panel">
-          <h2>This wallet has not joined a round yet</h2>
-          <p>If you joined with another wallet or account, switch to it. Otherwise, find a round that is open.</p>
-          <Link className="button" to="/">
-            See the rounds
-          </Link>
-        </Window>
-      </Envelope>
+      <Window className="panel">
+        <h2>This wallet has not joined a round yet</h2>
+        <p>If you joined with another wallet or account, switch to it. Otherwise, find a round that is open.</p>
+        <Link className="button" to="/">
+          See the rounds
+        </Link>
+      </Window>
     );
   }
 
@@ -201,7 +197,7 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
     void opener.open(sealed(handlesOf(position)));
   };
   return (
-    <Envelope tint={round.id} role="article" aria-labelledby={title} className="position">
+    <div role="article" aria-labelledby={title} className="position">
       <Window className="panel">
         <div className="position__head">
           <h2 id={title}>Round {round.id}</h2>
@@ -231,7 +227,7 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
         </p>
       </Window>
       <Values canReveal={canReveal} position={position} stake={stake} opened={opener.opened} />
-    </Envelope>
+    </div>
   );
 }
 

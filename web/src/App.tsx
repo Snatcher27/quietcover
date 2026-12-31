@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { HashRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router';
 
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -81,6 +81,56 @@ function ContinueDemo() {
   );
 }
 
+/** A coin over a net. */
+const Logo = () => (
+  <svg className="wordmark__logo" viewBox="0 0 26 24" fill="none" strokeWidth="2.4" aria-hidden="true">
+    <circle cx="13" cy="8" r="6.4" stroke="var(--amber)" />
+    <path d="M1 12c4 0 5 9.5 12 9.5S21 12 25 12" stroke="currentColor" />
+  </svg>
+);
+
+function Menu() {
+  // Only on a phone does it have to be opened.
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <nav
+      aria-label="Main"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        className="menu"
+        aria-expanded={isOpen}
+        aria-controls="menu"
+        onClick={() => {
+          setOpen(!isOpen);
+        }}
+      >
+        Menu
+      </button>
+      <ul id="menu" className={`nav${isOpen ? ' is-open' : ''}`}>
+        {NAV.map(({ to, label }) => (
+          <li key={to}>
+            <NavLink
+              to={to}
+              end={to === '/'}
+              onClick={() => {
+                setOpen(false);
+                // Null on the other pages: there the link leads to the top of the first one.
+                if (to === '/') document.getElementById('rounds')?.scrollIntoView();
+              }}
+            >
+              {label}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 function Site() {
   const main = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
@@ -94,20 +144,11 @@ function Site() {
       <header className="masthead">
         <div className="page masthead__row">
           <Link to="/" className="wordmark">
-            QuietCover
+            <Logo />
+            <span>QuietCover</span>
           </Link>
-          <nav aria-label="Main">
-            <ul className="nav">
-              {NAV.map(({ to, label }) => (
-                <li key={to}>
-                  <NavLink to={to} end={to === '/'}>
-                    {label}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <WalletButton />
+          <Menu />
+          <WalletButton quiet />
         </div>
       </header>
       <main ref={main} tabIndex={-1}>

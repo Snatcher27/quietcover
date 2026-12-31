@@ -9,7 +9,7 @@ import { useSwitchNetwork } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
-import { Button, Compare, DemoBadge, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
+import { Button, Compare, DemoBadge, Loading, Notice, Sealed, Window } from '../components/ui';
 import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { amountProblem, costOf, NO_CHOICE, type Choice, type Side } from '../lib/choice';
@@ -190,37 +190,35 @@ function Desk({
   const { round, other, now } = props;
   if (!takesJoins(round, now) && !stage) {
     return (
-      <Envelope tint={props.round.id} className="envelope--single">
-        <Window className="panel">
-          <h2>
-            {statusOf(round, now).label === 'Full'
-              ? 'Every place in this round is taken'
-              : 'This round takes no more joins'}
-          </h2>
-          {closed}
-          {other ? (
-            <>
-              <p>
-                Round {other.id} works the same way and still has a place. Your choice and your test money stay as they
-                are.
-              </p>
-              <Link className="button" to={`/join/${String(other.id)}`}>
-                Go on with round {other.id}
-              </Link>
-            </>
-          ) : (
+      <Window className="panel">
+        <h2>
+          {statusOf(round, now).label === 'Full'
+            ? 'Every place in this round is taken'
+            : 'This round takes no more joins'}
+        </h2>
+        {closed}
+        {other ? (
+          <>
             <p>
-              <Link to="/">Find an open round</Link>
+              Round {other.id} works the same way and still has a place. Your choice and your test money stay as they
+              are.
             </p>
-          )}
-        </Window>
-      </Envelope>
+            <Link className="button" to={`/join/${String(other.id)}`}>
+              Go on with round {other.id}
+            </Link>
+          </>
+        ) : (
+          <p>
+            <Link to="/">Find an open round</Link>
+          </p>
+        )}
+      </Window>
     );
   }
   return (
     <>
       <Progress step={step} />
-      <Envelope tint={props.round.id} className="desk">
+      <div className="desk">
         <Window>
           <ChoiceForm {...props} locked={stage !== null} />
         </Window>
@@ -228,7 +226,7 @@ function Desk({
           <Window>{children}</Window>
           {compared}
         </div>
-      </Envelope>
+      </div>
     </>
   );
 }
@@ -645,7 +643,7 @@ function Joined({
   const hidden = 'Not opened yet';
   const contract = ADDRESSES.quietCover;
   return (
-    <Envelope tint={round.id} className="desk desk--joined">
+    <div className="desk desk--joined">
       <Window className="panel">
         {!known ? (
           <>
@@ -726,6 +724,6 @@ function Joined({
           { label: 'Paid', you: known ? formatAmount(paidValue) : hidden, everyone: <Sealed /> },
         ]}
       />
-    </Envelope>
+    </div>
   );
 }

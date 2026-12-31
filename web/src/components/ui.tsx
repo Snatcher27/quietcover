@@ -1,6 +1,5 @@
-// The visual system. A window (white) holds what anyone can read. The printed lining of a security
-// envelope (the tint) stands wherever something is sealed, and is never used as mere decoration on
-// something that can be read.
+// The parts that every page is made of. Amber stands for the payout line, low prices, payouts and what is sealed, and
+// for nothing else that can be read.
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
 import { formatPrice } from '../lib/format';
@@ -23,37 +22,14 @@ export function Button({ quiet, busy, onClick, ...props }: ButtonProps) {
   );
 }
 
-/** An envelope, lined with one of three tints. Put `Window`s and `Sealed` values in it. */
-export function Envelope({
-  tint = 0,
-  className = '',
-  children,
-  ...props
-}: {
-  tint?: number;
-  className?: string;
-  children: ReactNode;
-  role?: string;
-  'aria-labelledby'?: string;
-}) {
-  return (
-    <div className={`envelope tint tint--${String(tint % 3)} ${className}`} {...props}>
-      {children}
-    </div>
-  );
-}
-
+/** Something set apart by a thin line. */
 export function Window({ className = '', children }: { className?: string; children: ReactNode }) {
   return <div className={`window ${className}`}>{children}</div>;
 }
 
 /** Stands in for a value that is encrypted. Always says so in words. */
 export function Sealed({ children = 'Sealed' }: { children?: ReactNode }) {
-  return (
-    <span className="sealed tint tint--0">
-      <span className="sealed__label">{children}</span>
-    </span>
-  );
+  return <span className="sealed">{children}</span>;
 }
 
 export const DemoBadge = () => <span className="demo">Demo price</span>;
@@ -92,13 +68,11 @@ export function Loading({ what }: { what: string }) {
     };
   }, []);
   return (
-    <div className="envelope envelope--loading tint tint--0">
-      <Window>
-        <p role="status">
-          Reading {what} from BNB testnet.
-          {slow && ' This is taking longer than usual. The network may be busy.'}
-        </p>
-      </Window>
+    <div className="loading">
+      <p role="status">
+        Reading {what} from BNB testnet.
+        {slow && ' This is taking longer than usual. The network may be busy.'}
+      </p>
     </div>
   );
 }

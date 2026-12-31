@@ -2,14 +2,15 @@ import { Link } from 'react-router';
 
 import { DropPrice } from '../components/DropPrice';
 import { MoveForward } from '../components/MoveForward';
+import { Opening } from '../components/Opening';
 import { RoundCard } from '../components/RoundCard';
-import { Button, Envelope, Loading, Notice, Sealed, Window } from '../components/ui';
-import { DEMO_HELPER } from '../lib/config';
+import { SealedCard } from '../components/SealedCard';
+import { Button, Loading, Notice } from '../components/ui';
+import { DEMO_HELPER, OWN_EXAMPLE } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { visitorRound } from '../lib/drop';
 import { formatTime } from '../lib/format';
 import { currentStep, isDemo, statusOf, takesJoins, type Round } from '../lib/roundStatus';
-import { useUnfinishedDemo } from '../lib/useUnfinishedDemo';
 
 const isOver = (round: Round, now: number) => currentStep(round, now) === 'collect';
 
@@ -95,8 +96,24 @@ export function Rounds() {
   );
   return (
     <>
-      <Hero />
-      <div className="page">
+      <Opening />
+      {OWN_EXAMPLE && (
+        <section className="page section numbers" aria-labelledby="numbers">
+          <div>
+            <h2 id="numbers">Your numbers stay sealed</h2>
+            <p>
+              Your side, your amount and your payout are encrypted on the chain. That your wallet joined a round, and
+              when, stays visible.
+            </p>
+            <p className="fine">
+              The card is a real record: round {OWN_EXAMPLE.round} on BNB testnet, with one of our own test wallets and
+              test money.
+            </p>
+          </div>
+          <SealedCard example={OWN_EXAMPLE} />
+        </section>
+      )}
+      <div className="page section" id="rounds">
         {failing &&
           (data ? (
             <Notice title="BNB testnet is not answering" action={retry}>
@@ -111,64 +128,6 @@ export function Rounds() {
         <Privacy />
       </div>
     </>
-  );
-}
-
-function Hero() {
-  const unfinished = useUnfinishedDemo();
-  return (
-    <div className="hero tint tint--hero">
-      <div className="page hero__row">
-        <Window className="hero__pitch">
-          <h1>Cover for the day a stablecoin slips. Your amounts stay sealed.</h1>
-          <p>
-            A test version on BNB testnet: buy cover with free test money, let the price fall, and collect a payout that
-            is encrypted on the chain.
-          </p>
-          <div className="hero__acts">
-            {unfinished === undefined ? (
-              <Link className="button" to="/try">
-                Try it
-              </Link>
-            ) : (
-              <Link className="button" to={`/try/${String(unfinished.id)}`}>
-                Continue the demo
-              </Link>
-            )}
-            <Link className="button button--quiet" to="/tour">
-              See how it works
-            </Link>
-          </div>
-        </Window>
-        <div role="group" aria-labelledby="slip-title" className="hero__slip">
-          <p id="slip-title" className="slip-title">
-            What the public sees when you join
-          </p>
-          <dl className="slip">
-            <div>
-              <dt>Your wallet address</dt>
-              <dd>Visible</dd>
-            </div>
-            <div>
-              <dt>The round and the time</dt>
-              <dd>Visible</dd>
-            </div>
-            <div>
-              <dt>Buying or investing</dt>
-              <dd>
-                <Sealed />
-              </dd>
-            </div>
-            <div>
-              <dt>Your amount</dt>
-              <dd>
-                <Sealed />
-              </dd>
-            </div>
-          </dl>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -220,7 +179,7 @@ function Privacy() {
     <section className="section" aria-labelledby="privacy">
       <h2 id="privacy">What is public, and what is sealed</h2>
       <div className="privacy">
-        <div className="window">
+        <div>
           <h3>Anyone can see</h3>
           <ul>
             <li>Your wallet address, and when you joined and collected</li>
@@ -229,23 +188,21 @@ function Privacy() {
             <li>Any amount of ordinary test USDC you make private, or turn back into ordinary test USDC</li>
           </ul>
         </div>
-        <Envelope className="privacy__sealed">
-          <Window>
-            <h3>Only you can open</h3>
-            <ul>
-              <li>Whether you bought cover or invested</li>
-              <li>Your amount and your premium</li>
-              <li>How much cover you got, and your payout</li>
-            </ul>
-          </Window>
-          <Window>
-            <h3>Nobody is allowed to open</h3>
-            <ul>
-              <li>The total cover, investments and premiums in a round</li>
-              <li>How many buyers and how many investors joined</li>
-            </ul>
-          </Window>
-        </Envelope>
+        <div className="privacy__sealed">
+          <h3>Only you can open</h3>
+          <ul>
+            <li>Whether you bought cover or invested</li>
+            <li>Your amount and your premium</li>
+            <li>How much cover you got, and your payout</li>
+          </ul>
+        </div>
+        <div className="privacy__sealed">
+          <h3>Nobody is allowed to open</h3>
+          <ul>
+            <li>The total cover, investments and premiums in a round</li>
+            <li>How many buyers and how many investors joined</li>
+          </ul>
+        </div>
       </div>
       <details>
         <summary>Who holds the key, and what can still be worked out</summary>

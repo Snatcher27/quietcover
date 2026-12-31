@@ -15,7 +15,8 @@ function useWallets() {
   return 'ethereum' in window ? connectors.map((connector) => ({ ...connector, name: 'Browser wallet' })) : [];
 }
 
-export function WalletButton() {
+/** `quiet`: something else on the page matters more. */
+export function WalletButton({ quiet = false }: { quiet?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   // There can be two of these on a page.
   const title = useId();
@@ -31,7 +32,7 @@ export function WalletButton() {
   return (
     <>
       <Button
-        quiet={account !== undefined}
+        quiet={quiet || account !== undefined}
         disabled={isReconnecting}
         aria-haspopup="dialog"
         aria-label={account ? `Your wallet, ${shortAddress(account)}` : undefined}

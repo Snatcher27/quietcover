@@ -10,11 +10,13 @@ import { NORMAL_PRICE } from '../lib/feed';
 import { formatAmount, formatDuration, formatPrice } from '../lib/format';
 import { useRoundPositions } from '../lib/positions';
 import { shortAddress } from '../lib/wallet';
+import { BACK, LINE, NET, UP, type Story } from '../scene/story';
 
 interface Screen {
   title: string;
   text: string;
   show: ReactNode;
+  story: Story;
 }
 
 /** How it works, in five screens and without a wallet, told with a round that one of our own wallets was in. */
@@ -28,23 +30,33 @@ export default function Tour() {
   if (!current) return <Navigate to="/tour" replace />;
   const isLast = at === screens.length;
   return (
-    <Guide label={`${String(at)} of ${String(screens.length)}`} at={at} of={screens.length} title={current.title}>
+    <Guide
+      label={`${String(at)} of ${String(screens.length)}`}
+      done={at}
+      of={screens.length}
+      title={current.title}
+      story={current.story}
+      act={
+        <div className="guide__pair">
+          {at > 1 && (
+            <Link className="button button--quiet" to={`/tour/${String(at - 1)}`}>
+              Back
+            </Link>
+          )}
+          <Link className="button" to={isLast ? '/try' : `/tour/${String(at + 1)}`}>
+            {isLast ? 'Try it yourself' : 'Next'}
+          </Link>
+        </div>
+      }
+      more={
+        <p className="fine">
+          A real record: round {OWN_EXAMPLE.round} on BNB testnet, with one of our own test wallets, test money and a
+          demo price.
+        </p>
+      }
+    >
       <p className="guide__lead">{current.text}</p>
       {current.show}
-      <div className="guide__act guide__act--pair">
-        {at > 1 && (
-          <Link className="button button--quiet" to={`/tour/${String(at - 1)}`}>
-            Back
-          </Link>
-        )}
-        <Link className="button" to={isLast ? '/try' : `/tour/${String(at + 1)}`}>
-          {isLast ? 'Try it yourself' : 'Next'}
-        </Link>
-      </div>
-      <p className="fine">
-        A real record: round {OWN_EXAMPLE.round} on BNB testnet, with one of our own test wallets, test money and a demo
-        price.
-      </p>
     </Guide>
   );
 }
@@ -84,6 +96,7 @@ function screensFor(
   return [
     {
       title: 'Buying cover tells everyone what you fear',
+      story: UP,
       text: 'On an ordinary public contract, anyone could look up what this wallet holds and is afraid of losing.',
       show: (
         <Rows
@@ -98,6 +111,7 @@ function screensFor(
     },
     {
       title: 'QuietCover seals it first',
+      story: UP,
       text: `Our wallet asked for ${String(asked)} of cover and paid ${String(cost)}. Its side and amount were encrypted before they were sent.`,
       show: (
         <Rows
@@ -112,6 +126,7 @@ function screensFor(
     },
     {
       title: 'What the world sees instead',
+      story: LINE,
       text: 'That this wallet joined, and when, is public. The rest are references to encrypted numbers, and show neither side nor amount.',
       show: (
         <>
@@ -131,6 +146,7 @@ function screensFor(
     },
     {
       title: 'The price falls, and checks prove it',
+      story: NET,
       text: `The demo price fell from ${formatPrice(NORMAL_PRICE)} to ${formatPrice(dropped8)}. Once checks had shown it low for ${formatDuration(lowFor)}, the payout opened.`,
       show: (
         <ol className="guide__checks">
@@ -148,6 +164,7 @@ function screensFor(
     },
     {
       title: 'Only the owner can open the payout',
+      story: BACK,
       text: `Our wallet had paid ${String(cost)} and received ${String(got)}. We show it because the wallet is ours.`,
       show: (
         <Rows
