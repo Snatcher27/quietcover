@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { HashRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router';
 
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -7,14 +7,15 @@ import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
 import { ADDRESSES, DEMO_HELPER, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
 import { canCloseEarly } from './lib/roundStatus';
-import { usePageChange } from './lib/usePageChange';
+import { useIsNarrow } from './lib/useIsNarrow';
+import { ROUNDS, usePageChange } from './lib/usePageChange';
 import { useUnfinishedDemo } from './lib/useUnfinishedDemo';
 import { Rounds } from './pages/Rounds';
 import Tour from './pages/Tour';
 
 /** Add a page here and to the routes below. */
 const NAV = [
-  { to: '/', label: 'Rounds' },
+  { to: ROUNDS, label: 'Rounds' },
   { to: '/positions', label: 'Your positions' },
   { to: '/public', label: 'Public view' },
 ];
@@ -47,7 +48,7 @@ function NotFound() {
     <div className="page section">
       <h1>This page does not exist</h1>
       <p>
-        <Link to="/">See the rounds</Link>
+        <Link to={ROUNDS}>See the rounds</Link>
       </p>
     </div>
   );
@@ -92,11 +93,30 @@ const Logo = () => (
 function Menu() {
   // Only on a phone does it have to be opened.
   const [isOpen, setOpen] = useState(false);
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const closeOutside = ({ target }: PointerEvent) => {
+      if (!nav.current?.contains(target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+    };
+  }, [isOpen]);
   return (
     <nav
+      ref={nav}
       aria-label="Main"
+      onBlur={({ currentTarget, relatedTarget }) => {
+        // Null when the window itself loses the focus, or a tap lands on nothing.
+        if (relatedTarget && !currentTarget.contains(relatedTarget)) setOpen(false);
+      }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') setOpen(false);
+        if (event.key !== 'Escape' || !isOpen) return;
+        setOpen(false);
+        // What had the focus in the list is gone.
+        nav.current?.querySelector('button')?.focus();
       }}
     >
       <button
@@ -115,11 +135,9 @@ function Menu() {
           <li key={to}>
             <NavLink
               to={to}
-              end={to === '/'}
+              end={to === ROUNDS}
               onClick={() => {
                 setOpen(false);
-                // Null on the other pages: there the link leads to the top of the first one.
-                if (to === '/') document.getElementById('rounds')?.scrollIntoView();
               }}
             >
               {label}
@@ -134,6 +152,7 @@ function Menu() {
 function Site() {
   const main = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
+  const isNarrow = useIsNarrow();
   usePageChange(main);
   return (
     <>
@@ -147,8 +166,18 @@ function Site() {
             <Logo />
             <span>QuietCover</span>
           </Link>
-          <Menu />
-          <WalletButton quiet />
+          {/* In the order in which they stand on the screen, for the keyboard. */}
+          {isNarrow ? (
+            <>
+              <WalletButton key="wallet" quiet />
+              <Menu key="menu" />
+            </>
+          ) : (
+            <>
+              <Menu key="menu" />
+              <WalletButton key="wallet" quiet />
+            </>
+          )}
         </div>
       </header>
       <main ref={main} tabIndex={-1}>

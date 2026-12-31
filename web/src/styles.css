@@ -526,7 +526,20 @@ main:has(.guide) + .footer {
 @media (min-width: 821px) {
   .opening__text {
     display: grid;
-    align-content: center;
+    align-content: safe center;
+  }
+}
+/* A phone held sideways: the text begins clear of the header and its fade. */
+@media (min-width: 821px) and (max-height: 560px) {
+  .opening__text,
+  .opening__text:last-child {
+    padding-top: calc(var(--head) + 28px);
+  }
+  .opening h1 {
+    font-size: 2.6rem;
+  }
+  .opening .opening__number {
+    font-size: 4.2rem;
   }
 }
 .opening__text > div {
@@ -654,8 +667,9 @@ main:has(.guide) + .footer {
 .group > * {
   width: 100%;
 }
-.group > h2 {
+.rounds > h2 {
   margin-bottom: 34px;
+  scroll-margin-top: 28px;
 }
 .group > .line:first-of-type {
   border-top: 1px solid #4c4a45;
@@ -1791,6 +1805,12 @@ fieldset:disabled label {
   .opening__acts {
     margin-top: 22px;
   }
+  /* A phone held sideways has no room for the picture below the text. */
+  @media (max-height: 560px) {
+    .opening__picture .scene {
+      visibility: hidden;
+    }
+  }
   .opening__acts .button {
     flex: 1;
     padding-inline: 12px;
@@ -1816,6 +1836,10 @@ fieldset:disabled label {
   .guide__lead {
     font-size: 1rem;
   }
+  .guide .slip > div {
+    min-height: 46px;
+    padding-block: 6px;
+  }
   .guide__at {
     margin-bottom: 6px;
   }
@@ -1826,14 +1850,16 @@ fieldset:disabled label {
   .guide__price {
     font-size: 1.6rem;
   }
+  /* The least height is also in src/components/Guide.tsx. */
   .guide__scene {
     position: relative;
     inset: auto;
-    flex: 1 0 180px;
+    order: 1;
+    flex: 1 0 116px;
     margin-inline: calc(-1 * var(--gut));
   }
   .guide__text {
-    order: -1;
+    order: -2;
     padding-bottom: 14px;
   }
   /* The small coins fly up to here. */
@@ -1848,14 +1874,19 @@ fieldset:disabled label {
     inset: -40px 0 -220px;
     height: auto;
   }
+  /* Without room for the coin above the net, neither is shown. */
+  .guide[data-bare] .guide__scene {
+    display: none;
+  }
   .guide__more {
-    order: 1;
+    order: -1;
     gap: 6px;
-    margin-top: 8px;
+    padding-bottom: 10px;
   }
   .guide__dock {
     order: 2;
     gap: 10px;
+    margin-top: auto;
     padding-block: 12px max(22px, env(safe-area-inset-bottom));
   }
   .guide__dock > .button {
@@ -1880,9 +1911,10 @@ fieldset:disabled label {
   .guide__dock::before {
     content: '';
     position: absolute;
-    inset: -18px calc(-1 * var(--gut)) 0;
+    /* `--cover` reaches up to the gap above the line that this edge would cut through. See src/components/Guide.tsx. */
+    inset: calc(-1 * (var(--fade, 18px) + var(--cover, 0px))) calc(-1 * var(--gut)) 0;
     z-index: -1;
-    background: linear-gradient(transparent, var(--ink) 18px);
+    background: linear-gradient(transparent, var(--ink) var(--fade, 18px));
   }
   html:has(.guide__dock) {
     scroll-padding-bottom: 110px;

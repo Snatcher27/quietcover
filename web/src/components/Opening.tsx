@@ -73,7 +73,7 @@ export function Opening() {
   const unfinished = useUnfinishedDemo();
   const stage = useRef<HTMLDivElement>(null);
   const price = useRef<HTMLSpanElement>(null);
-  const money = useRef<HTMLParagraphElement>(null);
+  const money = useRef<HTMLSpanElement>(null);
   const [place, setPlace] = useState<Place>('up');
   useNumbers(stage, price, money);
   const at = useCallback(() => (stage.current ? passed(stage.current) : 0), []);
@@ -124,9 +124,11 @@ export function Opening() {
             <div className="opening__text">
               <div>
                 <p className="opening__number">
-                  <span ref={price} className="is-low">
+                  {/* A screen reader gets the number at which it ends, not each one on the way. */}
+                  <span ref={price} className="is-low" aria-hidden="true">
                     {formatPrice(OWN_EXAMPLE.dropped8)}
                   </span>
+                  <span className="hidden">{formatPrice(OWN_EXAMPLE.dropped8)}</span>
                   <DemoBadge />
                 </p>
                 <h2>At $0.97 or below, your cover starts to count</h2>
@@ -139,15 +141,18 @@ export function Opening() {
             </div>
             <div className="opening__text">
               <div>
-                <p ref={money} className="opening__number is-paid">
-                  {formatAmount(OWN_EXAMPLE.received)}
+                <p className="opening__number is-paid">
+                  <span ref={money} aria-hidden="true">
+                    {formatAmount(OWN_EXAMPLE.received)}
+                  </span>
+                  <span className="hidden">{formatAmount(OWN_EXAMPLE.received)}</span>
                 </p>
                 <h2>
                   We paid {formatAmount(OWN_EXAMPLE.paid)}. We received {formatAmount(OWN_EXAMPLE.received)}.
                 </h2>
                 <p>
-                  Investors put up the money before cover starts, so it is there when the price falls. This was our own
-                  wallet in round {OWN_EXAMPLE.round}, with test money.
+                  Investors put up the money before cover starts, so the cover you get is backed when the price falls.
+                  This was our own wallet in round {OWN_EXAMPLE.round}, with test money.
                 </p>
               </div>
             </div>

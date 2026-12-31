@@ -25,6 +25,7 @@ import { tokenAbi } from '../lib/tokenAbi';
 import { isAbout, useTransactions, type Kind, type Transactions } from '../lib/transactions';
 import { useChoice } from '../lib/useChoice';
 import { useFocusKeeper } from '../lib/useFocusWhen';
+import { ROUNDS } from '../lib/usePageChange';
 import { STAGES, STAGE_TEXT, useJoin, type Stage } from '../lib/useJoin';
 import { useOpen, type Opener } from '../lib/useOpen';
 import { shortAddress } from '../lib/wallet';
@@ -46,7 +47,7 @@ function JoinPage() {
   return (
     <div className="page join">
       <p className="back">
-        <Link to="/">All rounds</Link>
+        <Link to={ROUNDS}>All rounds</Link>
       </p>
       <NotAnswering query={{ data, error, isFetching, refetch }} />
       {round && data ? (
@@ -57,8 +58,13 @@ function JoinPage() {
           <p>
             {data.unread.includes(number)
               ? 'BNB testnet did not return it just now. This page tries again every few seconds.'
-              : 'Go back to the list to find one that is open.'}
+              : 'The list shows every round, and which of them are open.'}
           </p>
+          {!data.unread.includes(number) && (
+            <p>
+              <Link to={ROUNDS}>Find an open round</Link>
+            </p>
+          )}
         </>
       ) : (
         !error && <Loading what="the round" />
@@ -209,7 +215,7 @@ function Desk({
           </>
         ) : (
           <p>
-            <Link to="/">Find an open round</Link>
+            <Link to={ROUNDS}>Find an open round</Link>
           </p>
         )}
       </Window>
@@ -668,7 +674,7 @@ function Joined({
               Your private balance was smaller than what you would have paid. This wallet cannot join round {round.id}{' '}
               again. You can make more test money private and join another round, or use another wallet for this one.
             </p>
-            <Link className="button" to={other ? `/join/${String(other.id)}` : '/'}>
+            <Link className="button" to={other ? `/join/${String(other.id)}` : ROUNDS}>
               {other ? `Go on with round ${String(other.id)}` : 'Find another round'}
             </Link>
           </div>

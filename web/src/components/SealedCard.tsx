@@ -31,7 +31,12 @@ function Scramble({ text, late }: { text: string; late: number }) {
       cancelAnimationFrame(next);
     };
   }, [text, late]);
-  return <span ref={place} />;
+  return (
+    <>
+      <span ref={place} aria-hidden="true" />
+      <span className="hidden">{text}</span>
+    </>
+  );
 }
 
 /** Leans the card towards the pointer. */

@@ -57,8 +57,7 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
     </RoundCard>
   );
   return (
-    <section aria-labelledby="open" className="group">
-      <h2 id="open">Open rounds</h2>
+    <div className="group">
       {!open.some((round) => takesJoins(round, now)) && (
         <p className="empty">
           {unread.length === 0
@@ -81,7 +80,7 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
         </details>
       )}
       <Rules />
-    </section>
+    </div>
   );
 }
 
@@ -113,7 +112,11 @@ export function Rounds() {
           <SealedCard example={OWN_EXAMPLE} />
         </section>
       )}
-      <div className="page section" id="rounds">
+      <section className="page section rounds" aria-labelledby="rounds">
+        {/* Links from the menu and from other pages lead here. */}
+        <h2 id="rounds" tabIndex={-1}>
+          Open rounds
+        </h2>
         {failing &&
           (data ? (
             <Notice title="BNB testnet is not answering" action={retry}>
@@ -125,6 +128,8 @@ export function Rounds() {
             </Notice>
           ))}
         {data ? <RoundList snapshot={data} /> : !failing && <Loading what="the rounds" />}
+      </section>
+      <div className="page">
         <Privacy />
       </div>
     </>

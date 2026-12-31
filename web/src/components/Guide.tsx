@@ -1,6 +1,6 @@
 // The frame of the guided demo and of the tour: one idea or one step at a time, with one thing to press, and the
 // picture that goes with it.
-import type { ReactNode, RefObject } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 
 import type { Room } from '../scene/frame';
 import type { Story } from '../scene/story';
@@ -33,6 +33,73 @@ const ABOVE = 40;
 const BELOW = 220;
 const room = (host: HTMLElement): Room => ({ top: ABOVE, bottom: host.clientHeight - BELOW });
 
+/** The least that shows the coin above the net, in pixels. */
+const LEAST = 116;
+/** How far the bar at the bottom fades out above itself. */
+const FADE = 18;
+
+/** The top of the first line that is only partly above `edge`, or in the fade that ends at `bar`. */
+function cutLine(parts: readonly (Element | null)[], edge: number, bar: number): number | undefined {
+  for (const part of parts) {
+    if (!part) continue;
+    const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.parentElement?.checkVisibility()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const { top, bottom, width } of range.getClientRects()) {
+        // What only a screen reader gets is 1 px wide.
+        if (width > 1 && top + scrollY < bar && bottom + scrollY > edge) return top + scrollY;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * On a phone, the first screen shows only whole things: the picture leaves when there is no room for the coin above its
+ * net, and the bar at the bottom begins between two lines.
+ */
+function useWholeThings() {
+  const guide = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = guide.current;
+    if (!element) return;
+    const parts = ['text', 'more', 'dock'].map((name) => element.querySelector<HTMLElement>(`.guide__${name}`));
+    const [text = null, more = null, dock = null] = parts;
+    const fit = () => {
+      const { display, minHeight, paddingTop } = getComputedStyle(element);
+      // Side by side: everything has its place.
+      if (display !== 'flex') {
+        delete element.dataset.bare;
+        element.style.removeProperty('--cover');
+        element.style.removeProperty('--fade');
+        return;
+      }
+      const taken = parts.reduce((sum, part) => sum + (part?.offsetHeight ?? 0), parseFloat(paddingTop));
+      element.toggleAttribute('data-bare', parseFloat(minHeight) - taken < LEAST);
+      // Where the bar begins while the page is at its top. Above it, what is behind it fades out.
+      const bar = innerHeight - (dock?.offsetHeight ?? 0);
+      const line =
+        dock && getComputedStyle(dock).position === 'sticky' ? cutLine([text, more], bar - FADE, bar) : undefined;
+      // With room for the frame of what is in the line, and next to no fade over the line before it.
+      element.style.setProperty('--cover', line === undefined ? '0px' : `${String(Math.ceil(bar - line) + 2)}px`);
+      element.style.setProperty('--fade', `${String(line === undefined ? FADE : 4)}px`);
+    };
+    fit();
+    const sizes = new ResizeObserver(fit);
+    for (const part of parts) if (part) sizes.observe(part);
+    addEventListener('resize', fit);
+    document.fonts.addEventListener('loadingdone', fit);
+    return () => {
+      sizes.disconnect();
+      removeEventListener('resize', fit);
+      document.fonts.removeEventListener('loadingdone', fit);
+    };
+  });
+  return guide;
+}
+
 export function Guide({
   label,
   done,
@@ -47,8 +114,9 @@ export function Guide({
   status,
   more,
 }: GuideProps) {
+  const guide = useWholeThings();
   return (
-    <div className="guide">
+    <div ref={guide} className="guide">
       <div className="guide__scene">
         <Scene {...story} room={room} paused={paused} />
       </div>

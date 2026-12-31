@@ -20,6 +20,7 @@ import {
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { countDraws, scene } from './local/scene.ts';
 import { addWallet } from './local/wallet.ts';
+import { expectWholeThings } from './local/whole.ts';
 
 const NEW = { lowFor: 90, maxGap: 89 };
 const OLD = { lowFor: 120, maxGap: 100 };
@@ -33,7 +34,9 @@ const sent = (address: Address) => chain.getTransactionCount({ address });
 const SOON = { timeout: 20_000 };
 
 let shots = 0;
+/** Every step that is kept as a picture is also looked at on a tall and on a low phone. */
 async function shot(page: Page, name: string) {
+  await expectWholeThings(page);
   const { SHOTS } = process.env;
   if (!SHOTS) return;
   await page.evaluate(() => {

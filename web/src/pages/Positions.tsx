@@ -21,6 +21,7 @@ import { NOT_CHARGED, resultOf, type Stake } from '../lib/result';
 import { canCloseEarly, currentStep, isDemo, Phase, statusOf, type Round } from '../lib/roundStatus';
 import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
 import { useFocusWhen } from '../lib/useFocusWhen';
+import { ROUNDS } from '../lib/usePageChange';
 import { useOpen, type Opener } from '../lib/useOpen';
 import { useWalletState } from '../lib/walletState';
 
@@ -113,7 +114,7 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
       <Window className="panel">
         <h2>This wallet has not joined a round yet</h2>
         <p>If you joined with another wallet or account, switch to it. Otherwise, find a round that is open.</p>
-        <Link className="button" to="/">
+        <Link className="button" to={ROUNDS}>
           See the rounds
         </Link>
       </Window>

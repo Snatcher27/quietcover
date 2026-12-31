@@ -16,6 +16,8 @@ interface Screen {
   title: string;
   text: string;
   show: ReactNode;
+  /** Where this is from, for those who want to know. */
+  source?: string;
   story: Story;
 }
 
@@ -31,7 +33,7 @@ export default function Tour() {
   const isLast = at === screens.length;
   return (
     <Guide
-      label={`${String(at)} of ${String(screens.length)}`}
+      label={`${String(at)} of ${String(screens.length)}. Test money and a demo price`}
       done={at}
       of={screens.length}
       title={current.title}
@@ -50,8 +52,8 @@ export default function Tour() {
       }
       more={
         <p className="fine">
-          A real record: round {OWN_EXAMPLE.round} on BNB testnet, with one of our own test wallets, test money and a
-          demo price.
+          {current.source && `${current.source} `}A real record: round {OWN_EXAMPLE.round} on BNB testnet, with one of
+          our own test wallets, test money and a demo price.
         </p>
       }
     >
@@ -129,20 +131,16 @@ function screensFor(
       story: LINE,
       text: 'That this wallet joined, and when, is public. The rest are references to encrypted numbers, and show neither side nor amount.',
       show: (
-        <>
-          <Rows
-            rows={[
-              { label: 'Wallet', value: wallet },
-              { label: 'Cover', value: <Reference handle={record.cover} /> },
-              { label: 'Invested', value: <Reference handle={record.deposit} /> },
-              { label: 'Paid', value: <Reference handle={record.paid} /> },
-            ]}
-          />
-          <p className="fine">
-            {record.isLive ? 'Read from BNB testnet just now.' : 'Our copy: BNB testnet has not answered yet.'}
-          </p>
-        </>
+        <Rows
+          rows={[
+            { label: 'Wallet', value: wallet },
+            { label: 'Cover', value: <Reference handle={record.cover} /> },
+            { label: 'Invested', value: <Reference handle={record.deposit} /> },
+            { label: 'Paid', value: <Reference handle={record.paid} /> },
+          ]}
+        />
       ),
+      source: record.isLive ? 'Read from BNB testnet just now.' : 'Our copy: BNB testnet has not answered yet.',
     },
     {
       title: 'The price falls, and checks prove it',

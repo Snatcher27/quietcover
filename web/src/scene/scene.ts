@@ -21,6 +21,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 
 import { CAMERA, type Frame } from './frame';
 import glyph from './glyph.json';
+import { nextThrift, type Thrift } from './pace';
 
 const INK = 0x07080b;
 const CREAM = 0xf3efe6;
@@ -190,7 +191,8 @@ function studio(canvas: HTMLCanvasElement) {
     for (const { group, i, ...at } of others) {
       const sunk = span(p, 0.35 + i * 0.06, 1.2 + i * 0.06);
       const bob = Math.sin(t * 0.7 + i * 2) * 0.16;
-      group.position.set(x + at.x * (isWide ? 1 : 0.72), (isWide ? at.y - 0.4 : at.y * 0.6 - 1.75) + bob - sunk, at.z);
+      // On a phone they stay below the top of the coin, as the text ends there.
+      group.position.set(x + at.x * (isWide ? 1 : 0.72), (isWide ? at.y - 0.4 : at.y * 0.42 - 1.85) + bob - sunk, at.z);
       group.rotation.set(0.25, t * (0.35 + i * 0.08) + i, 0.15);
     }
 
@@ -253,8 +255,6 @@ function studio(canvas: HTMLCanvasElement) {
   };
 }
 
-/** In milliseconds: slower than this from one frame to the next is too slow. */
-const TOO_SLOW = 26;
 /** Units of `Story.at` per second. */
 const SPEED = 0.66;
 
@@ -273,8 +273,7 @@ export function paint(): Picture | null {
   // Its own clock, which stands still when the picture does.
   let time = 0;
   let last = 0;
-  // How much it does: 0 all of it, 1 fewer cords, 2 also fewer frames, 3 no motion of its own.
-  let thrift = 0;
+  let thrift: Thrift = 0;
   let isTiming = true;
   let timed: number[] = [];
   const pointer = { x: 0, y: 0, toX: 0, toY: 0 };
@@ -285,15 +284,12 @@ export function paint(): Picture | null {
   function pace(ms: number) {
     if (!isTiming) return;
     timed.push(ms);
-    // The first few also prepare the drawing.
-    if (timed.length < 30) return;
-    const mean = timed.slice(6).reduce((sum, one) => sum + one, 0) / (timed.length - 6);
+    const next = nextThrift(timed, thrift);
+    if (next === null) return;
     timed = [];
-    isTiming = mean > (thrift === 2 ? 3 * TOO_SLOW : TOO_SLOW);
-    if (!isTiming) return;
-    thrift++;
-    if (thrift === 1) view?.simplify();
-    if (thrift === 3) isTiming = false;
+    isTiming = next !== thrift && next !== 3;
+    if (next === 1 && thrift === 0) view?.simplify();
+    thrift = next;
   }
 
   function moment(seconds: number) {

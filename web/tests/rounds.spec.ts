@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { showDetails } from './local/details.ts';
 import { countDraws, scene } from './local/scene.ts';
+import { expectWholeThings } from './local/whole.ts';
 import { answerRpc, SOURCES, type MockState } from './mockChain.ts';
 
 const NOW = 1_800_000_000;
@@ -520,3 +521,131 @@ for (const width of [320, 390, 768, 1280]) {
     }
   });
 }
+
+const openRounds = (page: Page) => page.getByRole('heading', { name: 'Open rounds' });
+const topOf = (page: Page) => openRounds(page).evaluate((one) => one.getBoundingClientRect().top);
+
+for (const width of [390, 1280]) {
+  test(`at ${String(width)} px links to the rounds land on the list from every page, and the logo on the top`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mock(page, chain());
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const press = async () => {
+      if (width < 821) await nav.getByRole('button', { name: 'Menu' }).click();
+      await nav.getByRole('link', { name: 'Rounds' }).click();
+    };
+    const landed = async () => {
+      await expect(openRounds(page)).toBeFocused();
+      await expect.poll(() => topOf(page)).toBeGreaterThan(68);
+      expect(await topOf(page)).toBeLessThan(200);
+      await expect(round(page, 0)).toBeInViewport();
+    };
+    await page.goto('/');
+    await expect(round(page, 0)).toBeVisible();
+    await press();
+    await landed();
+    // Back leads to where one was.
+    await page.goBack();
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+    await press();
+    await landed();
+    // Pressed again, from further down.
+    await page.evaluate(() => {
+      scrollTo(0, document.body.scrollHeight);
+    });
+    await press();
+    await landed();
+    await page.getByRole('link', { name: 'QuietCover', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+    await expect(page.getByRole('main')).toBeFocused();
+
+    for (const path of ['join/0', 'positions', 'public/1', 'tour/2', 'try']) {
+      await page.goto(`/#/${path}`);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await press();
+      await landed();
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`#/${path}$`));
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    }
+    await page.goto('/#/join/0');
+    await page.getByRole('link', { name: 'All rounds' }).click();
+    await landed();
+    await page.goto('/#/join/99');
+    await page.getByRole('link', { name: 'Find an open round' }).click();
+    await landed();
+  });
+}
+
+test('on a phone the menu closes when it is left, and the keyboard goes in the order of the screen', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mock(page, chain());
+  await page.goto('/#/positions');
+  const menu = page.getByRole('button', { name: 'Menu' });
+  const first = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Rounds' });
+  await menu.click();
+  await expect(first).toBeVisible();
+  await page.mouse.click(60, 500);
+  await expect(first).toBeHidden();
+
+  await page.getByRole('link', { name: 'QuietCover', exact: true }).focus();
+  const header = page.locator('.masthead');
+  await page.keyboard.press('Tab');
+  await expect(header.getByRole('button', { name: 'Connect wallet' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(menu).toBeFocused();
+  await page.keyboard.press('Enter');
+  for (const name of ['Rounds', 'Your positions', 'Public view']) {
+    await page.keyboard.press('Tab');
+    await expect(header.getByRole('link', { name })).toBeFocused();
+  }
+  await page.keyboard.press('Tab');
+  await expect(first).toBeHidden();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Escape');
+  await expect(first).toBeHidden();
+  await expect(menu).toBeFocused();
+});
+
+test('on a phone no screen of the tour begins with something cut in half', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mock(page, chain());
+  for (let screen = 1; screen <= 5; screen++) {
+    await page.goto(`/#/tour/${String(screen)}`);
+    await expect(page.getByText(`${String(screen)} of 5`)).toContainText('Test money and a demo price');
+    await expectWholeThings(page);
+  }
+  await page.goto('/#/try');
+  await expect(page.getByText('Before you start')).toBeVisible();
+  await expectWholeThings(page);
+});
+
+test('a phone held sideways has the first headline clear of the header', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await mock(page, chain());
+  await page.goto('/');
+  const box = await page.getByRole('heading', { level: 1 }).boundingBox();
+  const header = await page.locator('.masthead').boundingBox();
+  // The fade below the header is 18 px high.
+  expect(box!.y).toBeGreaterThan(header!.y + header!.height + 18);
+  await expect(page.getByRole('link', { name: 'Try it', exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test('a screen reader gets the final numbers of the opening, and not each one on the way', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/');
+  await expect(page.locator('.opening')).toMatchAriaSnapshot(`
+    - paragraph: $0.90 Demo price
+    - heading "At $0.97 or below, your cover starts to count" [level=2]
+    - paragraph
+    - paragraph: "500"
+  `);
+});
