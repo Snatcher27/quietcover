@@ -534,12 +534,6 @@ function Step({
               {formatTbnb(wallet.tbnb, 'down')}.
             </p>
           )}
-          {number === 3 && hasSaid && cost && !stage && (
-            <p className="fine">
-              You said that you have at least {cost}. With less, nothing is charged, you are not in the round, and this
-              wallet cannot join it again.
-            </p>
-          )}
           <Fold>
             {words.more}
             <p className="fine">
@@ -576,6 +570,12 @@ function Step({
           )}
           <p>{OURS}</p>
         </>
+      )}
+      {number === 3 && hasSaid && cost && !stage && (
+        <p className="fine">
+          You said that you have at least {cost}. With less, nothing is charged, you are not in the round, and this
+          wallet cannot join it again.
+        </p>
       )}
     </Guide>
   );

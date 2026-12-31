@@ -904,6 +904,7 @@ main:has(.guide) + .footer {
   gap: 16px;
 }
 .guide__at {
+  position: relative;
   display: grid;
   gap: 12px;
   margin-bottom: 12px;
@@ -921,8 +922,10 @@ main:has(.guide) + .footer {
 }
 .guide__price {
   position: absolute;
-  top: 0;
   right: 0;
+  bottom: 9px;
+  font-size: 1.5rem;
+  line-height: 1.3;
   font-weight: 640;
   font-stretch: 112%;
   letter-spacing: -0.03em;
@@ -1045,14 +1048,6 @@ main:has(.guide) + .footer {
       opacity: 0;
       transform: translateY(14px);
     }
-  }
-}
-@media (min-width: 821px) {
-  .guide__price {
-    position: fixed;
-    position: absolute;
-    top: 6px;
-    font-size: 1.5rem;
   }
 }
 
