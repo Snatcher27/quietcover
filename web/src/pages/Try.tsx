@@ -10,7 +10,7 @@ import { useSwitchNetwork } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { TransactionStatus } from '../components/TransactionStatus';
-import { Button, Compare, Loading, Notice, Price, Sealed } from '../components/ui';
+import { Button, Compare, Fold, Loading, Notice, Price, Sealed } from '../components/ui';
 import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { demoHelperAbi } from '../lib/abi';
@@ -177,15 +177,6 @@ function NoRound({ mayBeIn }: { mayBeIn?: boolean }) {
         You can still see how it works, with a round that is over. Come back later to try it yourself.
       </p>
     </Guide>
-  );
-}
-
-function Fold({ title = 'What happens here?', children }: { title?: string; children: ReactNode }) {
-  return (
-    <details className="guide__fold">
-      <summary>{title}</summary>
-      <div className="panel">{children}</div>
-    </details>
   );
 }
 

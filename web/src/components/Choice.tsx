@@ -46,7 +46,7 @@ export function ChoiceFields({
             />
             <span>
               <strong>{title}</strong>
-              {text}
+              <span>{text}</span>
             </span>
           </label>
         ))}
@@ -110,7 +110,7 @@ export function Outcomes({ round, choice }: { round: Round; choice: Choice }) {
           <dt>
             If {what} stays at or below {formatPrice(triggerPrice8)} for {formatDuration(lowFor)}, you get
           </dt>
-          <dd>
+          <dd className="is-paid">
             {buying
               ? formatAmount(full.payout)
               : `About ${formatAbout(range.payout[0])} to ${formatAmount(range.payout[1])}`}

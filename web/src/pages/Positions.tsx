@@ -2,19 +2,21 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Address, Hex } from 'viem';
 
+import { SIDE_NAME } from '../components/Choice';
 import { DropPrice } from '../components/DropPrice';
 import { MoveForward } from '../components/MoveForward';
 import { GetAccount, useAccount } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
+import { Drawing } from '../components/Scene';
 import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
-import { Button, DemoBadge, Loading, Notice, Sealed, Window } from '../components/ui';
+import { Button, Compare, DemoBadge, Loading, Notice, Sealed, type Compared } from '../components/ui';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { quietCoverAbi } from '../lib/abi';
-import { ADDRESSES } from '../lib/config';
+import { ADDRESSES, OWN_EXAMPLE } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { dropOf } from '../lib/drop';
-import { formatAmount, formatTime, timeLeft } from '../lib/format';
+import { formatAmount, formatDuration, formatPrice, formatTime, timeLeft } from '../lib/format';
 import { nextStep } from '../lib/nextStep';
 import { usePositions, type Position } from '../lib/positions';
 import { NOT_CHARGED, resultOf, type Stake } from '../lib/result';
@@ -38,22 +40,70 @@ function PositionsPage() {
   const account = useAccount();
   return (
     <div className="page join">
-      <header className="join__head">
-        <h1>Your positions</h1>
-        <p>Every round this wallet has joined. Only you can open what is inside.</p>
+      <header className="head">
+        <div>
+          <h1>Your positions</h1>
+          <p>Every round this wallet has joined. Only you can open what is inside.</p>
+        </div>
+        <Drawing />
       </header>
       <NotAnswering query={rounds} />
       {!account ? (
-        <Window className="panel">
-          <h2>Connect the wallet you joined with</h2>
-          <p>Your rounds are found on the chain by your address. Nothing about them is kept in this browser.</p>
-          <GetAccount />
-        </Window>
+        <Nothing title="Connect the wallet you joined with" act={<GetAccount />}>
+          Your rounds are found on the chain by your address. Nothing about them is kept in this browser.
+        </Nothing>
       ) : rounds.data ? (
         // Everything opened goes at once with the account, before another one is shown.
         <OfAccount key={account} account={account} snapshot={rounds.data} />
       ) : (
         !rounds.error && <Loading what="your positions" />
+      )}
+    </div>
+  );
+}
+
+/** Before there is anything to show: what to do, and what it will look like. */
+function Nothing({ title, act, children }: { title: string; act?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="desk">
+      <div className="panel">
+        <h2>{title}</h2>
+        <p>{children}</p>
+        {act}
+        <h3>{act ? 'Not joined a round yet?' : 'Start with the demo'}</h3>
+        <p>
+          The demo leads you through a round with free test money, from joining to the payout. Or see first how it
+          works, without a wallet.
+        </p>
+        <div className="panel__acts">
+          <Link className={`button${act ? ' button--quiet' : ''}`} to="/try">
+            Try the demo
+          </Link>
+          <Link className="button button--quiet" to="/tour">
+            See how it works
+          </Link>
+          <Link className="button button--quiet" to={ROUNDS}>
+            See the rounds
+          </Link>
+        </div>
+      </div>
+      {OWN_EXAMPLE && (
+        <div>
+          <Compare
+            caption={`What it looks like: one of our own test wallets, after round ${String(OWN_EXAMPLE.round)}`}
+            you="Its owner"
+            rows={[
+              { label: 'Side', you: SIDE_NAME.buy, everyone: <Sealed /> },
+              { label: 'Cover', you: formatAmount(OWN_EXAMPLE.cover), everyone: <Sealed /> },
+              { label: 'Paid', you: formatAmount(OWN_EXAMPLE.paid), everyone: <Sealed /> },
+              {
+                label: 'Received',
+                you: <span className="is-paid">{formatAmount(OWN_EXAMPLE.received)}</span>,
+                everyone: <Sealed />,
+              },
+            ]}
+          />
+        </div>
       )}
     </div>
   );
@@ -111,13 +161,9 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
   }
   if (positions.length === 0) {
     return (
-      <Window className="panel">
-        <h2>This wallet has not joined a round yet</h2>
-        <p>If you joined with another wallet or account, switch to it. Otherwise, find a round that is open.</p>
-        <Link className="button" to={ROUNDS}>
-          See the rounds
-        </Link>
-      </Window>
+      <Nothing title="This wallet has not joined a round yet">
+        If you joined with another wallet or account, switch to it.
+      </Nothing>
     );
   }
 
@@ -132,9 +178,11 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
   });
   // Money that can be collected comes first, then the newest round.
   cards.sort((a, b) => Number(b.waits ?? false) - Number(a.waits ?? false));
+  // One button stands out: collecting from the first of them, or else opening.
+  const first = cards.find(({ waits }) => waits)?.position.round;
   return (
     <>
-      <div className="window opener">
+      <div className="opener">
         <div className="opener__text">
           <h2 ref={heading} tabIndex={-1}>
             {closed.length === 0 ? 'Your amounts are open' : 'Your amounts are sealed'}
@@ -146,7 +194,7 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
           </p>
         </div>
         {closed.length > 0 && (
-          <Button busy={opening !== null} onClick={openAll}>
+          <Button quiet={first !== undefined} busy={opening !== null} onClick={openAll}>
             {opening ? 'Opening' : 'Open my amounts'}
           </Button>
         )}
@@ -157,6 +205,7 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
           <PositionCard
             key={position.round}
             {...{ account, position, round, now, opener }}
+            isFirst={position.round === first}
             status={asked === position.round && <OpeningStatus opener={opener} />}
             onAsk={() => {
               setAsked(position.round);
@@ -179,12 +228,14 @@ interface CardProps {
   round: Round;
   now: number;
   opener: Opener;
+  /** Whether its button is the one that stands out. */
+  isFirst: boolean;
   /** How opening something in this card is going. */
   status: ReactNode;
   onAsk: () => void;
 }
 
-function PositionCard({ account, position, round, now, opener, status, onAsk }: CardProps) {
+function PositionCard({ account, position, round, now, opener, isFirst, status, onAsk }: CardProps) {
   const tx = useTransactions(account);
   const stake = stakeOf(position, opener.opened);
   const received = position.payout ? opener.opened[position.payout] : undefined;
@@ -199,11 +250,14 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
   };
   return (
     <div role="article" aria-labelledby={title} className="position">
-      <Window className="panel">
+      <div className="panel">
         <div className="position__head">
           <h2 id={title}>Round {round.id}</h2>
           <span className={`status status--${state.tone}`}>{state.label}</span>
           {isDemo(round) && <DemoBadge />}
+          <p className="fine">
+            {round.coin} at or below {formatPrice(round.triggerPrice8)} for {formatDuration(round.lowFor)}
+          </p>
         </div>
         {stake?.paid === 0n ? (
           <NotCharged canCollect={canCollect} />
@@ -212,7 +266,9 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
         ) : (
           <p>{whatNext(round, now)}</p>
         )}
-        {canCollect && <Collect {...{ account, round, tx }} quiet={stake?.paid === 0n} onAsk={onAsk} />}
+        {canCollect && (
+          <Collect {...{ account, round, tx }} isEmpty={stake?.paid === 0n} quiet={!isFirst} onAsk={onAsk} />
+        )}
         {status}
         {isAbout(tx, ['collect', 'reveal'], round.id) && (
           <TransactionStatus
@@ -226,7 +282,7 @@ function PositionCard({ account, position, round, now, opener, status, onAsk }: 
         <p>
           <Link to={`/public/${String(round.id)}`}>See what the world sees of round {round.id}</Link>
         </p>
-      </Window>
+      </div>
       <Values canReveal={canReveal} position={position} stake={stake} opened={opener.opened} />
     </div>
   );
@@ -304,7 +360,9 @@ function Collected({
         not the amount is opened here.
       </p>
       {opener.opening === null && (
-        <Button onClick={openThis}>{opener.problem ? 'Try to open the amount again' : 'Open what I received'}</Button>
+        <Button quiet onClick={openThis}>
+          {opener.problem ? 'Try to open the amount again' : 'Open what I received'}
+        </Button>
       )}
     </>
   );
@@ -325,7 +383,14 @@ function useBusy(account: Address, round: Round, tx: Transactions) {
   return { wallet, busy: tx.asking !== null || tx.pending !== null || wallet?.busy === true };
 }
 
-function Collect({ account, round, tx, quiet, onAsk }: ActionProps & { quiet: boolean }) {
+function Collect({
+  account,
+  round,
+  tx,
+  isEmpty,
+  quiet,
+  onAsk,
+}: ActionProps & { quiet: boolean; /** Nothing was paid, so nothing comes back. */ isEmpty: boolean }) {
   const { wallet, busy } = useBusy(account, round, tx);
   return (
     <>
@@ -338,7 +403,7 @@ function Collect({ account, round, tx, quiet, onAsk }: ActionProps & { quiet: bo
           void tx.send('collect', { ...quietCover, functionName: 'collect', args: [BigInt(round.id)] }, round.id);
         }}
       >
-        {quiet ? 'Collect zero' : round.phase === Phase.Cancelled ? 'Take back what I paid' : 'Collect my money'}
+        {isEmpty ? 'Collect zero' : round.phase === Phase.Cancelled ? 'Take back what I paid' : 'Collect my money'}
       </Button>
     </>
   );
@@ -388,44 +453,47 @@ interface ValuesProps {
   canReveal: boolean;
 }
 
+/** The record of a position, as its owner and as everyone else see it. */
 function Values({ position, stake, opened, canReveal }: ValuesProps) {
   const { filled, payout, collected } = position;
-  const show = (value: bigint | undefined) =>
-    value === undefined ? <Sealed /> : <span className="unsealed">{formatAmount(value)}</span>;
+  const show = (value: bigint | undefined, isPayout = false) =>
+    value === undefined ? (
+      <Sealed />
+    ) : (
+      <span className={`unsealed${isPayout ? ' is-paid' : ''}`}>{formatAmount(value)}</span>
+    );
   const isBuyer = stake !== null && stake.cover > 0n;
   const isInvestor = stake !== null && stake.deposit > 0n;
-  const rows: { label: string; value: ReactNode }[] = [
+  const rows: Compared[] = [
     {
       label: 'Your side',
-      value: stake ? (
+      you: stake ? (
         <span className="unsealed">{isBuyer ? 'Buyer' : isInvestor ? 'Investor' : 'None'}</span>
       ) : (
         <Sealed />
       ),
+      everyone: <Sealed />,
     },
     {
       label: isBuyer ? 'Cover you asked for' : isInvestor ? 'You invested' : 'Your amount',
-      value: show(stake ? stake.cover + stake.deposit : undefined),
+      you: show(stake ? stake.cover + stake.deposit : undefined),
+      everyone: <Sealed />,
     },
-    { label: 'You paid', value: show(stake?.paid) },
+    { label: 'You paid', you: show(stake?.paid), everyone: <Sealed /> },
     ...(filled || canReveal
       ? [
           {
             label: 'Cover you got',
-            value: filled ? show(opened[filled]) : isInvestor ? 'None, as you invested' : 'Can be worked out',
+            you: filled ? show(opened[filled]) : isInvestor ? 'None, as you invested' : 'Can be worked out',
+            everyone: filled ? <Sealed /> : 'Not worked out',
           },
         ]
       : []),
-    { label: 'You received', value: collected && payout ? show(opened[payout]) : 'Not collected' },
+    {
+      label: 'You received',
+      you: collected && payout ? show(opened[payout], true) : 'Not collected',
+      everyone: collected ? <Sealed /> : 'Not collected',
+    },
   ];
-  return (
-    <dl className="slip position__values">
-      {rows.map(({ label, value }) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
+  return <Compare caption="What this position shows" rows={rows} />;
 }

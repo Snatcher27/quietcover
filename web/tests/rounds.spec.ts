@@ -649,3 +649,25 @@ test('a screen reader gets the final numbers of the opening, and not each one on
     - paragraph: "500"
   `);
 });
+
+test('without the chain’s answer the public view shows our own record, and says that it is a copy', async ({
+  page,
+}) => {
+  await page.route(/bsc-testnet/, (route) => route.abort());
+  await page.goto('/#/public/2');
+  await expect(page.getByRole('alert')).toBeVisible({ timeout: 30_000 });
+  const record = page.getByRole('region', { name: 'Until then, a record of our own' });
+  await expect(record).toContainText('Our copy: BNB testnet has not answered');
+  await expect(record.locator('.reference')).toHaveCount(4);
+  await expect(record).toContainText('We own this wallet');
+});
+
+test('positions lead someone without a wallet to the demo, the tour and the rounds', async ({ page }) => {
+  await mock(page, chain());
+  await page.goto('/#/positions');
+  const main = page.getByRole('main');
+  await expect(main.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#/tour');
+  await expect(main.getByRole('link', { name: 'See the rounds' })).toHaveAttribute('href', '#/#rounds');
+  await main.getByRole('link', { name: 'Try the demo' }).click();
+  await expect(page).toHaveURL(/#\/try$/);
+});

@@ -20,6 +20,8 @@ import { showDetails } from './local/details.ts';
 import { addWallet } from './local/wallet.ts';
 
 const card = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`Round ${String(id)}\\b`) });
+/** The column of a round's record that its owner sees. */
+const mine = (page: Page, id: number) => card(page, id).locator('.compare td:nth-child(2)');
 const main = (page: Page) => page.getByRole('main');
 const button = (page: Page, name: string | RegExp) => main(page).getByRole('button', { name });
 const openMine = async (page: Page) => {
@@ -67,7 +69,7 @@ test('amounts stay sealed until their owner opens them, in every round, with one
   await expect(card(page, first)).toBeVisible();
   await expect(card(page, third)).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(2);
-  await expect(card(page, first).getByText('Sealed', { exact: true })).toHaveCount(3);
+  await expect(mine(page, first).getByText('Sealed', { exact: true })).toHaveCount(3);
   await expect(main(page)).not.toContainText(/1,234|777|Buyer|Investor/);
   expect(await wallet.asked()).toEqual([]);
 
@@ -110,7 +112,7 @@ test('switching account or disconnecting clears what was opened, also while it i
   });
   await wallet.switchTo(other);
   await expect(button(page, 'Open my amounts')).toBeVisible();
-  await expect(card(page, id).getByText('Sealed', { exact: true })).toHaveCount(3);
+  await expect(mine(page, id).getByText('Sealed', { exact: true })).toHaveCount(3);
   const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
   expect(seen.length).toBeGreaterThan(0);
   // From the moment the new account is on show, nothing of the old one is.

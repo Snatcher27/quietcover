@@ -194,7 +194,13 @@ function PriceNow({ round, now }: { round: Round; now: number }) {
   const from = source.address === ADDRESSES.chainlinkSource ? 'Chainlink' : isDemo(round) ? null : sourceName(source);
   return (
     <p className="line__price">
-      {price8 === null ? 'No price' : <Price price8={price8} demo={source.demo} />}
+      {price8 === null ? (
+        'No price'
+      ) : (
+        <span className={price8 <= round.triggerPrice8 ? 'is-low' : undefined}>
+          <Price price8={price8} demo={source.demo} />
+        </span>
+      )}
       {from && <span>{from}</span>}
     </p>
   );
@@ -219,14 +225,25 @@ export function RoundCard({ round, now, action, children }: RoundCardProps) {
     <article className="line" aria-labelledby={title}>
       <div className="line__head">
         <h3 id={title}>
-          Round {round.id}: {round.coin} at or below {formatPrice(round.triggerPrice8)} for{' '}
-          {formatDuration(round.lowFor)}
+          Round {round.id}
+          {/* Read out, but not shown: the terms are on a line of their own. */}
+          <i>: </i>
+          <span>
+            {round.coin} at or below {formatPrice(round.triggerPrice8)} for {formatDuration(round.lowFor)}
+          </span>
         </h3>
         <p className="line__status">
           <span className={`status status--${status.tone}`}>{status.label}</span>
-          {over && isDemo(round) && <DemoBadge />}
         </p>
-        {!over && <PriceNow round={round} now={now} />}
+        {over ? (
+          isDemo(round) && (
+            <p className="line__price">
+              <DemoBadge />
+            </p>
+          )
+        ) : (
+          <PriceNow round={round} now={now} />
+        )}
       </div>
       {action}
       <details>

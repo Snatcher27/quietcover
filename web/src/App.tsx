@@ -47,7 +47,7 @@ function NotFound() {
   return (
     <div className="page section">
       <h1>This page does not exist</h1>
-      <p>
+      <p className="section__next">
         <Link to={ROUNDS}>See the rounds</Link>
       </p>
     </div>
@@ -75,7 +75,7 @@ function ContinueDemo() {
   return (
     <div className="page continue">
       <p>You are in the middle of the demo.</p>
-      <Link className="button" to={`/try/${String(round.id)}`}>
+      <Link className="button button--quiet" to={`/try/${String(round.id)}`}>
         Continue the demo
       </Link>
     </div>

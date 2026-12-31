@@ -22,9 +22,14 @@ export function Button({ quiet, busy, onClick, ...props }: ButtonProps) {
   );
 }
 
-/** Something set apart by a thin line. */
-export function Window({ className = '', children }: { className?: string; children: ReactNode }) {
-  return <div className={`window ${className}`}>{children}</div>;
+/** For those who want to know more. */
+export function Fold({ title = 'What happens here?', children }: { title?: string; children: ReactNode }) {
+  return (
+    <details className="fold">
+      <summary>{title}</summary>
+      <div className="panel">{children}</div>
+    </details>
+  );
 }
 
 /** Stands in for a value that is encrypted. Always says so in words. */
@@ -84,14 +89,23 @@ export interface Compared {
   everyone: ReactNode;
 }
 
-export function Compare({ caption, rows }: { caption: string; rows: readonly Compared[] }) {
+export function Compare({
+  caption,
+  you = 'You',
+  rows,
+}: {
+  caption: string;
+  /** Who sees the first of the two columns. */
+  you?: string;
+  rows: readonly Compared[];
+}) {
   return (
     <table className="compare">
       <caption>{caption}</caption>
       <thead>
         <tr>
           <td />
-          <th scope="col">You</th>
+          <th scope="col">{you}</th>
           <th scope="col">Everyone else</th>
         </tr>
       </thead>

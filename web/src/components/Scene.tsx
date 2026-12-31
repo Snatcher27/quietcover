@@ -39,6 +39,20 @@ interface Props {
   paused?: boolean;
 }
 
+const Still = () => (
+  <div className="scene__still">
+    <i className="scene__line" />
+    <i className="scene__coin" />
+  </div>
+);
+
+/** The same picture, always still, beside the heading of a page where people have something else to do. */
+export const Drawing = ({ place = 'up' }: { place?: Place }) => (
+  <div className="drawing" data-place={place} aria-hidden="true">
+    <Still />
+  </div>
+);
+
 export function Scene({ place, at, room, paused = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const props = useRef({ at, room, paused });
@@ -99,10 +113,7 @@ export function Scene({ place, at, room, paused = false }: Props) {
   return (
     <div ref={host} className="scene" data-place={place} aria-hidden="true">
       <div className="scene__moving" />
-      <div className="scene__still">
-        <i className="scene__line" />
-        <i className="scene__coin" />
-      </div>
+      <Still />
     </div>
   );
 }

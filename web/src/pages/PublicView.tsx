@@ -1,13 +1,14 @@
-import { useEffect, useId, useRef, useState, type RefObject, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Address, Hex } from 'viem';
 
 import { GetAccount, useAccount } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
+import { Drawing } from '../components/Scene';
 import { Button, DemoBadge, Loading, Notice, Sealed } from '../components/ui';
 import { ZamaRoot } from '../components/ZamaRoot';
-import { ADDRESSES, explorerUrl, OWN_WALLETS, transactionUrl } from '../lib/config';
+import { ADDRESSES, explorerUrl, OWN_EXAMPLE, OWN_WALLETS, transactionUrl } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { finishedRound, ownExample } from '../lib/example';
 import type { Join } from '../lib/findJoins';
@@ -39,15 +40,15 @@ function PublicViewPage() {
   const query = useRounds();
   return (
     <div className="page join public">
-      <header className="join__head">
-        <h1>What the world sees, and what you see</h1>
-        <p>
-          One round, one wallet, one record. The left side is read from BNB testnet as you look. The right side opens
-          only for its owner.
-        </p>
+      <header className="head">
+        <div>
+          <h1>What the world sees, and what you see</h1>
+          <p>One round, one wallet, one record. Everyone can read one side of it. Only its owner can open the other.</p>
+        </div>
+        <Drawing />
       </header>
       <NotAnswering query={query} />
-      {query.data ? <Rounds snapshot={query.data} /> : !query.error && <Loading what="the round" />}
+      {query.data ? <Rounds snapshot={query.data} /> : query.error ? <OurCopy /> : <Loading what="the round" />}
       <Limits />
     </div>
   );
@@ -75,6 +76,28 @@ function Rounds({ snapshot }: { snapshot: Snapshot }) {
       rounds={snapshot.rounds}
       better={better && better.id !== round.id && better.participants > 0 ? better : undefined}
     />
+  );
+}
+
+/** What we have written down about one of our own wallets, for when the chain cannot be read. */
+function OurCopy() {
+  const account = useAccount();
+  if (!OWN_EXAMPLE || !ownExample(OWN_EXAMPLE.round)) return null;
+  const { round, who, sealed } = OWN_EXAMPLE;
+  return (
+    <section className="copy" aria-labelledby="copy">
+      <h2 id="copy">Until then, a record of our own</h2>
+      <p>This is round {round} as one of our test wallets left it. We wrote it down, so it needs no network.</p>
+      <Letter
+        id={round}
+        position={{ round, who, ...sealed, filled: null, collected: true }}
+        join={recordedJoins(round).find((join) => join.who === who)}
+        source="copy"
+        isSearching={false}
+        account={account === who ? undefined : account}
+        hasMine={false}
+      />
+    </section>
   );
 }
 
@@ -136,11 +159,11 @@ function OneRound({
           ref={record}
           position={shown}
           join={join}
-          isCopy={recordedJoins(round.id).some(({ who }) => who === shown.who)}
+          source={recordedJoins(round.id).some(({ who }) => who === shown.who) ? 'chain and copy' : 'chain'}
           isSearching={joins.isFetching}
           account={account}
           hasMine={mine !== undefined}
-          round={round}
+          id={round.id}
           pickMine={() => {
             setPicked(null);
           }}
@@ -168,6 +191,7 @@ function OneRound({
           The same list is on <a href={`${explorerUrl(ADDRESSES.quietCover)}#events`}>BscScan</a>.
         </Notice>
       )}
+      {failed && !shown && round.participants > 0 && <OurCopy />}
       {joins.data?.complete === false && !joins.error && (
         <Notice
           title="Not everyone who joined was found"
@@ -283,20 +307,27 @@ interface Line {
 }
 
 interface LetterProps {
-  ref: RefObject<HTMLElement | null>;
-  round: Round;
+  ref?: RefObject<HTMLElement | null>;
+  /** Of the round. */
+  id: number;
   position: Position;
   join: Join | undefined;
-  /** Whether `join` is from the site's own copy. */
-  isCopy: boolean;
+  /** Where the public side is from: the chain, the chain with the time from the site's own copy, or only that copy. */
+  source: 'chain' | 'chain and copy' | 'copy';
   isSearching: boolean;
   account: Address | undefined;
   hasMine: boolean;
-  pickMine: () => void;
+  pickMine?: () => void;
 }
 
-/** The scene of this page: the closed envelope as it lies on the chain, beside the letter inside it. */
-function Letter({ ref, round, position, join, isCopy, isSearching, account, hasMine, pickMine }: LetterProps) {
+const SOURCES = {
+  chain: 'Read from BNB testnet just now',
+  'chain and copy': 'Read from BNB testnet just now; join time from the site’s copy',
+  copy: 'Our copy: BNB testnet has not answered',
+};
+
+/** The heart of this page: two cards, one with what is on the chain for all to read, one with what only its owner can open. */
+function Letter({ ref, id, position, join, source, isSearching, account, hasMine, pickMine }: LetterProps) {
   const { who, paid, cover, deposit, filled, payout, collected } = position;
   const opener = useOpen();
   const { opened, opening, open } = opener;
@@ -305,19 +336,19 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
   const isOpen = isMine && handles.every((handle) => opened[handle] !== undefined);
   const heading = useFocusWhen<HTMLSpanElement>(isOpen);
   // Read from what we recorded, as only our own wallet could open it here.
-  const example = isMine ? null : ownExample(round.id);
+  const example = isMine ? null : ownExample(id);
   const ours = example?.who === who ? example : null;
   const [paidValue, coverValue, depositValue] = isMine
     ? [opened[paid], opened[cover], opened[deposit]]
     : [ours?.paid, ours?.cover, ours?.deposit];
 
   const inside = (value: ReactNode) => (value === undefined ? <Sealed /> : <span className="unsealed">{value}</span>);
-  const amount = (handle: Hex, recorded?: bigint) => {
+  const amount = (handle: Hex, recorded?: bigint, isPayout = false) => {
     const value = isMine ? opened[handle] : recorded;
     return inside(
       value === undefined ? undefined : (
         <>
-          {formatAmount(value)} <small>test USDC</small>
+          <span className={isPayout ? 'is-paid' : undefined}>{formatAmount(value)}</span> <small>test USDC</small>
         </>
       ),
     );
@@ -362,7 +393,7 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
     { label: 'Paid', world: paid, you: amount(paid, ours?.paid) },
     ...(filled ? [{ label: 'Cover filled', world: filled, you: amount(filled) }] : []),
     payout
-      ? { label: 'Received', world: payout, you: amount(payout, ours?.received) }
+      ? { label: 'Received', world: payout, you: amount(payout, ours?.received, true) }
       : { label: 'Received', world: { text: collected ? 'Collected' : 'Not collected yet' }, you: 'Not collected yet' },
   ];
 
@@ -374,21 +405,17 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
       className={`letter${isMine || ours ? ' letter--mine' : ''}${ours ? ' letter--ours' : ''}`}
     >
       {/* The roles are written out because a grid takes them away from a table. */}
-      <table role="table" className="letter__table">
+      <table role="table" className="letter__table" style={{ '--rows': lines.length } as CSSProperties}>
         <thead role="rowgroup">
           <tr role="row">
             <td role="cell" />
             <th role="columnheader" scope="col">
-              <span className="letter__head">The world sees</span>
-              <span className="fine">Read from BNB testnet just now{isCopy && '; join time from the site’s copy'}</span>
+              <span className="letter__head">Everyone sees</span>
+              <span className="fine">{SOURCES[source]}</span>
             </th>
             <th role="columnheader" scope="col" aria-label={isMine ? 'You see' : undefined}>
               <span className="letter__head" ref={heading} tabIndex={-1}>
-                {isMine
-                  ? 'You see'
-                  : ours
-                    ? 'We own this wallet: here is what its owner sees'
-                    : 'Only its owner can open'}
+                {isMine ? 'You see' : 'Its owner sees'}
               </span>
               <span className="fine">
                 {isMine
@@ -396,8 +423,8 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
                     ? 'Opened for you alone, on this page'
                     : 'Sealed until you open it'
                   : ours
-                    ? 'We opened these for you and wrote them down. For everyone else they are sealed.'
-                    : `Sealed for everyone but ${shortAddress(who)}`}
+                    ? 'We own this wallet: here is what its owner sees. We opened these for you and wrote them down. For everyone else they are sealed.'
+                    : `Only ${shortAddress(who)} can open it. For everyone else it is sealed.`}
               </span>
               {isMine && !isOpen && (
                 <Button
@@ -412,19 +439,21 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {lines.map(({ label, world, you }) => (
-            <tr role="row" key={label}>
+          {lines.map(({ label, world, you }, i) => (
+            <tr role="row" key={label} style={{ '--row': i + 1 } as CSSProperties}>
               <th role="rowheader" scope="row">
                 {label}
               </th>
-              <td role="cell">
+              <td role="cell" data-label={label}>
                 {typeof world === 'string' ? (
                   <Reference handle={world} />
                 ) : (
                   <span className="letter__window">{world.text}</span>
                 )}
               </td>
-              <td role="cell">{you}</td>
+              <td role="cell" data-label={label}>
+                {you}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -469,9 +498,7 @@ function Letter({ ref, round, position, join, isCopy, isSearching, account, hasM
               received. Your side of a round is never shown like this.
             </p>
           ) : account ? (
-            <p>
-              Your wallet is not in round {round.id}, so everything here stays sealed for you, as for everyone else.
-            </p>
+            <p>Your wallet is not in round {id}, so everything here stays sealed for you, as for everyone else.</p>
           ) : (
             <>
               <p>In this round yourself? Connect your wallet to open your own side.</p>
@@ -578,7 +605,7 @@ function Limits() {
   return (
     <section className="section" aria-labelledby="limits">
       <h2 id="limits">What the outside can still learn</h2>
-      <div className="notes notes--pairs">
+      <div className="limits">
         <div>
           <h3>From the yes or no</h3>
           <p>

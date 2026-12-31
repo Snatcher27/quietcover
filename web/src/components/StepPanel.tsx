@@ -71,7 +71,7 @@ function WithButton({ press: { account, tx, label, isWorking, act }, ...props }:
       <FeeNotice wallet={wallet} coming={[props.kind]} />
     ) : (
       <>
-        <Button busy={isWorking || sending || isWaiting} onClick={act}>
+        <Button quiet busy={isWorking || sending || isWaiting} onClick={act}>
           {label}
         </Button>
         {isWaiting && <p className="fine">Your wallet still has a transaction waiting to go through.</p>}

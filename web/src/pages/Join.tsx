@@ -4,12 +4,14 @@ import type { Address } from 'viem';
 import { useConnection } from 'wagmi';
 
 import { ChoiceFields, Locked, Outcomes, SIDE_NAME } from '../components/Choice';
+import { Where } from '../components/Guide';
 import { GetTestMoney, MONEY_STEPS } from '../components/GetTestMoney';
 import { useSwitchNetwork } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
+import { Drawing } from '../components/Scene';
 import { FeeNotice, TransactionStatus } from '../components/TransactionStatus';
-import { Button, Compare, DemoBadge, Loading, Notice, Sealed, Window } from '../components/ui';
+import { Button, Compare, DemoBadge, Loading, Notice, Sealed } from '../components/ui';
 import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
 import { amountProblem, costOf, NO_CHOICE, type Choice, type Side } from '../lib/choice';
@@ -30,6 +32,7 @@ import { STAGES, STAGE_TEXT, useJoin, type Stage } from '../lib/useJoin';
 import { useOpen, type Opener } from '../lib/useOpen';
 import { shortAddress } from '../lib/wallet';
 import { useWalletState, type WalletState } from '../lib/walletState';
+import { isLow } from '../scene/story';
 
 export default function Join() {
   return (
@@ -90,17 +93,30 @@ function JoinRound({ round, rounds, offset }: { round: Round; rounds: readonly R
   const what = isDemo(round) ? `the demo ${round.coin} price` : round.coin;
   return (
     <>
-      <header className="join__head">
-        <h1>Join round {round.id}</h1>
-        <p className="terms__status">
-          <span className={`status status--${status.tone}`}>{status.label}</span>
-          {isDemo(round) && <DemoBadge />}
-          <span>{status.detail}</span>
-        </p>
-        <p>
-          This round pays out if {what} stays at or below {formatPrice(round.triggerPrice8)} for{' '}
-          {formatDuration(round.lowFor)}, before {formatTime(round.expiry)}.
-        </p>
+      <header className="head">
+        <div>
+          <h1>Join round {round.id}</h1>
+          <p className="terms__status">
+            <span className={`status status--${status.tone}`}>{status.label}</span>
+            {isDemo(round) && <DemoBadge />}
+            <span>{status.detail}</span>
+          </p>
+        </div>
+        <Drawing place={isLow(round, now) ? 'net' : 'line'} />
+        <dl className="pays">
+          <div>
+            <dt>Pays out if {what} is at or below</dt>
+            <dd className="is-low">{formatPrice(round.triggerPrice8)}</dd>
+          </div>
+          <div>
+            <dt>and stays there for</dt>
+            <dd>{formatDuration(round.lowFor)}</dd>
+          </div>
+          <div>
+            <dt>before</dt>
+            <dd>{formatTime(round.expiry)}</dd>
+          </div>
+        </dl>
         {round.closeWhenFull && takesJoins(round, now) && <WhenFull round={round} />}
         {takesJoins(round, now) && <Ours round={round} />}
       </header>
@@ -134,8 +150,9 @@ function Ours({ round }: { round: Round }) {
   if (!count || count < round.participants) return null;
   return (
     <p>
-      All {count} wallets in this round so far are ours. If nobody else joins, we can work out your side, and nearly
-      your amount. Strangers outside the round cannot.
+      {count === 1 ? 'The only wallet' : `All ${String(count)} wallets`} in this round so far{' '}
+      {count === 1 ? 'is' : 'are'} ours. If nobody else joins, we can work out your side, and nearly your amount.
+      Strangers outside the round cannot.
     </p>
   );
 }
@@ -153,27 +170,11 @@ function WhenFull({ round }: { round: Round }) {
   );
 }
 
-const STEP_NAMES: { step: JoinStep; label: string }[] = [
-  { step: 'connect', label: 'Connect a wallet' },
-  { step: 'fund', label: 'Get private money' },
-  { step: 'approve', label: 'Give permission' },
-  { step: 'join', label: 'Seal and join' },
-];
+const STEPS: readonly JoinStep[] = ['connect', 'fund', 'approve', 'join'];
 
 function Progress({ step }: { step: JoinStep }) {
-  const current = step === 'switch' ? 0 : STEP_NAMES.findIndex((one) => one.step === step);
-  return (
-    <ol className="steps steps--join" aria-label="Steps to join">
-      {STEP_NAMES.map(({ label }, i) => (
-        <li key={label} aria-current={i === current ? 'step' : undefined} className={i < current ? 'steps__done' : ''}>
-          <strong>
-            {i + 1}. {label}
-          </strong>
-          {i < current && <span className="hidden">Done</span>}
-        </li>
-      ))}
-    </ol>
-  );
+  const done = step === 'switch' ? 0 : STEPS.indexOf(step);
+  return <Where label={`Step ${String(done + 1)} of ${String(STEPS.length)}`} done={done} of={STEPS.length} />;
 }
 
 /** The two halves of joining: the choice on the left, what to do next on the right. */
@@ -196,7 +197,7 @@ function Desk({
   const { round, other, now } = props;
   if (!takesJoins(round, now) && !stage) {
     return (
-      <Window className="panel">
+      <section className="closed panel">
         <h2>
           {statusOf(round, now).label === 'Full'
             ? 'Every place in this round is taken'
@@ -218,22 +219,20 @@ function Desk({
             <Link to={ROUNDS}>Find an open round</Link>
           </p>
         )}
-      </Window>
+      </section>
     );
   }
   return (
-    <>
-      <Progress step={step} />
-      <div className="desk">
-        <Window>
-          <ChoiceForm {...props} locked={stage !== null} />
-        </Window>
-        <div className="desk__next">
-          <Window>{children}</Window>
-          {compared}
+    <div className="desk">
+      <ChoiceForm {...props} locked={stage !== null} />
+      <div className="desk__next">
+        <div>
+          <Progress step={step} />
+          {children}
         </div>
+        {compared}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -650,7 +649,7 @@ function Joined({
   const contract = ADDRESSES.quietCover;
   return (
     <div className="desk desk--joined">
-      <Window className="panel">
+      <div className="panel">
         {!known ? (
           <>
             <h2 ref={heading} tabIndex={-1}>
@@ -712,7 +711,7 @@ function Joined({
           <Link to={`/public/${String(round.id)}`}>See what the world sees</Link> of this join.
         </p>
         {!(known && paidValue === 0n) && currentStep(round, now) !== 'collect' && <Locked expiry={round.expiry} />}
-      </Window>
+      </div>
       <Compare
         caption="What this join shows"
         rows={[
