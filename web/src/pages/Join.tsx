@@ -19,6 +19,7 @@ import { ADDRESSES, CHAIN, OWN_WALLETS, transactionUrl } from '../lib/config';
 import { useChainNow, useRound } from '../lib/contract';
 import { isVisitorRound, otherRound, wholeWay } from '../lib/drop';
 import { formatAmount, formatDuration, formatPrice, formatTime, parseAmount } from '../lib/format';
+import { isFailing } from '../lib/isFailing';
 import { joinStep, type JoinStep } from '../lib/joinSteps';
 import { OURS } from '../lib/ours';
 import { useRoundPositions } from '../lib/positions';
@@ -45,14 +46,15 @@ export default function Join() {
 function JoinPage() {
   const { id = '' } = useParams();
   const number = /^\d{1,9}$/.test(id) ? Number(id) : -1;
-  const { round, data, error, isFetching, refetch } = useRound(number);
+  const query = useRound(number);
+  const { round, data } = query;
 
   return (
     <div className="page join">
       <p className="back">
         <Link to={ROUNDS}>All rounds</Link>
       </p>
-      <NotAnswering query={{ data, error, isFetching, refetch }} />
+      <NotAnswering query={query} />
       {round && data ? (
         <JoinRound round={round} rounds={data.rounds} offset={data.offset} />
       ) : data ? (
@@ -70,13 +72,15 @@ function JoinPage() {
           )}
         </>
       ) : (
-        !error && <Loading what="the round" />
+        !isFailing(query) && <Loading what="the round" />
       )}
     </div>
   );
 }
 
 interface ChoiceProps {
+  /** Which round it is, and its terms. */
+  head: ReactNode;
   round: Round;
   /** Another one to join, for when this one is gone. */
   other: Round | undefined;
@@ -89,56 +93,54 @@ function JoinRound({ round, rounds, offset }: { round: Round; rounds: readonly R
   const { address, chainId, isConnected } = useConnection();
   const [choice, setChoice] = useChoice(address, NO_CHOICE);
   const status = statusOf(round, now);
-  const props = { round, other: otherRound(rounds, round, now), now, choice, setChoice };
   const what = isDemo(round) ? `the demo ${round.coin} price` : round.coin;
-  return (
-    <>
-      <header className="head">
+  const head = (
+    <header className="head head--terms">
+      <div>
+        <h1>Join round {round.id}</h1>
+        <p className="terms__status">
+          <span className={`status status--${status.tone}`}>{status.label}</span>
+          {isDemo(round) && <DemoBadge />}
+          <span>{status.detail}</span>
+        </p>
+      </div>
+      <Drawing place={isLow(round, now) ? 'net' : 'line'} />
+      <dl className="pays">
         <div>
-          <h1>Join round {round.id}</h1>
-          <p className="terms__status">
-            <span className={`status status--${status.tone}`}>{status.label}</span>
-            {isDemo(round) && <DemoBadge />}
-            <span>{status.detail}</span>
-          </p>
+          <dt>Pays out if {what} is at or below</dt>
+          <dd className="is-low">{formatPrice(round.triggerPrice8)}</dd>
         </div>
-        <Drawing place={isLow(round, now) ? 'net' : 'line'} />
-        <dl className="pays">
-          <div>
-            <dt>Pays out if {what} is at or below</dt>
-            <dd className="is-low">{formatPrice(round.triggerPrice8)}</dd>
-          </div>
-          <div>
-            <dt>and stays there for</dt>
-            <dd>{formatDuration(round.lowFor)}</dd>
-          </div>
-          <div>
-            <dt>before</dt>
-            <dd>{formatTime(round.expiry)}</dd>
-          </div>
-        </dl>
-        {round.closeWhenFull && takesJoins(round, now) && <WhenFull round={round} />}
-        {takesJoins(round, now) && <Ours round={round} />}
-      </header>
-      {isConnected && address && chainId === CHAIN.id ? (
-        // Everything about an account and a round goes with them when others take their place.
-        <WithWallet key={`${address} ${String(props.round.id)}`} account={address} {...props} />
-      ) : (
-        <Desk
-          {...props}
-          step={joinStep({
-            connected: isConnected,
-            chainOk: false,
-            balanceKnown: false,
-            hasOperator: false,
-            joined: false,
-          })}
-          closed={isConnected ? <SwitchToSee /> : <ConnectToSee />}
-        >
-          {isConnected ? <SwitchPanel /> : <ConnectPanel />}
-        </Desk>
-      )}
-    </>
+        <div>
+          <dt>and stays there for</dt>
+          <dd>{formatDuration(round.lowFor)}</dd>
+        </div>
+        <div>
+          <dt>before</dt>
+          <dd>{formatTime(round.expiry)}</dd>
+        </div>
+      </dl>
+      {round.closeWhenFull && takesJoins(round, now) && <WhenFull round={round} />}
+      {takesJoins(round, now) && <Ours round={round} />}
+    </header>
+  );
+  const props = { head, round, other: otherRound(rounds, round, now), now, choice, setChoice };
+  return isConnected && address && chainId === CHAIN.id ? (
+    // Everything about an account and a round goes with them when others take their place.
+    <WithWallet key={`${address} ${String(props.round.id)}`} account={address} {...props} />
+  ) : (
+    <Desk
+      {...props}
+      step={joinStep({
+        connected: isConnected,
+        chainOk: false,
+        balanceKnown: false,
+        hasOperator: false,
+        joined: false,
+      })}
+      closed={isConnected ? <SwitchToSee /> : <ConnectToSee />}
+    >
+      {isConnected ? <SwitchPanel /> : <ConnectPanel />}
+    </Desk>
   );
 }
 
@@ -171,16 +173,19 @@ function WhenFull({ round }: { round: Round }) {
 }
 
 const STEPS: readonly JoinStep[] = ['connect', 'fund', 'approve', 'join'];
+const STEP_NAMES = ['connect a wallet', 'get private money', 'give permission', 'seal and join'];
 
 function Progress({ step }: { step: JoinStep }) {
   const done = step === 'switch' ? 0 : STEPS.indexOf(step);
-  return <Where label={`Step ${String(done + 1)} of ${String(STEPS.length)}`} done={done} of={STEPS.length} />;
+  const label = `Step ${String(done + 1)} of ${String(STEPS.length)}: ${STEP_NAMES[done] ?? ''}`;
+  return <Where label={label} done={done} of={STEPS.length} />;
 }
 
-/** The two halves of joining: the choice on the left, what to do next on the right. */
+/** The two halves of joining: the round and the choice on the left, what to do next on the right. */
 function Desk({
   step,
   stage = null,
+  notice,
   compared,
   closed,
   children,
@@ -189,45 +194,55 @@ function Desk({
   now: number;
   step: JoinStep;
   stage?: Stage | null;
+  /** What went wrong with a join. */
+  notice?: ReactNode;
   compared?: ReactNode;
   /** What to say about this wallet once the round takes no more joins. */
   closed: ReactNode;
   children: ReactNode;
 }) {
-  const { round, other, now } = props;
+  const { head, round, other, now } = props;
   if (!takesJoins(round, now) && !stage) {
     return (
-      <section className="panel">
-        <h2>
-          {statusOf(round, now).label === 'Full'
-            ? 'Every place in this round is taken'
-            : 'This round takes no more joins'}
-        </h2>
-        {closed}
-        {other ? (
-          <>
+      <>
+        {head}
+        {notice}
+        <section className="panel">
+          <h2>
+            {statusOf(round, now).label === 'Full'
+              ? 'Every place in this round is taken'
+              : 'This round takes no more joins'}
+          </h2>
+          {closed}
+          {other ? (
+            <>
+              <p>
+                Round {other.id} works the same way and still has a place. Your choice and your test money stay as they
+                are.
+              </p>
+              <Link className="button" to={`/join/${String(other.id)}`}>
+                Go on with round {other.id}
+              </Link>
+            </>
+          ) : (
             <p>
-              Round {other.id} works the same way and still has a place. Your choice and your test money stay as they
-              are.
+              <Link to={ROUNDS}>Find an open round</Link>
             </p>
-            <Link className="button" to={`/join/${String(other.id)}`}>
-              Go on with round {other.id}
-            </Link>
-          </>
-        ) : (
-          <p>
-            <Link to={ROUNDS}>Find an open round</Link>
-          </p>
-        )}
-      </section>
+          )}
+        </section>
+      </>
     );
   }
   return (
     <div className="desk">
-      <ChoiceForm {...props} locked={stage !== null} />
+      <div className="desk__round">
+        {head}
+        <ChoiceForm {...props} locked={stage !== null} />
+      </div>
       <div className="desk__next">
         <div>
           <Progress step={step} />
+          {notice}
           {children}
         </div>
         {compared}
@@ -236,7 +251,7 @@ function Desk({
   );
 }
 
-function ChoiceForm({ round, choice, setChoice, locked }: ChoiceProps & { locked: boolean }) {
+function ChoiceForm({ round, choice, setChoice, locked }: Omit<ChoiceProps, 'head'> & { locked: boolean }) {
   return (
     <form
       className="choice"
@@ -323,7 +338,7 @@ function WithWallet({ account, ...props }: WithWalletProps) {
   if (!wallet || !step) {
     const sent = tx.pending ?? tx.ended;
     const undone = tx.ended?.how === 'reverted' || tx.ended?.how === 'replaced';
-    return error ? (
+    const news = error ? (
       <Notice
         title="Your wallet’s balances could not be read"
         action={
@@ -346,11 +361,28 @@ function WithWallet({ account, ...props }: WithWalletProps) {
     ) : (
       <Loading what="your wallet" />
     );
+    // Where the step will be, so that nothing moves when it is known.
+    return takesJoins(round, now) ? (
+      <div className="desk">
+        <div className="desk__round">{props.head}</div>
+        <div>{news}</div>
+      </div>
+    ) : (
+      <>
+        {props.head}
+        {news}
+      </>
+    );
   }
 
   const problemNotice = problem && (!problem.passing || pause) && <Notice title={problem.title}>{problem.text}</Notice>;
   if (step === 'done') {
-    return <Joined round={round} other={props.other} now={now} wallet={wallet} opener={opener} heading={heading} />;
+    return (
+      <>
+        {props.head}
+        <Joined round={round} other={props.other} now={now} wallet={wallet} opener={opener} heading={heading} />
+      </>
+    );
   }
 
   const working = tx.asking ?? tx.pending;
@@ -396,18 +428,16 @@ function WithWallet({ account, ...props }: WithWalletProps) {
   );
 
   return (
-    <>
-      {problemNotice}
-      <Desk
-        {...props}
-        step={step}
-        stage={stage}
-        closed={closed}
-        compared={<WhoSees account={account} stage={stage} {...props} />}
-      >
-        {panel}
-      </Desk>
-    </>
+    <Desk
+      {...props}
+      step={step}
+      stage={stage}
+      closed={closed}
+      notice={problemNotice}
+      compared={<WhoSees account={account} stage={stage} {...props} />}
+    >
+      {panel}
+    </Desk>
   );
 }
 
@@ -606,7 +636,12 @@ function Sealing({ stage, tx, heading }: { stage: Stage; tx: Transactions; headi
 }
 
 /** The same join as its owner and as everyone else see it. It seals before the visitor's eyes. */
-function WhoSees({ account, round, choice, stage }: { account: Address; stage: Stage | null } & ChoiceProps) {
+function WhoSees({
+  account,
+  round,
+  choice,
+  stage,
+}: { account: Address; stage: Stage | null } & Pick<ChoiceProps, 'round' | 'choice'>) {
   const sealed = stage === 'confirming' || stage === 'waiting';
   const everyone = sealed ? <Sealed /> : stage === 'sealing' ? 'Sealing' : 'Nothing yet';
   const amount = amountProblem(choice.amount, round) ? null : parseAmount(choice.amount);

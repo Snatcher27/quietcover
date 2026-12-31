@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+  type ReactNode,
+} from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Address, Hex } from 'viem';
 
@@ -13,6 +22,7 @@ import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { finishedRound, ownExample } from '../lib/example';
 import type { Join } from '../lib/findJoins';
 import { formatAmount, formatTime } from '../lib/format';
+import { isFailing } from '../lib/isFailing';
 import { useRoundPositions, type Position } from '../lib/positions';
 import { NOT_CHARGED } from '../lib/result';
 import { isDemo, MIN_PER_SIDE, statusOf, type Round } from '../lib/roundStatus';
@@ -48,7 +58,7 @@ function PublicViewPage() {
         <Drawing />
       </header>
       <NotAnswering query={query} />
-      {query.data ? <Rounds snapshot={query.data} /> : query.error ? <OurCopy /> : <Loading what="the round" />}
+      {query.data ? <Rounds snapshot={query.data} /> : isFailing(query) ? <OurCopy /> : <Loading what="the round" />}
       <Limits />
     </div>
   );
@@ -140,7 +150,8 @@ function OneRound({
     all[0];
   const join = found.find(({ who }) => who === shown?.who);
   const isLoading = joins.isPending || (positions.isPending && positions.fetchStatus !== 'idle');
-  const failed = joins.error ?? positions.error;
+  const [noJoins, noPositions] = [isFailing(joins), isFailing(positions)];
+  const failed = noJoins || noPositions;
 
   return (
     <>
@@ -173,26 +184,25 @@ function OneRound({
       ) : null}
       {failed && (
         <Notice
-          title={joins.error ? 'The list of wallets could not be loaded' : 'The sealed values could not be loaded'}
+          title={noJoins ? 'The list of wallets could not be loaded' : 'The sealed values could not be loaded'}
           action={
             <Button
               busy={joins.isFetching || positions.isFetching}
               onClick={() => {
-                if (joins.error) void joins.refetch();
-                if (positions.error) void positions.refetch();
+                if (noJoins) void joins.refetch();
+                if (noPositions) void positions.refetch();
               }}
             >
               {joins.isFetching || positions.isFetching ? 'Trying again' : 'Try again'}
             </Button>
           }
         >
-          The public node did not answer.{' '}
-          {joins.error && all.length > 0 && 'Some wallets and all times are missing here. '}
+          The public node did not answer. {noJoins && all.length > 0 && 'Some wallets and all times are missing here. '}
           The same list is on <a href={`${explorerUrl(ADDRESSES.quietCover)}#events`}>BscScan</a>.
         </Notice>
       )}
       {failed && !shown && round.participants > 0 && <OurCopy />}
-      {joins.data?.complete === false && !joins.error && (
+      {joins.data?.complete === false && !noJoins && (
         <Notice
           title="Not everyone who joined was found"
           action={
@@ -253,7 +263,7 @@ function Picker({
         >
           {sorted.map((one) => (
             <option key={one.id} value={one.id}>
-              {`Round ${String(one.id)}: ${statusOf(one, now).label.toLowerCase()}, ${wallets(one.participants)}`}
+              {`${String(one.id)}: ${statusOf(one, now).label.toLowerCase()}, ${wallets(one.participants)}`}
             </option>
           ))}
         </select>
@@ -587,7 +597,23 @@ function Everyone({
                     {shortAddress(who)}
                   </button>
                 </td>
-                <td>{join ? <a href={transactionUrl(join.hash)}>{formatTime(join.time)}</a> : 'Not known'}</td>
+                <td>
+                  {/* In two lines where the column is narrow: the day, and the time. */}
+                  {join ? (
+                    <a href={transactionUrl(join.hash)}>
+                      {formatTime(join.time)
+                        .split(/(?<=,) /)
+                        .map((part, i) => (
+                          <Fragment key={part}>
+                            {i > 0 && ' '}
+                            <span>{part}</span>
+                          </Fragment>
+                        ))}
+                    </a>
+                  ) : (
+                    'Not known'
+                  )}
+                </td>
                 <td>
                   <Sealed />
                 </td>

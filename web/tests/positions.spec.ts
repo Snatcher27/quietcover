@@ -256,9 +256,27 @@ test('a cancelled round gives back what was paid, and a wallet that paid nothing
   await openMine(page);
   await expect(card(page, id)).toContainText('Nothing was charged and you are not in this round.');
   await expect(card(page, id)).toContainText('There is nothing to collect.');
+  await expect(button(page, 'Collect zero')).toHaveClass(/button--quiet/);
   await button(page, 'Collect zero').click();
   await expect(card(page, id)).toContainText('You received0');
   await expect(card(page, id)).toContainText('Nothing was charged and you are not in this round.');
+});
+
+test('the button that stands out is to collect money, never zero', async ({ page }) => {
+  const me = await newAccount();
+  const [older, newer] = [await openRound(), await openRound()];
+  await joinAs(me, older, 'invest', 200n, 200n);
+  // More than what is left, so nothing was charged. It is the newest, so it comes first.
+  await joinAs(me, newer, 'invest', 500n, 100n);
+  await startCover(older);
+  await startCover(newer);
+  await addWallet(page, me);
+  await page.goto('/#/positions');
+  // As long as it is sealed, it may be money.
+  await expect(card(page, newer).getByRole('button', { name: /^(Collect|Take back)/ })).not.toHaveClass(/quiet/);
+  await openMine(page);
+  await expect(card(page, newer).getByRole('button', { name: 'Collect zero' })).toHaveClass(/quiet/);
+  await expect(card(page, older).getByRole('button', { name: 'Take back what I paid' })).not.toHaveClass(/quiet/);
 });
 
 test('a buyer can have the filled cover worked out, and then open it', async ({ page }) => {
@@ -520,6 +538,13 @@ test('the public view shows the real record of a round without a wallet', async 
   );
   expect(new Set(looks).size).toBe(1);
   await expect(rows.last().getByRole('link')).toHaveAttribute('href', new RegExp(receipt.transactionHash));
+  // On a phone too, all of the table is in sight, and a date takes two lines at most.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const table = page.getByRole('table').last();
+  expect(await table.evaluate((one) => one.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
+  const date = rows.last().getByRole('link');
+  expect(await date.evaluate((one) => new Set([...one.getClientRects()].map(({ top }) => top)).size)).toBe(2);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   await page.getByLabel('Wallet', { exact: true }).selectOption(investor);
   await expect(letter).toContainText(investor);

@@ -10,6 +10,7 @@ import { DEMO_HELPER, OWN_EXAMPLE } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { visitorRound } from '../lib/drop';
 import { formatTime } from '../lib/format';
+import { isFailing } from '../lib/isFailing';
 import { currentStep, isDemo, statusOf, takesJoins, type Round } from '../lib/roundStatus';
 
 const isOver = (round: Round, now: number) => currentStep(round, now) === 'collect';
@@ -85,9 +86,9 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
 }
 
 export function Rounds() {
-  const { data, error, errorUpdateCount, isFetching, refetch } = useRounds();
-  // Trying again clears the error, but the message must stay until there is an answer.
-  const failing = error !== null || (!data && errorUpdateCount > 0);
+  const query = useRounds();
+  const { data, isFetching, refetch } = query;
+  const failing = isFailing(query);
   const retry = (
     <Button busy={isFetching} onClick={() => void refetch()}>
       {isFetching ? 'Trying again' : 'Try again'}

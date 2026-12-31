@@ -17,6 +17,7 @@ import { ADDRESSES, OWN_EXAMPLE } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { dropOf } from '../lib/drop';
 import { formatAmount, formatDuration, formatPrice, formatTime, timeLeft } from '../lib/format';
+import { isFailing } from '../lib/isFailing';
 import { nextStep } from '../lib/nextStep';
 import { usePositions, type Position } from '../lib/positions';
 import { NOT_CHARGED, resultOf, type Stake } from '../lib/result';
@@ -56,7 +57,7 @@ function PositionsPage() {
         // Everything opened goes at once with the account, before another one is shown.
         <OfAccount key={account} account={account} snapshot={rounds.data} />
       ) : (
-        !rounds.error && <Loading what="your positions" />
+        !isFailing(rounds) && <Loading what="your positions" />
       )}
     </div>
   );
@@ -178,8 +179,8 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
   });
   // Money that can be collected comes first, then the newest round.
   cards.sort((a, b) => Number(b.waits ?? false) - Number(a.waits ?? false));
-  // One button stands out: collecting from the first of them, or else opening.
-  const first = cards.find(({ waits }) => waits)?.position.round;
+  // One button stands out: collecting from the first of them, or else opening. Nothing that is known to be zero does.
+  const first = cards.find(({ position, waits }) => waits && stakeOf(position, opened)?.paid !== 0n)?.position.round;
   return (
     <>
       <div className="opener">

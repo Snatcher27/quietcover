@@ -39,6 +39,7 @@ import {
 import { visitorRound } from '../lib/drop';
 import { DROP_SECONDS, DROPPED_PRICE, priceAt } from '../lib/feed';
 import { formatAmount, formatDuration, formatPrice, formatTbnb, formatTime, timeLeft } from '../lib/format';
+import { isFailing } from '../lib/isFailing';
 import { OURS } from '../lib/ours';
 import { usePositions, type Position } from '../lib/positions';
 import { NOT_CHARGED, resultOf } from '../lib/result';
@@ -79,13 +80,13 @@ function TryPage() {
   const props = { choice, setChoice };
   return (
     <>
-      {query.error && (
+      {isFailing(query) && (
         <div className="page">
           <NotAnswering query={query} />
         </div>
       )}
       {!data ? (
-        !query.error && (
+        !isFailing(query) && (
           <div className="page guide-wait">
             <Loading what="the demo" />
           </div>
