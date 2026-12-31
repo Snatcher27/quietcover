@@ -15,6 +15,17 @@ const TITLES: Record<string, string> = {
 /** The open rounds on the first page. The part after the second `#` is the id of what to show. */
 export const ROUNDS = '/#rounds';
 
+/** After a reload, the browser puts back the old place at some moment until all is loaded, or not. Here it must not. */
+function holdRestoring() {
+  history.scrollRestoration = 'manual';
+  const release = () =>
+    setTimeout(() => {
+      history.scrollRestoration = 'auto';
+    });
+  if (document.readyState === 'complete') release();
+  else window.addEventListener('load', release, { once: true });
+}
+
 /**
  * Starts each page that a link leads to at its top, or at the part of it that the link names, with the focus on it, and
  * names the page in the browser's tab.
@@ -30,9 +41,11 @@ export function usePageChange(main: RefObject<HTMLElement | null>) {
     before.current = { pathname, key };
     const part = hash ? document.getElementById(hash.slice(1)) : null;
     if (last === null) {
-      // An address opened from outside. The browser itself finds the place again after a reload.
+      // An address opened from outside, or loaded again. The place on coming back from another site is the browser's.
       const [entry] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
-      if (entry?.type === 'navigate') part?.scrollIntoView();
+      if (!part || entry?.type === 'back_forward') return;
+      if (entry?.type === 'reload') holdRestoring();
+      part.scrollIntoView();
       return;
     }
     // Going back keeps the place, as the browser does. A replaced address is a choice made within the page, unless it
