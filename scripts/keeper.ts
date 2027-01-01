@@ -131,6 +131,11 @@ export class JoinPriceError extends Error {
   override name = 'JoinPriceError';
 }
 
+/** There is no price to go by: it is stale or cannot be read. */
+export class NoPriceError extends JoinPriceError {
+  override name = 'NoPriceError';
+}
+
 const dollars = (price8: bigint) => `$${(Number(price8) / 1e8).toFixed(2)}`;
 const dropAbi = parseAbi(['function droppedUntil() view returns (uint256)']);
 
@@ -148,7 +153,7 @@ export async function checkJoinPrice(
   for (const [i, price] of prices.entries()) {
     const source = round.sources[i];
     if (!readable([price], now)) {
-      throw new JoinPriceError(`${what}: nobody can join, as the price of ${source} is stale or unreadable`);
+      throw new NoPriceError(`${what}: nobody can join, as the price of ${source} is stale or unreadable`);
     }
     if (price.price8 > round.joinPrice8) continue;
     // Only the demo feed that anyone can lower says when its drop ends.

@@ -440,7 +440,7 @@ export async function deployDemoPairs(context: Context, path: string, count = DE
   }
   const cost = sender
     .entries()
-    .filter(({ name }) => name.startsWith('deploy demo pair '))
+    .filter(({ name }) => name.startsWith('deploy demo pair ') && name.endsWith(` of ${quietCover}`))
     .reduce((sum, { costWei = '0' }) => sum + BigInt(costWei), 0n);
   log(`${String(pairs.length)} further demo pairs, ${formatEther(cost)} BNB by this journal`);
   return pairs;

@@ -42,6 +42,7 @@ import {
   finishedRounds,
   JoinPriceError,
   keepOnce,
+  NoPriceError,
   PHASE,
   readRound,
   roundCount,
@@ -138,6 +139,8 @@ function setUp(options: VisitorOptions) {
   const { quietCover: cover, token, underlying } = deployment;
   /** The prices that visitor rounds are on. Joining any other round does without. */
   const prices = demoFeeds(deployment);
+  /** Those found to be unreadable, each of which is told once. */
+  const unread = new Set<Address>();
   const needPrice = () => {
     if (prices.length === 0) {
       throw new Error('The deployment has no public demo feed: run node scripts/deploy.ts first');
@@ -258,32 +261,37 @@ function setUp(options: VisitorOptions) {
   /**
    * The price for a new round: the one with the fewest rounds that can still be joined, so that a visitor who lowers
    * one leaves as many open rounds as possible alone. Of several, one that fewer running rounds are on, and that is up.
+   * One that cannot be read is left out: it would never have an open round, and so be waited for for ever.
    */
   async function pickPrice(): Promise<Address> {
     const now = await chainNow(context);
     const rounds = await unfinishedRounds();
-    const counted = prices.map((price) => {
+    /** Why nobody could join on a price now: filling a round on it would have to wait. */
+    const problems = new Map<Address, JoinPriceError>();
+    for (const price of prices) {
+      const priced = { sources: [price], maxAges: [DEMO.maxAge], joinPrice8: JOIN_PRICE };
+      await checkJoinPrice(context, priced, 'a new visitor round').catch((error: unknown) => {
+        if (!(error instanceof JoinPriceError)) throw error;
+        problems.set(price, error);
+        if (!(error instanceof NoPriceError) || unread.has(price)) return;
+        unread.add(price);
+        log(`${error.message}: left out`);
+      });
+    }
+    const usable = prices.filter((price) => !(problems.get(price) instanceof NoPriceError));
+    if (usable.length === 0) throw new Error('no demo price can be read: no new visitor round');
+    const counted = usable.map((price) => {
       const on = rounds.filter(({ sources }) => sources[0] === price);
       const open = on.filter(
         (round) => round.phase === PHASE.joining && now < round.cutoff && round.participants < round.maxParticipants,
       );
-      return { price, open: open.length, running: on.length };
+      return { price, open: open.length, running: on.length, problem: problems.get(price) };
     });
     const fewest = Math.min(...counted.map(({ open }) => open));
     const best = counted.filter(({ open }) => open === fewest).sort((a, b) => a.running - b.running);
-    let low: unknown;
-    for (const { price } of best) {
-      try {
-        // Not while nobody could join: filling it would have to wait.
-        const priced = { sources: [price], maxAges: [DEMO.maxAge], joinPrice8: JOIN_PRICE };
-        await checkJoinPrice(context, priced, 'a new visitor round');
-        return price;
-      } catch (error) {
-        if (!(error instanceof JoinPriceError)) throw error;
-        low ??= error;
-      }
-    }
-    throw low;
+    const { price, problem } = best.find((one) => !one.problem) ?? best[0];
+    if (problem) throw problem;
+    return price;
   }
 
   async function createAndFill(): Promise<number> {

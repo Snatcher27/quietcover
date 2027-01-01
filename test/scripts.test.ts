@@ -3,7 +3,7 @@ import { chmodSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { check } from 'prettier';
-import { getAddress, parseEther, type Address, type Hex } from 'viem';
+import { formatEther, getAddress, parseEther, type Address, type Hex } from 'viem';
 import { generatePrivateKey } from 'viem/accounts';
 
 import { createSender, readJson, SpendCapError } from '../scripts/chain.ts';
@@ -393,7 +393,7 @@ void describe('scripts', async function () {
 
     void it('drops the demo pairs with the QuietCover they were made for, and deploys the next ones', async () => {
       const made = await upgrading();
-      const { context, options } = made;
+      const { context, options, lines } = made;
       const add = () => deployDemoPairs(context('deploy.json'), options.path, 2);
       await deployDemoHelper(context('deploy.json'), options.path);
       const before = await add();
@@ -402,6 +402,13 @@ void describe('scripts', async function () {
       await deployDemoHelper(context('deploy.json'), options.path);
       const [after] = await add();
       assert.notEqual(after.helper, before[0].helper);
+      // The cost is that of the new pair alone.
+      const ofPairs = context('deploy.json')
+        .sender.entries()
+        .filter(({ name }) => name.startsWith('deploy demo pair 2 '));
+      assert.equal(ofPairs.length, 4);
+      const cost = ofPairs.slice(2).reduce((sum, { costWei = '0' }) => sum + BigInt(costWei), 0n);
+      assert.equal(lines.at(-1), `1 further demo pairs, ${formatEther(cost)} BNB by this journal`);
       const helper = await viem.getContractAt('DemoHelper', after.helper);
       assert.equal(await helper.read.quietCover(), readDeployment(options.path).quietCover);
     });

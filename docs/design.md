@@ -278,8 +278,8 @@ left to join, so each serves for 4 days or until somebody takes its place. It al
 finishes and settles, and reads a price only while it is low, or once to clear a running timer when the price is back
 up, as no other reading changes anything. A full round with a stranger in it is theirs first: the script takes a step
 there only once it has seen that step waiting for 10 minutes. A new round goes on the demo price with the fewest rounds
-that can still be joined. While that price is dropped it opens no round and tries again the next time. It opens at most
-8 a day.
+that can still be joined. While that price is dropped it opens no round and tries again the next time. A price
+that cannot be read is left out, and if none can be, the run fails. It opens at most 8 a day.
 
 Opening and filling a visitor round cost 0.00093 tBNB on BNB testnet (three rounds, 0.0028 tBNB at 0.1 gwei), and
 closing, finishing and settling one is about 0.0005 tBNB more. With no visitor that is 48 rounds, about 0.07 tBNB, in

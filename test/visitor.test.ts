@@ -465,6 +465,21 @@ void describe('visitor rounds', async function () {
     assert.deepEqual(await priceOf(made, [2n, 3n]), [1, 0]);
   });
 
+  void it('leaves out a price that cannot be read, and fails if there is no other', async () => {
+    const made = await prepared(3);
+    const testClient = await viem.getTestClient();
+    const breakPrice = (number: number) => testClient.setCode({ address: pricesOf(made)[number], bytecode: '0x' });
+    await breakPrice(2);
+    await maintain({ ...made.options(), wanted: 3 });
+    assert.deepEqual(await priceOf(made, [2n, 3n, 4n]), [1, 0, 1]);
+    const said = made.lines.filter((line) => line.includes(`price of ${pricesOf(made)[2]} is stale or unreadable`));
+    assert.equal(said.length, 1);
+
+    for (const number of [0, 1]) await breakPrice(number);
+    await assert.rejects(maintain({ ...made.options(), wanted: 4 }), /no demo price can be read/);
+    assert.equal(await made.cover.read.roundCount(), 5n);
+  });
+
   void it('stops before joining if a drop starts while the round is being filled, and finishes later', async () => {
     const made = await prepared();
     let calls = 0;
