@@ -14,5 +14,27 @@
   },
   "liveRound": 0,
   "chainlinkRounds": [3],
-  "demoHelper": "0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930"
+  "demoHelper": "0xa1e1c8d8c2a0B30Ac84c5D2174A4a18360935930",
+  "demoPairs": [
+    {
+      "feed": "0x1F22267a7247d8Fa96e8E4d2fa9852343A929489",
+      "helper": "0xB13c9C7BFc4BB0F8C78566D2202b9AB86E97832F"
+    },
+    {
+      "feed": "0xeCf1dE52cFcC9Df0360D9c8360C35f36E3b3c9DB",
+      "helper": "0xD7B8CFc8150f6500a3b7AADc87dCE39e85EEE62E"
+    },
+    {
+      "feed": "0x2852152810e9bfE7814FfeE0F53e0CdDC71C871e",
+      "helper": "0x003F327A62EEF6C6ADfA047D7FDdBfeEB4BE7e41"
+    },
+    {
+      "feed": "0xbEdd5110F63e1281F318d9958C53f54537dCd66f",
+      "helper": "0xaD227B439C10c1830085c5C14F1Eb74bbDc56FF7"
+    },
+    {
+      "feed": "0x7589A17091B9766B2616D703C7e98C042eA1e9eD",
+      "helper": "0x52cB6fDdd5d467B0E247b18D2028fA3B54B7Afc1"
+    }
+  ]
 }
