@@ -239,7 +239,7 @@ test('nor on the owner’s word, and changing the choice opens it', async ({ pag
   await press('Allow for one hour');
   await at(page, 3);
   await press('Change');
-  await page.getByLabel(/^How much cover/).fill('2000');
+  await page.getByLabel(/^How much protection/).fill('2000');
   await press('I have at least 40, go on');
   await press('Seal and join');
   await press('Close joining');
@@ -430,7 +430,7 @@ test('a drop that ends too soon is waited out, and then the price can fall again
   await shot(page, 'waiting-for-the-next-drop');
   await passTime(100 + REST_SECONDS);
   await page.reload();
-  await expect(main(page)).toContainText(/The price can fall again in \d seconds?|This starts your cover/);
+  await expect(main(page)).toContainText(/The price can fall again in \d seconds?|This starts your protection/);
   await button(page, 'Lower the price').click(SOON);
   await at(page, 6);
   expect((await wallet.asked()).length).toBe(1);
@@ -461,10 +461,10 @@ test('without time for a payout, the round is finished at its end, and the premi
   await page.clock.setSystemTime(Number((await chain.getBlock()).timestamp) * 1_000);
   await page.goto('/#/try');
   await expect(title(page, 'No payout in this round')).toBeVisible();
-  await expect(main(page)).toContainText(/Cover ends in 1 minute/);
+  await expect(main(page)).toContainText(/Protection ends in 1 minute/);
   await passTime(200);
   await page.reload();
-  await expect(title(page, 'Cover has ended')).toBeVisible();
+  await expect(title(page, 'Protection has ended')).toBeVisible();
   await button(page, 'Work out the amounts').click();
   await expect(main(page)).toContainText('The round ended without a payout.');
   await button(page, 'Collect').click();
@@ -595,10 +595,10 @@ test('without time for a payout, cover starts without the promise of one', async
   await passTime(expiry - Number((await chain.getBlock()).timestamp) - 130);
   await addWallet(page, account);
   await page.goto('/#/try');
-  await expect(title(page, 'Start cover')).toBeVisible();
+  await expect(title(page, 'Start protection')).toBeVisible();
   await expect(main(page)).toContainText('Too little time is left for a payout.');
   await expect(main(page)).not.toContainText(/price then falls|lowers the demo price/);
-  await button(page, 'Start cover').click();
+  await button(page, 'Start protection').click();
   await expect(title(page, 'No payout in this round')).toBeVisible();
 });
 
@@ -638,7 +638,7 @@ test('saying no in the wallet is no error, and the same step can be tried again'
   await wallet.refuse('eth_sendTransaction');
   await button(page, 'Seal and join').click();
   await expect(main(page)).toContainText('You said no in your wallet, so nothing was sent.');
-  await expect(main(page)).toContainText('You buy 1,000 of cover for 20.');
+  await expect(main(page)).toContainText('You buy 1,000 of protection for 20.');
   await wallet.refuse();
   await button(page, 'Seal and join').click();
   await at(page, 4);
@@ -763,7 +763,7 @@ test('nothing about the choice is kept or written, and another account never see
   );
   for (const text of [kept, ...written]) expect(text).not.toMatch(/4,?321|\bbuy\b|\binvest\b/i);
   await wallet.switchTo(second);
-  await expect(main(page)).toContainText('You buy 1,000 of cover for 20.');
+  await expect(main(page)).toContainText('You buy 1,000 of protection for 20.');
 });
 
 test('someone who leaves half way finds the way back on the other pages', async ({ page }) => {
@@ -809,7 +809,7 @@ test('the tour goes on and back with the keyboard, and uses our recorded copy wh
 }) => {
   await page.route(RPC_URLS[0], (route) => route.abort());
   await page.goto('/#/tour');
-  await expect(title(page, 'Buying cover tells everyone what you fear')).toBeVisible();
+  await expect(title(page, 'Buying protection shows everyone what you fear')).toBeVisible();
   const next = main(page).getByRole('link', { name: 'Next' });
   for (const name of ['QuietCover seals it first', 'What the world sees instead']) {
     await next.focus();

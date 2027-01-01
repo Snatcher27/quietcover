@@ -26,19 +26,19 @@ test('a cancelled round gives back what was paid', () => {
 
 test('a buyer is told what the cover paid, and why it can be less than asked for', () => {
   expect(resultOf(paidOut, buyer, 500n * UNIT)).toBe(
-    'The round paid out, and you received all the cover you asked for.',
+    'The round paid out, and you received all the protection you asked for.',
   );
   expect(resultOf(paidOut, buyer, 255n * UNIT)).toBe(
-    'The round paid out. Buyers asked for more cover than the pool could hold, so yours was partly filled. You received that part, and the unused part of your premium.',
+    'The round paid out. Buyers asked for more protection than investors could pay, so you got a part of it. You received that part, and what you paid for the rest.',
   );
 });
 
 test('a buyer in a round without a payout is told what the premium was for', () => {
   expect(resultOf(quiet, buyer, 0n)).toBe(
-    'There was no payout. Your premium of 10 paid for being covered while the round ran.',
+    'There was no payout. The 10 you paid kept you protected while the round ran.',
   );
   expect(resultOf(quiet, buyer, 5n * UNIT)).toBe(
-    'There was no payout. Your cover was only partly filled, so the unused 5 of your premium came back.',
+    'There was no payout. You got only a part of the protection, so the 5 you paid for the rest came back.',
   );
 });
 
@@ -47,10 +47,10 @@ test('an investor is told the gain or the loss, never only the amount received',
     'The round paid its buyers out of the money invested. You got back 490.112305 less than you put in.',
   );
   expect(resultOf(quiet, investor, 5_009_994_506n)).toBe(
-    'There was no payout. You got your money back and earned 9.994506 from premiums.',
+    'There was no payout. You got your money back and earned 9.994506 from what buyers paid.',
   );
   expect(resultOf(quiet, investor, 5_000n * UNIT)).toBe(
-    'There was no payout. You got your money back. The premiums were too small to add to it.',
+    'There was no payout. You got your money back. What buyers paid was too small to add to it.',
   );
   expect(resultOf(paidOut, investor, 5_000n * UNIT)).toBe('The round paid out. You got back what you put in.');
 });

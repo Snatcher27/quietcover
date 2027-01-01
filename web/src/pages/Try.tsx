@@ -147,7 +147,7 @@ function ChoiceLine({
         <p>
           {made.side === 'buy' ? (
             <>
-              You buy <strong>{amount} of cover</strong> for{' '}
+              You buy <strong>{amount} of protection</strong> for{' '}
               <strong>{formatAmount(costOf(made.side, made.amount, round.rateBps))}</strong>.
             </>
           ) : (
@@ -498,7 +498,7 @@ function waitFor({ why, until }: NonNullable<DemoStep['wait']>) {
     places: 'Joining ends in',
     timer: 'Next check in',
     rest: 'The price can fall again in',
-    late: 'Cover ends in',
+    late: 'Protection ends in',
   };
   return { title: titles[why], until };
 }
@@ -597,12 +597,12 @@ function wordsFor(step: DemoStep, round: Round, now: number, { hasMoney, isPaid 
             </p>
             <p>
               Your money is locked until the round ends. In this demo you end it yourself in the next steps. Otherwise
-              cover ends at {formatTime(round.expiry)}. One place is left. Once you have it, anyone can close joining,
-              so cover may start before {formatTime(round.cutoff)}.
+              protection ends at {formatTime(round.expiry)}. One place is left. Once you have it, anyone can close
+              joining, so protection may start before {formatTime(round.cutoff)}.
             </p>
             <p>
-              Cover may be partly filled if buyers ask for more than the pool holds. Unused premium comes back at the
-              end.
+              If buyers ask for more than investors can pay, you get only a part of it. What you paid for the rest comes
+              back at the end.
             </p>
           </>
         ),
@@ -637,7 +637,7 @@ function wordsFor(step: DemoStep, round: Round, now: number, { hasMoney, isPaid 
                 {doubt}
                 <p>
                   Closing lets the contract check, while everything stays sealed, whether at least {MIN_PER_SIDE} buyers
-                  and {MIN_PER_SIDE} investors have paid. It also shares out the cover. Anyone can do this step.
+                  and {MIN_PER_SIDE} investors have paid. It also shares out the protection. Anyone can do this step.
                 </p>
               </>
             ),
@@ -655,7 +655,7 @@ function wordsFor(step: DemoStep, round: Round, now: number, { hasMoney, isPaid 
     case 7: {
       const isOver = round.phase !== Phase.Triggered && round.readAt >= round.expiry;
       return {
-        title: isOver ? 'Cover has ended' : 'Open the payout',
+        title: isOver ? 'Protection has ended' : 'Open the payout',
         text: isOver
           ? 'There was no payout. One step works out what everyone gets.'
           : round.phase === Phase.Triggered
@@ -686,7 +686,7 @@ function wordsFor(step: DemoStep, round: Round, now: number, { hasMoney, isPaid 
             {isCancelled && (
               <p>
                 A round is cancelled if fewer than {MIN_PER_SIDE} buyers or {MIN_PER_SIDE} investors have paid, or if
-                too little time is left for cover to run.
+                too little time is left for protection to run.
               </p>
             )}
             <p>
@@ -706,22 +706,22 @@ function wordsForDrop({ wait, advance }: DemoStep, round: Round, now: number): O
   if (why === 'late') {
     return {
       title: 'No payout in this round',
-      text: 'Too little time is left to show the price low. When cover ends, you can finish the round and collect.',
+      text: 'Too little time is left to show the price low. When protection ends, you can finish the round and collect.',
       button: '',
     };
   }
   if (round.phase === Phase.Closing && isTooLate(round)) {
     return {
       title: 'Finish the round',
-      text: 'Too little time is left for cover to run, so it will be cancelled and everyone gets back what they paid.',
+      text: 'Too little time is left for protection to run, so it will be cancelled and everyone gets back what they paid.',
       button: 'Finish the round',
     };
   }
   if (advance?.dropPrice === false) {
     return {
-      title: 'Start cover',
-      text: `Too little time is left for a payout. Cover runs until ${formatTime(round.expiry)}, and then you can finish the round and collect.`,
-      button: 'Start cover',
+      title: 'Start protection',
+      text: `Too little time is left for a payout. Protection runs until ${formatTime(round.expiry)}, and then you can finish the round and collect.`,
+      button: 'Start protection',
     };
   }
   const isAgain = round.phase === Phase.Active && round.lastReading !== 0;
@@ -748,8 +748,8 @@ function wordsForDrop({ wait, advance }: DemoStep, round: Round, now: number): O
     title: isAgain ? 'Let the price fall again' : 'Let the price fall',
     text:
       round.phase === Phase.Closing
-        ? `This starts your cover and lowers the demo price to ${price}, as if USDT had slipped.`
-        : `This lowers the demo price to ${price}, as if USDT had slipped.`,
+        ? `This starts your protection and lowers the demo price to ${price}, as if USDT had lost value.`
+        : `This lowers the demo price to ${price}, as if USDT had lost value.`,
     button: 'Lower the price',
   };
 }
@@ -759,12 +759,12 @@ const DropMore = ({ step, round, timer }: { step: DemoStep; round: Round; timer:
     {round.phase === Phase.Closing && (
       <p>
         First, Zama’s network opens one thing about this round: whether it has at least {MIN_PER_SIDE} buyers and{' '}
-        {MIN_PER_SIDE} investors, as a yes or no. If yes, cover starts. If no, the round is cancelled and everyone can
-        take back what they paid.
+        {MIN_PER_SIDE} investors, as a yes or no. If yes, protection starts. If no, the round is cancelled and everyone
+        can take back what they paid.
       </p>
     )}
     {step.advance?.dropPrice === false || step.wait?.why === 'late' ? (
-      <p>Without a payout, the premium for the cover that a buyer got is spent.</p>
+      <p>Without a payout, what a buyer paid for protection is spent.</p>
     ) : (
       <>
         <p>

@@ -6,11 +6,11 @@ import { formatAbout, formatAmount, formatDuration, formatPrice, formatRate, for
 import { isDemo, type Round } from '../lib/roundStatus';
 
 const SIDES: { side: Side; title: string; text: string }[] = [
-  { side: 'buy', title: 'Buy cover', text: 'Pay a small premium. Get paid if the price stays low.' },
-  { side: 'invest', title: 'Invest', text: 'Put up the money that pays buyers. Earn their premiums.' },
+  { side: 'buy', title: 'Buy protection', text: 'Pay a small price. Get paid if the digital dollar stays low.' },
+  { side: 'invest', title: 'Invest', text: 'Put up the money that pays buyers. Earn what they pay.' },
 ];
 
-export const SIDE_NAME: Record<Side, string> = { buy: 'Buying cover', invest: 'Investing' };
+export const SIDE_NAME: Record<Side, string> = { buy: 'Buying protection', invest: 'Investing' };
 
 export function ChoiceFields({
   round,
@@ -52,7 +52,7 @@ export function ChoiceFields({
         ))}
       </div>
       <div className="amount">
-        <label htmlFor={field}>{side === 'invest' ? 'How much to invest' : 'How much cover'}</label>
+        <label htmlFor={field}>{side === 'invest' ? 'How much to invest' : 'How much protection'}</label>
         <div className="amount__field">
           <input
             id={field}
@@ -103,7 +103,7 @@ export function Outcomes({ round, choice }: { round: Round; choice: Choice }) {
           <dt>You pay now</dt>
           <dd>{cost}</dd>
           <dd className="fine">
-            {buying ? `${formatRate(rateBps)} of your cover` : 'All of it, until the round ends'}
+            {buying ? `${formatRate(rateBps)} of your protection` : 'All of it, until the round ends'}
           </dd>
         </div>
         <div>
@@ -117,8 +117,8 @@ export function Outcomes({ round, choice }: { round: Round; choice: Choice }) {
           </dd>
           <dd className="fine">
             {buying
-              ? `If only half of your cover can be filled: ${formatAmount(half.payout)}`
-              : 'You can lose money: buyers are paid from it. The more cover was bought, the less is left.'}
+              ? `If you can only get half of your protection: ${formatAmount(half.payout)}`
+              : 'You can lose money: buyers are paid from it. The more protection was bought, the less is left.'}
           </dd>
         </div>
         <div>
@@ -130,8 +130,8 @@ export function Outcomes({ round, choice }: { round: Round; choice: Choice }) {
           </dd>
           <dd className="fine">
             {buying
-              ? `The premium is spent. If only half was filled: ${formatAmount(half.quiet)}`
-              : 'Your money, and a share of the premiums. The totals are sealed, so nobody can say how big it is.'}
+              ? `What you paid is spent. If you only got half: ${formatAmount(half.quiet)}`
+              : 'Your money, and a share of what buyers paid. The totals are sealed, so nobody can say how big it is.'}
           </dd>
         </div>
         <div>
@@ -142,7 +142,8 @@ export function Outcomes({ round, choice }: { round: Round; choice: Choice }) {
       </dl>
       {buying && (
         <p>
-          Cover may be partly filled if buyers ask for more than the pool holds. Unused premium comes back at the end.
+          If buyers ask for more than investors can pay, you get only a part of it. What you paid for the rest comes
+          back at the end.
         </p>
       )}
       <Locked expiry={expiry} />

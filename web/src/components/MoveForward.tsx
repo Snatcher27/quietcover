@@ -43,15 +43,15 @@ function explain(step: PublicKind, round: Round): string {
     case 'finish':
       return `Zama’s network opens one thing about this round: whether it has at least ${String(MIN_PER_SIDE)} buyers and ${String(MIN_PER_SIDE)} investors, as a yes or no. ${
         isTooLate(round)
-          ? 'Too little time is left for cover to run, so the round will be cancelled whatever the answer is, and everyone can take back what they paid.'
-          : 'If yes, cover starts. If no, the round is cancelled and everyone can take back what they paid.'
+          ? 'Too little time is left for protection to run, so the round will be cancelled whatever the answer is, and everyone can take back what they paid.'
+          : 'If yes, protection starts. If no, the round is cancelled and everyone can take back what they paid.'
       }`;
     case 'observe':
       return `The contract reads ${isDemo(round) ? 'the demo price' : 'the price'} and updates the low-price timer. The timer only counts if checks are no more than ${formatDuration(round.maxGap)} apart.`;
     case 'settle':
-      return `${round.phase === Phase.Triggered ? 'The price stayed low for long enough' : 'Cover has ended without a payout'}. The contract now works out what everyone gets, while everything stays sealed. Then everyone can collect.`;
+      return `${round.phase === Phase.Triggered ? 'The price stayed low for long enough' : 'Protection has ended without a payout'}. The contract now works out what everyone gets, while everything stays sealed. Then everyone can collect.`;
     case 'cancel':
-      return 'This round never finished closing, and 7 days have passed since its cover was due to end. Cancelling lets everyone take back exactly what they paid.';
+      return 'This round never finished closing, and 7 days have passed since its protection was due to end. Cancelling lets everyone take back exactly what they paid.';
   }
 }
 

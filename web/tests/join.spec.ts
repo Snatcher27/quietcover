@@ -12,9 +12,9 @@ const go = (page: Page, id: number) => page.goto(`/#/join/${String(id)}`);
 const button = (page: Page, name: string | RegExp) => page.getByRole('main').getByRole('button', { name });
 const heading = (page: Page, name: string) => page.getByRole('heading', { name });
 
-async function choose(page: Page, side: 'Buy cover' | 'Invest', amount: string) {
+async function choose(page: Page, side: 'Buy protection' | 'Invest', amount: string) {
   await page.getByRole('radio', { name: side }).check();
-  await page.getByLabel(/^How much (cover|to invest)/).fill(amount);
+  await page.getByLabel(/^How much (protection|to invest)/).fill(amount);
 }
 
 /** What the browser has noted of a transaction under way. */
@@ -48,13 +48,13 @@ test('someone with an empty wallet gets test money, gives permission, and buys c
   await page.getByRole('link', { name: `Join round ${String(id)}` }).click();
 
   // Everything can be worked out before connecting.
-  await choose(page, 'Buy cover', '1000');
+  await choose(page, 'Buy protection', '1000');
   const outcomes = page.locator('.outcomes');
   await expect(outcomes).toContainText('You pay now20');
   await expect(outcomes).toContainText('you get1,000');
   await expect(outcomes).toContainText('Your money is locked until this round ends.');
   await expect(outcomes).toContainText(
-    'Cover may be partly filled if buyers ask for more than the pool holds. Unused premium comes back at the end.',
+    'If buyers ask for more than investors can pay, you get only a part of it. What you paid for the rest comes back at the end.',
   );
   await button(page, 'Connect wallet').click();
   await page.getByRole('button', { name: 'Test wallet' }).click();
@@ -72,7 +72,7 @@ test('someone with an empty wallet gets test money, gives permission, and buys c
   await expect(heading(page, 'Your join is in. Did the payment go through?')).toBeVisible();
   expect(await hasJoined(id, account)).toBe(true);
   await button(page, 'Check my position').click();
-  await expect(page.getByRole('status')).toContainText(['You asked for 1,000 of cover and paid 20.']);
+  await expect(page.getByRole('status')).toContainText(['You asked for 1,000 of protection and paid 20.']);
 });
 
 test('each step has its name, and its button is on the first screen of a small laptop', async ({ page }) => {
@@ -112,7 +112,7 @@ test('buying and investing send transactions that look the same, and nothing abo
   const wallet = await addWallet(page, buyer);
   await go(page, id);
   for (const [account, side, amount] of [
-    [buyer, 'Buy cover', '4321.5'],
+    [buyer, 'Buy protection', '4321.5'],
     [investor, 'Invest', '4321.5'],
   ] as const) {
     if (account === investor) await wallet.switchTo(account);
@@ -212,7 +212,7 @@ test('a reload while a permission or a join is waiting never leads to doing it t
     await expect(button(page, 'Allow for one hour')).toBeDisabled();
     await chain.mine({ blocks: 1 });
 
-    await choose(page, 'Buy cover', '100');
+    await choose(page, 'Buy protection', '100');
     await button(page, /^Seal and join/).click();
     await expect(page.getByText('Waiting for the network. This usually')).toBeVisible();
     // Even in a browser that has forgotten what it sent.
@@ -289,13 +289,13 @@ test('joining that closes while the choice is being sealed asks for nothing', as
   await prepare(account, 100n);
   const wallet = await addWallet(page, account);
   await go(page, id);
-  await choose(page, 'Buy cover', '100');
+  await choose(page, 'Buy protection', '100');
   await page.evaluate(() => {
     Object.assign(window, { sealing: new Promise((resolve) => Object.assign(window, { finishSealing: resolve })) });
   });
   await button(page, /^Seal and join/).click();
   await expect(page.locator('.todo [aria-current]')).toHaveText('Sealing in your browser');
-  await expect(page.getByLabel('How much cover')).toBeDisabled();
+  await expect(page.getByLabel('How much protection')).toBeDisabled();
 
   await passTime(2 * 3_600);
   await page.evaluate(() => {
@@ -316,7 +316,7 @@ test('sealing that ends a moment before joining closes does not ask the wallet',
   await prepare(account, 100n);
   const wallet = await addWallet(page, account);
   await go(page, id);
-  await choose(page, 'Buy cover', '100');
+  await choose(page, 'Buy protection', '100');
   await page.evaluate(() => {
     Object.assign(window, { sealing: new Promise((resolve) => Object.assign(window, { finishSealing: resolve })) });
   });
@@ -582,7 +582,7 @@ test('one signature opens amounts until the page is closed or reloaded', async (
   await expect(page.locator('.balances')).toContainText('100');
   // The warning does not depend on whether the balance is known.
   await expect(page.getByText('Each wallet can join a round once, and the choice cannot be changed.')).toBeVisible();
-  await choose(page, 'Buy cover', '100');
+  await choose(page, 'Buy protection', '100');
   await button(page, /^Seal and join/).click();
   await button(page, 'Check my position').click();
   await expect(heading(page, `You are in round ${String(id)}`)).toBeVisible();
@@ -604,7 +604,7 @@ test('switching account while sealing drops the join, the choice and every opene
   await go(page, id);
   await button(page, 'Show it').click();
   await expect(page.locator('.balances')).toContainText('777');
-  await choose(page, 'Buy cover', '100');
+  await choose(page, 'Buy protection', '100');
   await page.evaluate(() => {
     Object.assign(window, { sealing: new Promise((resolve) => Object.assign(window, { finishSealing: resolve })) });
   });
@@ -614,7 +614,7 @@ test('switching account while sealing drops the join, the choice and every opene
   await wallet.switchTo(second);
   await expect(button(page, 'Show it')).toBeVisible();
   await expect(page.getByRole('main')).not.toContainText('777');
-  await expect(page.getByRole('radio', { name: 'Buy cover' })).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Buy protection' })).not.toBeChecked();
   await page.evaluate(() => {
     (window as unknown as { finishSealing: () => void }).finishSealing();
   });
@@ -710,9 +710,9 @@ test('a join that is typed wrongly is explained, and the page fits a phone', asy
   await page.setViewportSize({ width: 320, height: 844 });
   await go(page, id);
   await button(page, /^Seal and join/).click();
-  await expect(page.getByText('Choose whether to buy cover or invest.')).toBeVisible();
-  await choose(page, 'Buy cover', '20000');
-  await page.getByLabel('How much cover').blur();
+  await expect(page.getByText('Choose whether to buy protection or invest.')).toBeVisible();
+  await choose(page, 'Buy protection', '20000');
+  await page.getByLabel('How much protection').blur();
   await expect(page.locator('.amount [role=alert]')).toContainText('10,000');
   const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth] as const);
   expect(content).toBeLessThanOrEqual(view);
@@ -729,11 +729,11 @@ test('a join in one round is not announced on the page of another', async ({ pag
   await prepare(account, 100n);
   await addWallet(page, account);
   await go(page, first);
-  await choose(page, 'Buy cover', '100');
+  await choose(page, 'Buy protection', '100');
   await button(page, /^Seal and join/).click();
   await expect(heading(page, 'Your join is in. Did the payment go through?')).toBeVisible();
   await go(page, second);
-  await expect(page.getByLabel('How much cover').or(page.getByLabel('Buy cover')).first()).toBeVisible();
+  await expect(page.getByLabel('How much protection').or(page.getByLabel('Buy protection')).first()).toBeVisible();
   await expect(page.getByText('Your join is on the chain.')).toHaveCount(0);
 });
 
@@ -743,7 +743,7 @@ test('sealing for one round, and what went wrong with it, stay on that round’s
   await prepare(account, 100n);
   const wallet = await addWallet(page, account);
   await go(page, first);
-  await choose(page, 'Buy cover', '100');
+  await choose(page, 'Buy protection', '100');
   await page.evaluate(() => {
     Object.assign(window, { sealing: new Promise((_, reject) => Object.assign(window, { fail: reject })) });
   });

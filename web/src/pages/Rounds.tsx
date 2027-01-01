@@ -129,33 +129,33 @@ function Rules() {
         <li>
           <h3>Join</h3>
           <p>
-            Buyers pay a small premium for cover. Investors put in the money that would pay them. Both use the same
-            transaction, and your browser encrypts your side and amount before sending it. Nobody can join while the
-            price is already low, or out of date.
+            Buyers pay a small price for protection, called the premium. Investors put in the money that would pay them.
+            Both use the same transaction, and your browser encrypts your side and amount before sending it. Nobody can
+            join while the price is already low, or out of date.
           </p>
         </li>
         <li>
           <h3>Check</h3>
           <p>
-            A round needs at least 3 buyers and 3 investors, and enough time left for cover to run. If not, it is
-            cancelled and everyone gets back what they paid. If buyers ask for more cover than investors can pay, each
-            gets the same share of what they asked for, and the unused premium back.
+            A round needs at least 3 buyers and 3 investors, and enough time left for protection to run. If not, it is
+            cancelled and everyone gets back what they paid. If buyers ask for more protection than investors can pay,
+            each gets the same share of what they asked for, and what they paid for the rest back.
           </p>
         </li>
         <li>
-          <h3>Cover runs</h3>
+          <h3>Protection runs</h3>
           <p>
-            The price is checked again and again. If it stays at or below the trigger for the full time, the round pays
-            out. That full time must pass before cover ends. A check above the trigger, or too long between two checks,
-            restarts the timer.
+            The price is checked again and again. If it stays at or below the limit for the full time, the round pays
+            out. That full time must pass before protection ends. A check above the limit, or too long between two
+            checks, restarts the timer.
           </p>
         </li>
         <li>
           <h3>Collect</h3>
           <p>
-            After a payout, buyers receive their cover and investors share what is left. Without one, investors get
-            their money back plus the premiums. Your money is locked until the round is finished or cancelled. If the
-            check never completes, anyone can cancel the round 7 days after cover was due to end.
+            After a payout, buyers receive their protection and investors share what is left. Without one, investors get
+            their money back plus what buyers paid. Your money is locked until the round is finished or cancelled. If
+            the check never completes, anyone can cancel the round 7 days after protection was due to end.
           </p>
         </li>
       </ol>

@@ -54,9 +54,9 @@ test.each([
   ['joining and full', { phase: Phase.Joining, participants: 20 }, CUTOFF - 1, 'Full'],
   ['joining, at the cutoff', { phase: Phase.Joining, readAt: CUTOFF }, CUTOFF, 'Joining has ended'],
   ['closing', { phase: Phase.Closing }, CUTOFF + 1, 'Checking enough people joined'],
-  ['active', { phase: Phase.Active }, EXPIRY - 1, 'Cover is running'],
-  ['active, at expiry', { phase: Phase.Active, readAt: EXPIRY }, EXPIRY, 'Cover has ended'],
-  ['triggered', { phase: Phase.Triggered, triggered: true }, EXPIRY - 1, 'Payout triggered'],
+  ['active', { phase: Phase.Active }, EXPIRY - 1, 'Protection is running'],
+  ['active, at expiry', { phase: Phase.Active, readAt: EXPIRY }, EXPIRY, 'Protection has ended'],
+  ['triggered', { phase: Phase.Triggered, triggered: true }, EXPIRY - 1, 'Paying out'],
   ['cancelled', { phase: Phase.Cancelled }, EXPIRY, 'Cancelled'],
   ['settled with a payout', { phase: Phase.Settled, triggered: true }, EXPIRY, 'Finished with a payout'],
   ['settled without one', { phase: Phase.Settled }, EXPIRY, 'Finished without a payout'],
@@ -68,7 +68,7 @@ test.each([
 test('an ended round claims no payout only once that was read after expiry', () => {
   const active = { phase: Phase.Active, readAt: EXPIRY - 1 };
   expect(statusOf(round(active), EXPIRY)).toMatchObject({
-    label: 'Cover has ended',
+    label: 'Protection has ended',
     detail: 'The result is being confirmed.',
   });
   expect(statusOf(round({ ...active, readAt: EXPIRY }), EXPIRY).detail).toContain('There was no payout.');
@@ -128,7 +128,7 @@ test('sourceHealth applies the same rules as the contract, at the time the price
 test('timerText says whether the low-price timer is running, as far as the checks on the chain show', () => {
   const active = { phase: Phase.Active, lastReading: 15_000, readAt: 15_100 };
   const now = 15_110;
-  expect(timerText(round(), 5_000)).toBe('Not running. It can start once cover is running.');
+  expect(timerText(round(), 5_000)).toBe('Not running. It can start once protection is running.');
   expect(timerText(round({ ...active, lastReading: 0 }), now)).toBe('Not running. No price has been checked yet.');
   expect(timerText(round(active), now)).toBe('Not running. The last check was above $0.97.');
   expect(timerText(round({ ...active, lowSince: 14_700 }), now)).toBe(

@@ -65,9 +65,9 @@ test('one wallet goes from a round’s own page to a payout, also without the de
   await expect(main(page)).toContainText(
     'The six wallets already in this round are ours, so we can work out your side',
   );
-  await expect(main(page)).toContainText(/So cover may start earlier than .* It still ends at /);
-  await page.getByRole('radio', { name: 'Buy cover' }).check();
-  await page.getByLabel(/^How much cover/).fill('100');
+  await expect(main(page)).toContainText(/So protection may start earlier than .* It still ends at /);
+  await page.getByRole('radio', { name: 'Buy protection' }).check();
+  await page.getByLabel(/^How much protection/).fill('100');
   await button(page, 'Get 10,000 test USDC').click();
   await button(page, 'Allow 10,000').click();
   await button(page, 'Make 10,000 private').click();
@@ -75,7 +75,7 @@ test('one wallet goes from a round’s own page to a payout, also without the de
   await button(page, /^Seal and join/).click();
   await expect(page.getByRole('heading', { name: 'Your join is in. Did the payment go through?' })).toBeVisible();
   await expect(main(page)).toContainText(
-    'Every place is taken now, so you can start cover yourself, and go on to a payout.',
+    'Every place is taken now, so you can start protection yourself, and go on to a payout.',
   );
   await expect(page.getByRole('link', { name: 'Continue the demo' })).toHaveAttribute('href', `#/try/${String(id)}`);
   await main(page).getByRole('link', { name: 'Your positions' }).click();
@@ -111,7 +111,7 @@ test('one wallet goes from a round’s own page to a payout, also without the de
   await page.reload();
   await button(page, 'Check the price').click();
 
-  await expect(card(page, id)).toContainText('Payout triggered');
+  await expect(card(page, id)).toContainText('Paying out');
   await expect(card(page, id)).not.toContainText('The demo price is $0.90');
   await button(page, 'Work out the amounts').click();
   await button(page, 'Collect my money').click();
@@ -169,8 +169,8 @@ test('when the last place goes, the visitor is led to another round, with the ch
   await prepare(account, 1_000n);
   const wallet = await addWallet(page, account);
   await page.goto(`/#/join/${String(first)}`);
-  await page.getByRole('radio', { name: 'Buy cover' }).check();
-  await page.getByLabel(/^How much cover/).fill('70');
+  await page.getByRole('radio', { name: 'Buy protection' }).check();
+  await page.getByLabel(/^How much protection/).fill('70');
   await joinAs(await newAccount(), first, 'invest', 10n);
   await expect(page.getByRole('heading', { name: 'Every place in this round is taken' })).toBeVisible({
     timeout: 25_000,
@@ -178,7 +178,7 @@ test('when the last place goes, the visitor is led to another round, with the ch
   await expect(main(page)).toContainText('nothing was charged');
   await page.getByRole('link', { name: `Go on with round ${String(second)}` }).click();
   await expect(page.getByRole('heading', { name: `Join round ${String(second)}` })).toBeVisible();
-  await expect(page.getByLabel(/^How much cover/)).toHaveValue('70');
+  await expect(page.getByLabel(/^How much protection/)).toHaveValue('70');
   await expect(button(page, /^Seal and join/)).toBeVisible();
   expect(await wallet.asked()).toEqual([]);
 });
@@ -221,7 +221,7 @@ test('the check that opens the payout is there until the drop ends', async ({ pa
   await expect(card(page, id)).toContainText(/Your transaction must arrive within \d+ seconds\./);
   await expect(card(page, id)).toContainText('After that, this drop can no longer open the payout.');
   await button(page, 'Check the price').click();
-  await expect(card(page, id)).toContainText('Payout triggered');
+  await expect(card(page, id)).toContainText('Paying out');
 });
 
 test('a missed deadline is not said to restart the timer if the drop has no time for that', async ({ page }) => {
@@ -364,7 +364,7 @@ test('a round that ends too soon says so instead of offering a drop', async ({ p
   await passTime(86_400 - 200);
   await page.goto('/#/rounds');
   await expect(card(page, id)).toContainText('Too late to see a payout in this round');
-  await expect(card(page, id)).toContainText('When cover ends, the round will most likely finish without one.');
+  await expect(card(page, id)).toContainText('When protection ends, the round will most likely finish without one.');
   await expect(button(page, 'Drop the demo price')).toHaveCount(0);
 });
 
@@ -376,7 +376,7 @@ test('a round on the owner’s demo price has no such button, and is not the one
   await expect(main(page).getByRole('link', { name: /^Try round/ })).toHaveCount(0);
   await startCover(id);
   await page.reload();
-  await expect(card(page, id)).toContainText('Cover is running');
+  await expect(card(page, id)).toContainText('Protection is running');
   await expect(main(page)).not.toContainText(/drop the demo price/i);
 });
 

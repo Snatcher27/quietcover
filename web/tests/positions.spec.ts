@@ -76,7 +76,7 @@ test('amounts stay sealed until their owner opens them, in every round, with one
 
   await openMine(page);
   await expect(card(page, first)).toContainText('Your sideBuyer');
-  await expect(card(page, first)).toContainText('Cover you asked for1,234');
+  await expect(card(page, first)).toContainText('Protection you asked for1,234');
   await expect(card(page, first)).toContainText('You paid24.68');
   await expect(card(page, first)).toContainText('Joining closes in');
   await expect(card(page, third)).toContainText('Your sideInvestor');
@@ -187,9 +187,9 @@ test('after a payout a buyer and an investor collect, once, and see what they re
   await expect(card(page, id)).toContainText('This round ended with a payout.');
   await button(page, 'Collect my money').click();
   await expect(card(page, id).locator('.result')).toContainText('You received500');
-  await expect(card(page, id)).not.toContainText('Cover you got');
+  await expect(card(page, id)).not.toContainText('Protection you got');
   await expect(card(page, id).locator('.result')).toContainText('You had paid10');
-  await expect(card(page, id)).toContainText('you received all the cover you asked for');
+  await expect(card(page, id)).toContainText('you received all the protection you asked for');
   await expect(button(page, 'Collect my money')).toHaveCount(0);
   // The amounts were already open, so the payout needed no second signature.
   expect(await wallet.asked()).toHaveLength(2);
@@ -222,7 +222,7 @@ test('money that was collected has arrived, also when its amount cannot be opene
   await page.evaluate(() => Object.assign(window, { opening: undefined }));
   await card(page, id).getByRole('alert').getByRole('button', { name: 'Try again' }).click();
   await expect(card(page, id).locator('.result')).toContainText('You received5,009.994506');
-  await expect(card(page, id)).toContainText('earned 9.994506 from premiums');
+  await expect(card(page, id)).toContainText('earned 9.994506 from what buyers paid');
 });
 
 test('without a payout a buyer is told that nothing came back, and why', async ({ page }) => {
@@ -235,7 +235,7 @@ test('without a payout a buyer is told that nothing came back, and why', async (
   await openMine(page);
   await button(page, 'Collect my money').click();
   await expect(card(page, id).locator('.result')).toContainText('You received0');
-  await expect(card(page, id)).toContainText('Your premium of 10 paid for being covered while the round ran.');
+  await expect(card(page, id)).toContainText('The 10 you paid kept you protected while the round ran.');
 });
 
 test('a cancelled round gives back what was paid, and a wallet that paid nothing is told so', async ({ page }) => {
@@ -303,11 +303,11 @@ test('a buyer can have the filled cover worked out, and then open it', async ({ 
   await addWallet(page, buyer);
   await page.goto('/#/positions');
   await openMine(page);
-  await expect(card(page, id)).toContainText('Cover you gotCan be worked out');
-  await page.getByText('How much of the cover was filled?').click();
-  await button(page, 'Work out my cover').click();
-  await expect(card(page, id)).toContainText('Cover you got500');
-  await expect(page.getByText('How much of the cover was filled?')).toHaveCount(0);
+  await expect(card(page, id)).toContainText('Protection you gotCan be worked out');
+  await page.getByText('Did buyers get all the protection they asked for?').click();
+  await button(page, 'Work out my part').click();
+  await expect(card(page, id)).toContainText('Protection you got500');
+  await expect(page.getByText('Did buyers get all the protection they asked for?')).toHaveCount(0);
 });
 
 test('the filled cover has a row wherever it can be worked out, and nowhere else', async ({ page }) => {
@@ -323,7 +323,7 @@ test('the filled cover has a row wherever it can be worked out, and nowhere else
   await openMine(page);
   // It paid nothing, so there is no cover to work out.
   await expect(card(page, id)).toContainText('Nothing was charged');
-  await expect(card(page, id)).not.toContainText('Cover you got');
+  await expect(card(page, id)).not.toContainText('Protection you got');
 
   await endCover(id, { payout: true });
   await wallet.switchTo(buyer);
@@ -331,14 +331,14 @@ test('the filled cover has a row wherever it can be worked out, and nowhere else
   await openMine(page);
   // Over, but not collected yet: the step is still offered, and so the row is there.
   await expect(button(page, 'Collect my money')).toBeVisible();
-  await expect(card(page, id)).toContainText('Cover you gotCan be worked out');
-  await expect(page.getByText('How much of the cover was filled?')).toBeVisible();
+  await expect(card(page, id)).toContainText('Protection you gotCan be worked out');
+  await expect(page.getByText('Did buyers get all the protection they asked for?')).toBeVisible();
 
   // An investor is offered it too, so that asking says nothing, and is told what comes of it.
   await wallet.switchTo(investor);
   await openMine(page);
-  await expect(card(page, id)).toContainText('Cover you gotNone, as you invested');
-  await expect(page.getByText('How much of the cover was filled?')).toBeVisible();
+  await expect(card(page, id)).toContainText('Protection you gotNone, as you invested');
+  await expect(page.getByText('Did buyers get all the protection they asked for?')).toBeVisible();
 });
 
 test('a visitor who joined nothing can move a round from its cutoff to its end', async ({ page }) => {
@@ -356,7 +356,7 @@ test('a visitor who joined nothing can move a round from its cutoff to its end',
   await expect(card(page, id)).toContainText('Anyone can do this, also without having joined.');
   await button(page, 'Close joining').click();
   await button(page, 'Get the answer').click();
-  await expect(card(page, id)).toContainText('Cover is running');
+  await expect(card(page, id)).toContainText('Protection is running');
 
   await setPrice(95_000_000n);
   await page.reload();
@@ -404,7 +404,7 @@ test('two people pressing at the same time ends calmly, before sending and after
   expect(await wallet.asked()).toEqual([]);
 
   await button(page, 'Get the answer').click();
-  await expect(card(page, id)).toContainText('Cover is running');
+  await expect(card(page, id)).toContainText('Protection is running');
   await passTime(3 * 3_600);
   await page.reload();
   await expect(button(page, 'Work out the amounts')).toBeVisible();
@@ -518,7 +518,7 @@ test('when the public answer does not come, it can be asked for again', async ({
   await button(page, 'Get the answer').click();
   await expect(page.getByText('Fetching the yes or no from Zama’s network')).toBeVisible();
   await release();
-  await expect(card(page, id)).toContainText('Cover is running');
+  await expect(card(page, id)).toContainText('Protection is running');
 });
 
 test('without a wallet, positions and public steps offer to connect', async ({ page }) => {
@@ -615,7 +615,9 @@ test('the public view tells what the contract makes public about both sides', as
   await expect(limits).toContainText('whether at least 3 buyers and 3 investors paid');
   await expect(limits).toContainText('exactly three of each, and that everyone paid');
   await expect(limits).toContainText('A cancelled round gives everyone back exactly what they paid');
-  await expect(limits).toContainText('can often tell that someone who came alone bought cover, and roughly how much');
+  await expect(limits).toContainText(
+    'can often tell that someone who came alone bought protection, and roughly how much',
+  );
   await expect(limits).toContainText('Whether a round paid out, did not, or was cancelled is public');
 });
 

@@ -130,8 +130,8 @@ function State({
         </p>
       ) : (
         <p>
-          Cover ends in {timeLeft(round.expiry - now)}. That is not enough for a new drop and the{' '}
-          {formatDuration(round.lowFor)} of low prices a payout needs. When cover ends, the round will most likely
+          Protection ends in {timeLeft(round.expiry - now)}. That is not enough for a new drop and the{' '}
+          {formatDuration(round.lowFor)} of low prices a payout needs. When protection ends, the round will most likely
           finish without one.
         </p>
       )}

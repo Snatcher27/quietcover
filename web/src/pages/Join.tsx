@@ -167,7 +167,7 @@ function WhenFull({ round }: { round: Round }) {
       {isLast
         ? 'One place is left. Once you have it, anyone can close joining at once, you too.'
         : 'Once every place is taken, anyone can close joining at once.'}{' '}
-      So cover may start earlier than {formatTime(round.cutoff)}. It still ends at {formatTime(round.expiry)}.
+      So protection may start earlier than {formatTime(round.cutoff)}. It still ends at {formatTime(round.expiry)}.
     </p>
   );
 }
@@ -552,7 +552,7 @@ function SealPanel({ round, now, choice, wallet, tx, opener, join, heading }: Se
   const balance = wallet.balance ? opener.opened[wallet.balance] : undefined;
   const short = balance !== undefined && balance < (cost ?? 1n);
   const [asked, setAsked] = useState(false);
-  const missing = side ? amountProblem(text, round) : 'Choose whether to buy cover or invest.';
+  const missing = side ? amountProblem(text, round) : 'Choose whether to buy protection or invest.';
   const working = tx.asking !== null || tx.pending !== null;
   return (
     <>
@@ -719,14 +719,14 @@ function Joined({
             <h2>You are in round {round.id}</h2>
             <p>
               {bought
-                ? `You asked for ${formatAmount(coverValue)} of cover and paid ${formatAmount(paidValue)}.`
+                ? `You asked for ${formatAmount(coverValue)} of protection and paid ${formatAmount(paidValue)}.`
                 : `You invested ${formatAmount(depositValue)}.`}{' '}
               Nobody else can open these amounts.
             </p>
             {bought && (
               <p>
-                Cover may be partly filled if buyers ask for more than the pool holds. Unused premium comes back at the
-                end.
+                If buyers ask for more than investors can pay, you get only a part of it. What you paid for the rest
+                comes back at the end.
               </p>
             )}
           </div>
@@ -735,8 +735,8 @@ function Joined({
         {canCloseEarly(round) && isVisitorRound(round) && !(known && paidValue === 0n) && (
           <>
             <p>
-              <strong>Every place is taken now, so you can start cover yourself,</strong> and go on to a payout. The
-              demo leads you through it, one step at a time.
+              <strong>Every place is taken now, so you can start protection yourself,</strong> and go on to a payout.
+              The demo leads you through it, one step at a time.
             </p>
             <Link className="button" to={`/try/${String(round.id)}`}>
               Continue the demo

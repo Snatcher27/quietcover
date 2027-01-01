@@ -104,7 +104,7 @@ for (const width of [1280, 390]) {
     const live = round(page, 0);
     await expect(live).toContainText('USDT at or below $0.97 for 10 minutes');
     await expect(live).toContainText('Open to join');
-    await expect(live).toContainText('2% of your cover');
+    await expect(live).toContainText('2% of your protection');
     await expect(live).toContainText('4 of 20');
     await expect(live).toContainText('$0.9992007');
     await expect(live).toContainText('Fresh. Updated 2 hours 0 minutes ago');
@@ -115,7 +115,7 @@ for (const width of [1280, 390]) {
     await expect(live).toContainText('A drop that starts after 19 Jan 2027, 07:50 UTC is too late to pay out.');
 
     const demo = round(page, 1);
-    await expect(demo).toContainText('Cover is running');
+    await expect(demo).toContainText('Protection is running');
     await expect(demo.getByRole('link', { name: /^Join/ })).toHaveCount(0);
     await expect(demo.locator('.line__price .price')).toHaveText('$0.95Demo price');
     await expect(demo).toContainText(
@@ -198,8 +198,8 @@ for (const width of [390, 1280]) {
             - rowheader "Side"
             - cell "Cannot be told from the next two values"
             - cell /^(Buyer|Investor)$/
-          - row /^Cover asked for/:
-            - rowheader "Cover asked for"
+          - row /^Protection asked for/:
+            - rowheader "Protection asked for"
             - cell /^A reference, 0x/
             - cell /^[\\d,.]+ test USDC$/
     `);
@@ -286,7 +286,7 @@ test('an older answer never replaces a newer one, and a later failure keeps the 
   await expect(round(page, 0)).toContainText('Joining has ended');
   await expect(round(page, 0)).toContainText('The result is being confirmed.');
   await expect(round(page, 0)).toContainText('Fresh.');
-  await expect(round(page, 1)).toContainText('Cover has ended');
+  await expect(round(page, 1)).toContainText('Protection has ended');
   await expect(round(page, 1)).not.toContainText('There was no payout');
 });
 
@@ -307,7 +307,7 @@ test('while cover runs on Chainlink, or on the owner’s demo price, no drop is 
   await mock(page, state);
   await page.goto('/#/rounds');
   await expect(page.getByRole('article')).toHaveCount(2);
-  await expect(page.getByRole('article', { name: /^Round 0:/ })).toContainText('Cover is running');
+  await expect(page.getByRole('article', { name: /^Round 0:/ })).toContainText('Protection is running');
   await expect(page.getByRole('main')).not.toContainText(/drop the demo price|has one place left/i);
 });
 

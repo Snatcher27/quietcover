@@ -68,7 +68,7 @@ export interface Status {
 export const isTooLate = ({ lowFor, expiry, readAt }: Round) => readAt + lowFor >= expiry;
 
 const TOO_LATE =
-  'Too little time is left for cover to run, so it will be cancelled and everyone gets back what they paid.';
+  'Too little time is left for protection to run, so it will be cancelled and everyone gets back what they paid.';
 
 const UNCONFIRMED = 'The result is being confirmed.';
 
@@ -152,16 +152,16 @@ export function statusOf(round: Round, now: number): Status {
       };
     case Phase.Active:
       return now < expiry
-        ? { tone: 'running', label: 'Cover is running', detail: `Cover ends in ${timeLeft(expiry - now)}.` }
+        ? { tone: 'running', label: 'Protection is running', detail: `Protection ends in ${timeLeft(expiry - now)}.` }
         : {
             tone: 'waiting',
-            label: 'Cover has ended',
+            label: 'Protection has ended',
             detail: readAt >= expiry ? 'There was no payout. Final amounts are being worked out.' : UNCONFIRMED,
           };
     case Phase.Triggered:
       return {
         tone: 'payout',
-        label: 'Payout triggered',
+        label: 'Paying out',
         detail: `${isDemo(round) ? 'The demo price' : coin} stayed at or below ${formatPrice(triggerPrice8)} for long enough. Payouts are being worked out.`,
       };
     case Phase.Cancelled:
@@ -215,7 +215,7 @@ export function timerText(round: Round, now: number): string {
   if (phase === Phase.Cancelled || phase === Phase.Settled || now >= round.expiry) {
     return 'Not running. This round is over.';
   }
-  if (phase !== Phase.Active) return 'Not running. It can start once cover is running.';
+  if (phase !== Phase.Active) return 'Not running. It can start once protection is running.';
   if (lastReading === 0) return 'Not running. No price has been checked yet.';
   if (lowSince === 0) return `Not running. The last check was above ${formatPrice(round.triggerPrice8)}.`;
   if (readAt - lastReading > maxGap) {

@@ -97,15 +97,15 @@ function screensFor(
   const [asked, cost, got] = [cover, paid, received].map(formatAmount);
   return [
     {
-      title: 'Buying cover tells everyone what you fear',
+      title: 'Buying protection shows everyone what you fear',
       story: UP,
       text: 'On an ordinary public contract, anyone could look up what this wallet holds and is afraid of losing.',
       show: (
         <Rows
           rows={[
             { label: 'Wallet', value: wallet },
-            { label: 'Bought', value: `${String(asked)} of cover` },
-            { label: 'Against', value: 'USDT losing its peg' },
+            { label: 'Bought', value: `${String(asked)} of protection` },
+            { label: 'Against', value: 'USDT losing its value' },
             { label: 'Paid', value: cost },
           ]}
         />
@@ -114,7 +114,7 @@ function screensFor(
     {
       title: 'QuietCover seals it first',
       story: UP,
-      text: `Our wallet asked for ${String(asked)} of cover and paid ${String(cost)}. Its side and amount were encrypted before they were sent.`,
+      text: `Our wallet asked for ${String(asked)} of protection and paid ${String(cost)}. Its side and amount were encrypted before they were sent.`,
       show: (
         <Rows
           rows={[
@@ -134,7 +134,7 @@ function screensFor(
         <Rows
           rows={[
             { label: 'Wallet', value: wallet },
-            { label: 'Cover', value: <Reference handle={record.cover} /> },
+            { label: 'Protection', value: <Reference handle={record.cover} /> },
             { label: 'Invested', value: <Reference handle={record.deposit} /> },
             { label: 'Paid', value: <Reference handle={record.paid} /> },
           ]}

@@ -95,7 +95,7 @@ function Nothing({ title, act, children }: { title: string; act?: ReactNode; chi
             you="Its owner"
             rows={[
               { label: 'Side', you: SIDE_NAME.buy, everyone: <Sealed /> },
-              { label: 'Cover', you: formatAmount(OWN_EXAMPLE.cover), everyone: <Sealed /> },
+              { label: 'Protection', you: formatAmount(OWN_EXAMPLE.cover), everyone: <Sealed /> },
               { label: 'Paid', you: formatAmount(OWN_EXAMPLE.paid), everyone: <Sealed /> },
               {
                 label: 'Received',
@@ -296,11 +296,11 @@ function whatNext(round: Round, now: number): string {
     case 'join':
       return `You are in the round. Joining closes in ${timeLeft(round.cutoff - now)}${round.closeWhenFull ? ', or once every place is taken' : ''}. Then the contract checks whether enough people joined.`;
     case 'check':
-      return `${canCloseEarly(round) && now < round.cutoff ? 'You are in the round, and every place is taken.' : 'Joining is over.'} ${due ? 'The step below helps to find out' : 'The contract is checking'} whether enough people joined. If they did, cover starts. If not, you can take back what you paid.`;
+      return `${canCloseEarly(round) && now < round.cutoff ? 'You are in the round, and every place is taken.' : 'Joining is over.'} ${due ? 'The step below helps to find out' : 'The contract is checking'} whether enough people joined. If they did, protection starts. If not, you can take back what you paid.`;
     case 'cover':
-      return `Cover runs until ${formatTime(round.expiry)}, or until a payout. ${dropOf(round, now) ? 'This is a demo price that anyone can lower.' : 'You have nothing to do now. Come back after that to collect.'}`;
+      return `Protection runs until ${formatTime(round.expiry)}, or until a payout. ${dropOf(round, now) ? 'This is a demo price that anyone can lower.' : 'You have nothing to do now. Come back after that to collect.'}`;
     case 'settling':
-      return `Cover is over. ${due ? 'Once the step below is done, you can collect.' : 'You can collect as soon as the final amounts are worked out.'}`;
+      return `Protection is over. ${due ? 'Once the step below is done, you can collect.' : 'You can collect as soon as the final amounts are worked out.'}`;
     case 'collect':
       return round.phase === Phase.Cancelled
         ? 'This round was cancelled. Take back exactly what you paid.'
@@ -418,11 +418,11 @@ function Reveal({ account, round, tx, onAsk }: ActionProps) {
   const { busy } = useBusy(account, round, tx);
   return (
     <details>
-      <summary>How much of the cover was filled?</summary>
+      <summary>Did buyers get all the protection they asked for?</summary>
       <div className="panel reveal">
         <p>
-          If buyers asked for more cover than the pool holds, each got the same share of it. The contract can work out
-          your part, for you alone. This is optional: you are paid the right amount without it.
+          If buyers asked for more than investors can pay, each got the same share of it. The contract can work out your
+          part, for you alone. This is optional: you are paid the right amount without it.
         </p>
         <p>
           It takes one transaction, which others can see. Buyers and investors can both send it, and for an investor the
@@ -440,7 +440,7 @@ function Reveal({ account, round, tx, onAsk }: ActionProps) {
             );
           }}
         >
-          Work out my cover
+          Work out my part
         </Button>
       </div>
     </details>
@@ -477,7 +477,7 @@ function Values({ position, stake, opened, canReveal }: ValuesProps) {
       everyone: <Sealed />,
     },
     {
-      label: isBuyer ? 'Cover you asked for' : isInvestor ? 'You invested' : 'Your amount',
+      label: isBuyer ? 'Protection you asked for' : isInvestor ? 'You invested' : 'Your amount',
       you: show(stake ? stake.cover + stake.deposit : undefined),
       everyone: <Sealed />,
     },
@@ -485,7 +485,7 @@ function Values({ position, stake, opened, canReveal }: ValuesProps) {
     ...(filled || canReveal
       ? [
           {
-            label: 'Cover you got',
+            label: 'Protection you got',
             you: filled ? show(opened[filled]) : isInvestor ? 'None, as you invested' : 'Can be worked out',
             everyone: filled ? <Sealed /> : 'Not worked out',
           },

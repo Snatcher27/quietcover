@@ -79,7 +79,7 @@ function sourceNote(round: Round): string {
 const STEPS: { step: Step; label: string }[] = [
   { step: 'join', label: 'Join' },
   { step: 'check', label: 'Check' },
-  { step: 'cover', label: 'Cover runs' },
+  { step: 'cover', label: 'Protection runs' },
   { step: 'collect', label: 'Collect' },
 ];
 
@@ -137,13 +137,13 @@ function Terms({ round }: { round: Round }) {
     <dl className="facts">
       <div>
         <dt>Premium</dt>
-        <dd>{formatRate(round.rateBps)} of your cover</dd>
+        <dd>{formatRate(round.rateBps)} of your protection</dd>
         <dd className="fine">
-          {formatAmount(example)} of cover costs {formatAmount(premiumFor(example, round.rateBps))}
+          {formatAmount(example)} of protection costs {formatAmount(premiumFor(example, round.rateBps))}
         </dd>
       </div>
       <div>
-        <dt>Cover or investment</dt>
+        <dt>Protection or investment</dt>
         <dd>
           {formatAmount(round.minAmount)} to {formatAmount(round.maxAmount)}
         </dd>
@@ -252,7 +252,7 @@ export function RoundCard({ round, now, action, children }: RoundCardProps) {
           <p>{status.detail}</p>
           {!over && !settling && (
             <p>
-              The full {formatDuration(round.lowFor)} must pass before cover ends. A drop that starts after{' '}
+              The full {formatDuration(round.lowFor)} must pass before protection ends. A drop that starts after{' '}
               {formatTime(round.expiry - round.lowFor)} is too late to pay out.
             </p>
           )}

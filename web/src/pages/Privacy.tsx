@@ -16,15 +16,15 @@ export default function Privacy() {
         <div className="privacy__sealed">
           <h2>Only you can open</h2>
           <ul>
-            <li>Whether you bought cover or invested</li>
-            <li>Your amount and your premium</li>
-            <li>How much cover you got, and your payout</li>
+            <li>Whether you bought protection or invested</li>
+            <li>Your amount and what you paid</li>
+            <li>How much protection you got, and your payout</li>
           </ul>
         </div>
         <div className="privacy__sealed">
           <h2>Nobody is allowed to open</h2>
           <ul>
-            <li>The total cover, investments and premiums in a round</li>
+            <li>The total protection, investments and payments in a round</li>
             <li>How many buyers and how many investors joined</li>
           </ul>
         </div>
@@ -35,8 +35,8 @@ export default function Privacy() {
           <div>
             <h2>How it works while sealed</h2>
             <p>
-              The contract adds up the totals, checks that cover never exceeds the money behind it, and works out every
-              payout on the encrypted numbers. It never opens them, and no one, including us, can change it to let
+              The contract adds up the totals, checks that protection never exceeds the money behind it, and works out
+              every payout on the encrypted numbers. It never opens them, and no one, including us, can change it to let
               someone in.
             </p>
           </div>
@@ -51,12 +51,12 @@ export default function Privacy() {
           <div>
             <h2>What can still be worked out</h2>
             <p>
-              If you invest, your own return shows quite exactly how the round’s premiums, or its payouts, compare with
-              all the money invested. When amounts are round numbers, that can be enough to estimate the totals. If your
-              cover is only partly filled, you learn the share every buyer got. Someone who controlled every other
-              wallet in a round could estimate your amount. In a demo round with one place left, that is us: the six
-              wallets already in it are ours, so we can work out the side, and nearly the amount, of a visitor who is
-              the only other one.
+              If you invest, your own return lets you work out quite exactly how the buyers’ payments, or the payouts,
+              compare with all the money invested. When amounts are round numbers, that can be enough to estimate the
+              totals. If your protection can only be partly filled, you learn the share every buyer got. Someone who
+              controlled every other wallet in a round could estimate your amount. In a demo round with one place left,
+              that is us: the six wallets already in it are ours, so we can work out the side, and nearly the amount, of
+              a visitor who is the only other one.
             </p>
           </div>
         </div>

@@ -23,12 +23,12 @@ export function resultOf(
   if (deposit === 0n) {
     if (triggered) {
       return received >= cover
-        ? 'The round paid out, and you received all the cover you asked for.'
-        : 'The round paid out. Buyers asked for more cover than the pool could hold, so yours was partly filled. You received that part, and the unused part of your premium.';
+        ? 'The round paid out, and you received all the protection you asked for.'
+        : 'The round paid out. Buyers asked for more protection than investors could pay, so you got a part of it. You received that part, and what you paid for the rest.';
     }
     return received === 0n
-      ? `There was no payout. Your premium of ${formatAmount(paid)} paid for being covered while the round ran.`
-      : `There was no payout. Your cover was only partly filled, so the unused ${formatAmount(received)} of your premium came back.`;
+      ? `There was no payout. The ${formatAmount(paid)} you paid kept you protected while the round ran.`
+      : `There was no payout. You got only a part of the protection, so the ${formatAmount(received)} you paid for the rest came back.`;
   }
   if (triggered) {
     if (received < paid) {
@@ -39,6 +39,6 @@ export function resultOf(
       : `The round paid out. You got back what you put in, and ${formatAmount(received - paid)} more.`;
   }
   return received > paid
-    ? `There was no payout. You got your money back and earned ${formatAmount(received - paid)} from premiums.`
-    : 'There was no payout. You got your money back. The premiums were too small to add to it.';
+    ? `There was no payout. You got your money back and earned ${formatAmount(received - paid)} from what buyers paid.`
+    : 'There was no payout. You got your money back. What buyers paid was too small to add to it.';
 }

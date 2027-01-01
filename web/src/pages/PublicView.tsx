@@ -398,10 +398,10 @@ function Letter({ ref, id, position, join, source, isSearching, account, hasMine
       },
       you: inside(side),
     },
-    { label: 'Cover asked for', world: cover, you: amount(cover, ours?.cover) },
+    { label: 'Protection asked for', world: cover, you: amount(cover, ours?.cover) },
     { label: 'Money invested', world: deposit, you: amount(deposit, ours?.deposit) },
     { label: 'Paid', world: paid, you: amount(paid, ours?.paid) },
-    ...(filled ? [{ label: 'Cover filled', world: filled, you: amount(filled) }] : []),
+    ...(filled ? [{ label: 'Protection they got', world: filled, you: amount(filled) }] : []),
     payout
       ? { label: 'Received', world: payout, you: amount(payout, ours?.received, true) }
       : { label: 'Received', world: { text: collected ? 'Collected' : 'Not collected yet' }, you: 'Not collected yet' },
@@ -471,8 +471,8 @@ function Letter({ ref, id, position, join, source, isSearching, account, hasMine
       <div className="letter__foot">
         <div className="letter__notes">
           <p className="fine">
-            <strong>Why the side stays hidden.</strong> Every wallet has both cover and an investment. At least one of
-            them is zero, and it does not show which.
+            <strong>Why the side stays hidden.</strong> Every wallet has both protection and an investment. At least one
+            of them is zero, and it does not show which.
           </p>
           <p className="fine">
             <strong>What the letters and numbers are.</strong> For each amount, the contract stores only this reference
@@ -653,8 +653,8 @@ function Limits() {
           <h3>From the transactions</h3>
           <p>
             Which wallets joined and collected, and when. If a wallet makes money private just before it joins, that
-            amount is public and may be a hint. So is asking for one’s filled cover, which buyers have more reason to
-            do.
+            amount is public and may be a hint. So is asking for how much protection one got, which buyers have more
+            reason to do.
           </p>
         </div>
         <div>
@@ -668,17 +668,17 @@ function Limits() {
           <h3>From being few</h3>
           <p>
             In a small round, a stranger who also joins and reads their own return can often tell that someone who came
-            alone bought cover, and roughly how much. The larger the amount, the surer they can be. The encryption is
-            not broken: with few people in a round, there is little to hide among. The more people join, the harder it
-            gets.
+            alone bought protection, and roughly how much. The larger the amount, the surer they can be. The encryption
+            is not broken: with few people in a round, there is little to hide among. The more people join, the harder
+            it gets.
           </p>
         </div>
         <div>
           <h3>From your own result</h3>
           <p>
-            An investor’s own return shows quite exactly how the premiums or payouts compare with all the money
-            invested. With round amounts, that alone can be enough to estimate the totals. Someone who controlled every
-            other wallet in a round could estimate yours.
+            An investor’s own return shows quite exactly how the buyers’ payments, or the payouts, compare with all the
+            money invested. With round amounts, that alone can be enough to estimate the totals. Someone who controlled
+            every other wallet in a round could estimate yours.
           </p>
         </div>
       </div>
