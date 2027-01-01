@@ -1,7 +1,7 @@
 // How the page reads the chain, and which wallets it knows. Apart from config.ts, as it needs a browser.
 import { createConfig, fallback, http, injected } from 'wagmi';
 
-import { guestConnector } from './guest';
+import { GUEST, guestConnector, inUse } from './guest';
 import { CHAIN, RPC_URLS } from './network';
 
 /** Some browsers refuse even to look. wagmi's own storage would stop the whole page then. */
@@ -27,3 +27,8 @@ export const wagmiConfig = createConfig({
     ),
   },
 });
+
+inUse.is = () => {
+  const { connections, current } = wagmiConfig.state;
+  return connections.get(current ?? '')?.connector.id === GUEST;
+};

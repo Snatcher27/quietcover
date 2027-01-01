@@ -2,7 +2,7 @@ import { createPublicClient, getAddress, http, type Address, type PublicClient }
 
 import { CHAIN, DEPLOYMENT, LOGS_RPC_URL } from './network';
 
-export { CHAIN, GAS, GAS_PRICE, OWN_EXAMPLE, OWN_WALLETS, RPC_URLS } from './network';
+export { CHAIN, GAS, GAS_PRICE, MOST_GAS_PRICE, OWN_EXAMPLE, OWN_WALLETS, RPC_URLS } from './network';
 
 export const ADDRESSES = {
   quietCover: DEPLOYMENT.quietCover as Address,

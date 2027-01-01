@@ -9,6 +9,7 @@ import { quietCoverAbi } from './abi';
 import type { Side } from './choice';
 import { ADDRESSES, CHAIN } from './config';
 import { minBlock, useAfterReceipt } from './contract';
+import { inTime } from './inTime';
 import type { Round } from './roundStatus';
 import { isAbout, type Transactions } from './transactions';
 import { useHere } from './useHere';
@@ -102,7 +103,7 @@ export function useJoin(account: Address, { id, sources }: Round, tx: Transactio
     setWorking('preparing');
     try {
       if (!(await isPossible(TO_SEAL))) return;
-      await sdk.relayer.fetchFheEncryptionKeyBytes();
+      await inTime(sdk.relayer.fetchFheEncryptionKeyBytes(), 45_000);
       setWorking('sealing');
       const { encryptedValues, inputProof } = await sdk.encrypt(
         {

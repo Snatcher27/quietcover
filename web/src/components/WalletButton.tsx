@@ -29,8 +29,21 @@ export function WalletButton({ quiet = false, label }: { quiet?: boolean; label?
   const isGuest = isConnected && connector?.id === GUEST;
   const account = isConnected && !(isGuest && label) ? address : undefined;
   const name = isGuest ? 'Your guest wallet' : 'Your wallet';
-  const { mutate: connect, isPending, error, reset } = useConnect();
   const { mutate: disconnect } = useDisconnect();
+  const {
+    mutate: connect,
+    isPending,
+    error,
+    reset,
+  } = useConnect({
+    mutation: {
+      // Otherwise the guest would be back when this one is disconnected. Not in `connect` below: that is not called
+      // once this button is gone, and connecting replaces the guest's page.
+      onSuccess: () => {
+        if (isGuest) disconnect({ connector });
+      },
+    },
+  });
   const { copied, copy } = useCopy();
   const close = () => dialog.current?.close();
 
@@ -89,12 +102,7 @@ export function WalletButton({ quiet = false, label }: { quiet?: boolean; label?
                     busy={isPending}
                     onClick={() => {
                       const own = connectors.find((one) => one.uid === uid);
-                      const onSuccess = () => {
-                        close();
-                        // Otherwise the guest would be back when this one is disconnected.
-                        if (isGuest) disconnect({ connector });
-                      };
-                      if (own) connect({ connector: own }, { onSuccess });
+                      if (own) connect({ connector: own }, { onSuccess: close });
                     }}
                   >
                     {icon && <img src={icon} alt="" width="24" height="24" />}

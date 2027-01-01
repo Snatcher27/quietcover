@@ -3,6 +3,10 @@ import type { AddressInfo } from 'node:net';
 import { keccak256, parseTransaction, recoverTransactionAddress, verifyTypedData, type Hex } from 'viem';
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
+import { AMOUNT } from '../../worker/rules';
+import { DEMO_COSTS } from './demo';
+import { feesFor } from './walletState';
+
 const kept = new Map<string, string>();
 let isShut = false;
 const access = <T>(act: () => T) => {
@@ -60,7 +64,7 @@ afterAll(() => {
 async function open() {
   vi.resetModules();
   const { guestProvider, GUEST_KEY, hasGuest } = await import('./guest');
-  const { ADDRESSES, CHAIN, DEMO_HELPER, GAS } = await import('./config');
+  const { ADDRESSES, CHAIN, DEMO_HELPER, GAS, GAS_PRICE } = await import('./config');
   const signer = await import('./guestSigner');
   const { isSurelyUnsent } = await import('./wallet');
   const { FHE_CHAIN } = await import('./zamaNetwork');
@@ -76,6 +80,7 @@ async function open() {
       CHAIN,
       DEMO_HELPER,
       GAS,
+      GAS_PRICE,
       isSurelyUnsent,
       FHE_CHAIN,
     },
@@ -136,7 +141,7 @@ test('it signs a call of one of our contracts, and says nothing of its key to a 
     to: ADDRESSES.token,
     data: '0x1234',
     gas,
-    gasPrice: '0x3b9aca00',
+    gasPrice: '0x5f5e100',
   });
   const [raw] = nodes[0]!.got as [`0x${string}`];
   expect(hash).toBe(keccak256(raw));
@@ -146,7 +151,7 @@ test('it signs a call of one of our contracts, and says nothing of its key to a 
     chainId: CHAIN.id,
     nonce: 4,
     gas: 500_000n,
-    gasPrice: 1_000_000_000n,
+    gasPrice: 100_000_000n,
     data: '0x1234',
   });
   expect(signed.to?.toLowerCase()).toBe(ADDRESSES.token.toLowerCase());
@@ -157,7 +162,7 @@ test('it signs a call of one of our contracts, and says nothing of its key to a 
 });
 
 test('it refuses everything else, and nothing of it reaches a node', async () => {
-  const { connect, ask, ADDRESSES, DEMO_HELPER, CHAIN, GAS, isSurelyUnsent } = await open();
+  const { connect, ask, ADDRESSES, DEMO_HELPER, CHAIN, GAS, GAS_PRICE, isSurelyUnsent } = await open();
   const from = await connect();
   const good = { from, to: DEMO_HELPER, data: '0x1234', gas };
   const most = Object.values(GAS).reduce((a, b) => (a > b ? a : b));
@@ -170,6 +175,7 @@ test('it refuses everything else, and nothing of it reaches a node', async () =>
     'another wallet': { ...good, from: OTHER },
     'no gas limit': { ...good, gas: undefined },
     'too high a gas limit': { ...good, gas: `0x${(most + 1n).toString(16)}` },
+    'too high a gas price': { ...good, gasPrice: `0x${(GAS_PRICE * 50n).toString(16)}` },
     'an authorization': { ...good, authorizationList: [{}] },
   };
   for (const [what, transaction] of Object.entries(refused)) {
@@ -188,6 +194,19 @@ test('it refuses everything else, and nothing of it reaches a node', async () =>
   expect(nodes.flatMap(({ got }) => got)).toEqual([]);
   // The limits leave room for what is meant.
   await ask('eth_sendTransaction', { ...good, value: '0x0', chainId: `0x${CHAIN.id.toString(16)}` });
+  expect(nodes[0]!.got).toHaveLength(1);
+});
+
+test('the highest gas price leaves room above today’s, and the whole demo at it fits what a guest gets', async () => {
+  const { GAS_PRICE, MOST_GAS_PRICE } = await import('./network');
+  expect(MOST_GAS_PRICE).toBeGreaterThan(GAS_PRICE);
+  expect(feesFor(DEMO_COSTS, MOST_GAS_PRICE)).toBeLessThanOrEqual(AMOUNT);
+  const { connect, ask, DEMO_HELPER } = await open();
+  const good = { from: await connect(), to: DEMO_HELPER, data: '0x1234', gas };
+  await ask('eth_sendTransaction', { ...good, gasPrice: `0x${MOST_GAS_PRICE.toString(16)}` });
+  expect(nodes[0]!.got).toHaveLength(1);
+  const more = ask('eth_sendTransaction', { ...good, gasPrice: `0x${(MOST_GAS_PRICE + 1n).toString(16)}` });
+  await expect(more).rejects.toThrow();
   expect(nodes[0]!.got).toHaveLength(1);
 });
 

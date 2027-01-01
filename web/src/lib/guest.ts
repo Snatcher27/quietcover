@@ -18,8 +18,14 @@ export function hasGuest(): boolean {
 
 type Tell = (accounts: readonly string[]) => void;
 const listeners = new Set<Tell>();
-/** Tells whoever uses the guest wallet that it is another one now. */
+/** Whether this page uses the guest wallet right now. wagmi.ts knows. */
+export const inUse = { is: () => true };
+/**
+ * Tells whoever uses the guest wallet that it is another one now. While it is not in use, nobody: wagmi would take it
+ * for a new connection, and put it in the place of the visitor's own wallet.
+ */
 export const tellAccounts: Tell = (accounts) => {
+  if (!inUse.is()) return;
   listeners.forEach((tell) => {
     tell(accounts);
   });

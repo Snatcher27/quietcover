@@ -3,7 +3,7 @@
 import { createClient, hexToBigInt, http, isHex, keccak256, type Address, type Hex, type RpcRequestError } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { ADDRESSES, CHAIN, DEMO_HELPER, GAS, GAS_PRICE, PUBLIC_DEMO_FEED, RPC_URLS } from './config';
+import { ADDRESSES, CHAIN, DEMO_HELPER, GAS, GAS_PRICE, MOST_GAS_PRICE, PUBLIC_DEMO_FEED, RPC_URLS } from './config';
 import { GUEST_KEY, tellAccounts } from './guest';
 
 /** For browsers that refuse to store anything. Then the wallet lives until the page closes. */
@@ -71,12 +71,13 @@ interface Asked {
 }
 
 function whyNot(asked: Asked, own: Address): string | null {
-  const { from, to, gas, value, chainId } = asked;
+  const { from, to, gas, gasPrice, value, chainId } = asked;
   if (!isSame(from, own)) return 'another wallet';
   if (!isOneOf(to, CONTRACTS)) return 'another address';
   if (value !== undefined && hexToBigInt(value) !== 0n) return 'tBNB';
   if (chainId !== undefined && Number(chainId) !== CHAIN.id) return 'another network';
   if (gas === undefined || hexToBigInt(gas) > MOST_GAS) return 'too much gas';
+  if (gasPrice !== undefined && hexToBigInt(gasPrice) > MOST_GAS_PRICE) return 'too high a gas price';
   const more = Object.entries(asked).find(([name, set]) => set !== undefined && !FIELDS.includes(name));
   return more ? more[0] : null;
 }

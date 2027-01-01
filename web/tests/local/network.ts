@@ -48,6 +48,8 @@ export const GAS = {
   payout: 15_000_000n,
 } as const;
 export const GAS_PRICE = 100_000_000n;
+/** A new Hardhat chain asks for about 2 gwei. */
+export const MOST_GAS_PRICE = 10_000_000_000n;
 
 /** The accounts that tests/local/chain.ts takes first. */
 export const OWN_WALLETS = [

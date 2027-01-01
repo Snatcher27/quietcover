@@ -41,6 +41,8 @@ export const GAS = {
 } as const;
 /** In wei for each unit of gas: 0.1 gwei. The network's own price is used if it is higher. */
 export const GAS_PRICE = 100_000_000n;
+/** The most that a guest wallet signs: a tenth more. The whole demo at it still fits what worker/rules.ts pays. */
+export const MOST_GAS_PRICE = 110_000_000n;
 
 /**
  * What the owner of one of those wallets sees in one finished round, in the token's smallest units, as we opened it: docs/rehearsal.json.
