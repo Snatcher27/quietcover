@@ -1,7 +1,7 @@
 # QuietCover
 
-Cover against a stablecoin losing its value. The blockchain shows that you joined, but not whether you bought cover or
-sold it, or for how much. It runs on BNB Smart Chain testnet with free test money, on
+Private protection for the day a stablecoin, a digital dollar such as USDT, loses its value. The blockchain shows that
+you joined, but not whether you bought protection or sold it, or for how much. It runs on BNB Smart Chain testnet with free test money, on
 [Zama's FHEVM](https://docs.zama.org/protocol).
 
 **[Live demo](https://quietcover.snatcher.workers.dev)** · **[Video](VIDEO_URL)** · [Contracts](#contracts) ·
@@ -15,22 +15,29 @@ site can show what its owner sees. On the chain, its amounts are only references
 ## Who it is for
 
 A fund, a company or a person holding a lot of USDT may want to be paid if it falls below $0.97. On a public blockchain,
-buying that cover tells everyone how much they hold and what they fear. Selling it shows how much they are ready to lose.
+buying that protection tells everyone how much they hold and what they fear. Selling it shows how much they are ready to lose.
 
-In QuietCover both sides send the same transaction, with the side and the amount encrypted. The contract limits cover to
-the money behind it and works out every payout on the encrypted numbers. So nobody has to publish their position, and
-nobody has to trust an operator's word that the cover is backed.
+In QuietCover both sides send the same transaction, with the side and the amount encrypted. The contract limits the protection (in
+its code: cover) to the money behind it and works out every payout on the encrypted numbers. So nobody has to publish their position, and
+nobody has to trust an operator's word that the protection is backed.
 
 ## Try it
 
-| You have                   | What to do                                                               |
-| -------------------------- | ------------------------------------------------------------------------ |
-| A minute, no wallet        | Press **See how it works**: five screens about a real finished round.    |
-| A wallet and a little tBNB | Press **Try it**: buy cover, let the price fall, and collect the payout. |
+**No wallet needed:** press **Try it** on the [live demo](https://quietcover.snatcher.workers.dev). Three presses take you
+through a real round on the test network in about 3 minutes:
 
-**Try it** shows one step at a time, eight in all, and each is one transaction: get test money, allow the payment, seal and
-join, close joining, lower the demo price, check it, open the payout, collect. The page finds your step again after a
-reload. The checks need you to stay for about two minutes.
+1. **Buy protection.** Your browser makes a guest wallet, gets free test money, and seals what you buy before sending it.
+2. **Let the price fall.** This lowers a demo price. The page waits while it stays low, and has it checked.
+3. **Collect.** You see your result, and beside it what everyone else sees.
+
+We pay the guest wallet's network fees, so we can see its address, but its key never leaves your browser. We pay for a
+limited number of runs a day. If none is left, the page says so, and the other two ways still work.
+
+**In a minute:** **How it works** tells the story of a real finished round in five screens.
+
+**With your own wallet:** choose **Use my own wallet** under **Try it**. You send every step yourself, eight transactions
+in all: get test money, allow the payment, seal and join, close joining, lower the demo price, check it, open the payout,
+collect. The page finds your step again after a reload. The checks need you to stay for about two minutes.
 
 All eight cost about 0.001 tBNB at a gas price of 0.1 gwei. tBNB is free: send your address to BNB Chain's Telegram bot,
 @bnbchain_official_bot, named in [its documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/).
