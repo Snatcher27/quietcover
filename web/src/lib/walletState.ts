@@ -128,13 +128,16 @@ export async function fetchWallet(
   };
 }
 
-/** The wallet's state, or `undefined` while there is none as new as the wallet's last transaction. */
-export function useWalletState(account: Address, id: number) {
+/**
+ * The wallet's state, or `undefined` while there is none as new as the wallet's last transaction. While it has less tBNB
+ * than `least`, it is read more often, as some is about to arrive.
+ */
+export function useWalletState(account: Address, id: number, least = 0n) {
   const client = usePublicClient({ chainId: CHAIN.id }) as PublicClient;
   const query = useQuery({
     queryKey: [...WALLET_KEY, account, id],
     queryFn: () => fetchWallet(client, account, id, minBlock()),
-    refetchInterval: ({ state }) => (state.data?.busy ? 3_000 : 15_000),
+    refetchInterval: ({ state: { data } }) => (data && data.tbnb < least ? 2_000 : data?.busy ? 3_000 : 15_000),
     retry: false,
   });
   const state = query.data && query.data.block >= minBlock() ? query.data : undefined;
