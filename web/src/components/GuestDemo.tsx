@@ -6,7 +6,7 @@ import type { Address } from 'viem';
 import { useConnect, useConnection, useConnectors } from 'wagmi';
 
 import { costOf, madeChoice } from '../lib/choice';
-import { transactionUrl } from '../lib/config';
+import { MOST_GAS_PRICE, transactionUrl } from '../lib/config';
 import { useChainNow, type Snapshot } from '../lib/contract';
 import { costsFrom, DEMO_KINDS, hasLapsed, stepFor, type Demo } from '../lib/demo';
 import { moneyCall, operatorCall } from '../lib/demoCalls';
@@ -18,9 +18,9 @@ import { useGuestFees, useGuestStatus, type FeeAnswer } from '../lib/guestFees';
 import { goesOn, PARTS, partOf, USUAL, type Part, type Press } from '../lib/guestRun';
 import { isFailing } from '../lib/isFailing';
 import type { Position } from '../lib/positions';
-import { CLOCK_ERROR, joinPause, Phase, type Round } from '../lib/roundStatus';
-import type { Transactions } from '../lib/transactions';
-import { useAuto } from '../lib/useAuto';
+import { CLOCK_ERROR, joinPause, Phase, type Pause, type Round } from '../lib/roundStatus';
+import { ADVANCE_KINDS, type Kind, type Transactions } from '../lib/transactions';
+import { useAuto, useTooLong } from '../lib/useAuto';
 import { useAwake } from '../lib/useAwake';
 import { useDemo } from '../lib/useDemo';
 import { useDemoAct } from '../lib/useDemoAct';
@@ -80,12 +80,24 @@ const Acts = ({ children }: { children: ReactNode }) => <div className="guide__a
 /** Forgets this guest wallet for a new one, and begins again. */
 function useStartOver({ setPress }: Pick<Guest, 'setPress'>) {
   const navigate = useNavigate();
-  return async () => {
-    const { renewGuest } = await import('../lib/guestSigner');
-    setPress(null);
-    void navigate('/try', { replace: true });
-    renewGuest();
+  const [hasFailed, setFailed] = useState(false);
+  const startOver = async () => {
+    setFailed(false);
+    try {
+      const { renewGuest } = await import('../lib/guestSigner');
+      setPress(null);
+      void navigate('/try', { replace: true });
+      renewGuest();
+    } catch {
+      setFailed(true);
+    }
   };
+  const problem = hasFailed && (
+    <Notice title="The new guest wallet did not load">
+      Nothing has changed. Check your internet connection, then try again.
+    </Notice>
+  );
+  return { startOver, problem };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -95,10 +107,16 @@ type Why =
   | Exclude<FeeAnswer, 'sent' | 'funded' | 'ready' | 'used'>
   /** No demo round has its last place free. */
   | 'no-round'
-  /** Someone else has let the price fall. */
+  /** The price is low. This guest may have let it fall, in the run before. */
   | 'paused'
-  /** The network's fees are higher than what a guest wallet gets. */
+  /** There is no price to go by, and the contract takes no join without one. */
+  | 'no-price'
+  /** Paid, as far as we know, but not there. */
+  | 'late'
+  /** The network's fees are higher than what a guest wallet pays. */
   | 'dear';
+
+const pauseWhy = ({ reason }: Pause): Why => (reason === 'low' ? 'paused' : 'no-price');
 
 /** The same for an answer of the endpoint, if it stands in the way. */
 const whyOf = (code: FeeAnswer | null | undefined): Why | null =>
@@ -111,8 +129,16 @@ const WHY: Record<Why, { title: string; text: string }> = {
     text: 'New ones open a few times a day. Until then, you can see a real run that is over.',
   },
   paused: {
-    title: 'Someone else is trying it right now',
-    text: 'They let the price fall, and nobody can buy protection while it is low. You are next: this page goes on by itself.',
+    title: 'The demo price is low right now',
+    text: 'Nobody can buy protection while it is low. Anyone can let it fall, for 10 minutes each time. This page goes on by itself once it is back up.',
+  },
+  'no-price': {
+    title: 'There is no fresh price right now',
+    text: `Nobody can buy protection without one. This page goes on by itself once there is one. ${LATER}`,
+  },
+  late: {
+    title: 'Our payment has not arrived yet',
+    text: `We sent your guest wallet the money for its network fees, and the test network does not show it yet. We keep looking, and this page goes on by itself. ${LATER}`,
   },
   'limit-visitor': {
     title: 'You have had today’s free runs',
@@ -133,7 +159,10 @@ const WHY: Record<Why, { title: string; text: string }> = {
     title: 'Our server is not answering',
     text: `Check your internet connection. We keep asking, and this page goes on by itself. ${LATER}`,
   },
-  dear: { title: 'The test network is too busy right now', text: `Its fees are higher than we can pay. ${LATER}` },
+  dear: {
+    title: 'The test network is too busy right now',
+    text: `Its fees are higher than we can pay. This page goes on by itself once they are lower. ${LATER}`,
+  },
 };
 
 interface CannotProps {
@@ -141,15 +170,16 @@ interface CannotProps {
   heading?: RefObject<HTMLHeadingElement | null>;
   /** Until when, if that is known. */
   seconds?: number | null;
+  where?: ReturnType<typeof at>;
   story?: Story;
   more?: ReactNode;
 }
 
 /** Why it cannot run, and two other ways. */
-function Cannot({ why, heading, seconds, story = UP, more }: CannotProps) {
+function Cannot({ why, heading, seconds, where = START, story = UP, more }: CannotProps) {
   return (
     <Guide
-      {...START}
+      {...where}
       story={story}
       heading={heading}
       title={WHY[why].title}
@@ -202,7 +232,7 @@ interface StartProps extends Guest {
 function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amount, setAmount }: StartProps) {
   const status = useGuestStatus();
   const pause = joinPause(round, now);
-  const why = (isPaid ? null : whyOf(status)) ?? (pause ? 'paused' : null);
+  const why = (isPaid ? null : whyOf(status)) ?? (pause && pauseWhy(pause));
   const heading = useHeading(isFresh, String(why));
   if (why) {
     const seconds = why === 'paused' && pause?.until ? pause.until - now : null;
@@ -238,9 +268,8 @@ function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amou
               network fees, so we can see its address. It is only for this demo, so do not send anything to it.
             </p>
             <p>
-              What you buy is sealed in your browser before it is sent. But the six other wallets in this round are
-              ours, so we can work out that you bought, and nearly how much. Strangers outside the round cannot, though
-              they may guess {formatAmount(1_000_000_000n)}, as most guests leave it at that.
+              What you buy is sealed in your browser before it is sent. Strangers outside the round cannot work it out,
+              though they may guess {formatAmount(1_000_000_000n)}, as most guests leave it at that.
             </p>
           </Fold>
         </>
@@ -275,6 +304,10 @@ function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amou
           </details>
         </div>
       )}
+      <p>
+        In this demo the six other wallets are ours, so we can work out that you bought, and nearly how much. In a real
+        round they would be strangers.
+      </p>
     </Guide>
   );
 }
@@ -379,9 +412,13 @@ function Working({ line, isCounted = false, children }: WorkingProps) {
 function NotKept() {
   const [isKept, setKept] = useState(true);
   useEffect(() => {
-    void import('../lib/guestSigner').then((signer) => {
-      setKept(signer.isKept());
-    });
+    void import('../lib/guestSigner').then(
+      (signer) => {
+        setKept(signer.isKept());
+      },
+      // Then there is no guest wallet either, and the page says that.
+      () => undefined,
+    );
   }, []);
   return isKept ? null : (
     <p className="fine">
@@ -415,7 +452,7 @@ export function GuestDemo({ account, snapshot, ...guest }: RunProps) {
   if (!demo) return <Cannot why="no-round" heading={heading} />;
   const { round, position } = demo;
   return position?.collected ? (
-    <Result key={round.id} {...guest} {...{ round, position, next }} />
+    <Result key={round.id} {...guest} {...{ round, position, next }} now={rest.now} />
   ) : (
     <Run key={round.id} {...guest} {...rest} {...{ account, demo, next }} isNew={positions.length === 0} />
   );
@@ -468,6 +505,41 @@ function Stopped({ heading, again, busy, details, title, children, where = START
   );
 }
 
+/** One call of a step never came back. Only loading the page again is sure to end it. */
+function TooLong({ where, ...rest }: Pick<StoppedProps, 'heading'> & { where: ReturnType<typeof at>; story: Story }) {
+  return (
+    <Guide
+      {...where}
+      {...rest}
+      title="This takes far too long"
+      act={
+        <Acts>
+          <Button
+            onClick={() => {
+              location.reload();
+            }}
+          >
+            Load the page again
+          </Button>
+          <Tour quiet />
+        </Acts>
+      }
+      status={<p className="hidden">You can press the button now.</p>}
+      more={<NotKept />}
+    >
+      <p className="guide__lead" role="alert">
+        Something did not answer. What is done already stays done, and it goes on from there.
+      </p>
+    </Guide>
+  );
+}
+
+/** Whether a transaction of this kind is one of step `number`. Steps 5 to 7 share theirs. */
+const isStepOf = (kind: Kind, number: number) =>
+  ADVANCE_KINDS.some((one) => one === kind)
+    ? number >= 5 && number <= 7
+    : DEMO_KINDS.findIndex((one) => one === kind) === number - 1;
+
 /** How often a guest wallet that cannot be paid any more was replaced without asking, since the page was opened. */
 let renewals = 0;
 const MOST_RENEWALS = 2;
@@ -494,7 +566,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
   const enough = useFrozen(query.state && isKnown, tx.pending !== null) ?? false;
   const { stage, problem, join } = useJoin(account, round, tx);
   const { working, note, act } = useDemoAct(round.id, tx);
-  const startOver = useStartOver(guest);
+  const { startOver, problem: startProblem } = useStartOver(guest);
 
   const step = stepFor(demo, wallet, enough, now);
   const number = step?.number ?? 0;
@@ -506,15 +578,39 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
   const busy = isSending || stage !== null || working !== null || wallet?.busy === true;
   const isShort =
     wallet !== undefined && step !== undefined && !busy && wallet.tbnb < feesFor(costsFrom(step), wallet.gasPrice);
-  const fees = useGuestFees(account, isOn && isShort);
+  // The guest wallet signs nothing that dear. What it is paid would not last, so it is not asked for.
+  const isDear = isOn && !busy && !step.wait && wallet !== undefined && wallet.gasPrice > MOST_GAS_PRICE;
+  const fees = useGuestFees(account, isOn && isShort && !isDear);
 
   // The guest wallet gives back the hash of whatever may have been sent, so this should not happen. If it does, the
   // page looks for it on the chain, and does not send it again by itself.
   const [accepted, setAccepted] = useState<object | null>(null);
   const isUnclear = tx.failed !== null && !tx.failed.certain && tx.failed !== accepted;
+  const what = `${String(number)} ${String(round.lowSince)} ${String(round.lastReading)}`;
+  // A transaction that was refused has cost its fee all the same. It is not sent again unless someone asks for it, or
+  // the round has moved on.
+  const [refusal, setRefusal] = useState<{ ended: object; what: string } | null>(null);
+  const { ended, subject } = tx;
+  const isOwnRefusal =
+    ended?.how === 'reverted' &&
+    !ended.overtaken &&
+    isStepOf(ended.kind, number) &&
+    (subject?.round ?? round.id) === round.id;
+  if (isOwnRefusal && refusal?.ended !== ended) setRefusal({ ended, what });
+  const isRefused = isOwnRefusal && refusal?.what === what && ended !== accepted;
   const isDue =
-    isOn && !busy && !isShort && wallet !== undefined && !step.wait && !pause && !isUnclear && status === 'connected';
-  const auto = useAuto(`${String(number)} ${String(round.lowSince)} ${String(round.lastReading)}`, isDue, async () => {
+    isOn &&
+    !busy &&
+    !isShort &&
+    !isDear &&
+    wallet !== undefined &&
+    !step.wait &&
+    !pause &&
+    !isUnclear &&
+    !isRefused &&
+    status === 'connected';
+  const isTooLong = useTooLong(what, isOn && busy);
+  const auto = useAuto(what, isDue, async () => {
     if (number === 1) {
       const call = moneyCall(round);
       if (call) await tx.send('money', call);
@@ -539,26 +635,40 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
   // A wallet that gets no second payment, is in no round and holds nothing is replaced by a new one.
   const { trouble } = fees;
   const isEmpty = wallet?.tbnb === 0n && wallet.balance === null && wallet.ordinary === 0n;
-  const isRenewing = trouble === 'used' && isNew && isEmpty && renewals < MOST_RENEWALS;
+  const [hasNoNew, setNoNew] = useState(false);
+  const isRenewing = trouble === 'used' && isNew && isEmpty && !hasNoNew && renewals < MOST_RENEWALS;
   useEffect(() => {
     if (!isRenewing) return;
     renewals++;
-    void import('../lib/guestSigner').then(({ renewGuest }) => {
-      renewGuest();
-    });
+    void import('../lib/guestSigner').then(
+      ({ renewGuest }) => {
+        renewGuest();
+      },
+      () => {
+        setNoNew(true);
+      },
+    );
   }, [isRenewing]);
 
   const isRunning = round.phase === Phase.Active && round.lowSince !== 0 && (number === 6 || number === 7);
   useAwake(isOn);
   const hasRestarted = useRestarted(round.lowSince);
 
-  const why = isOn && isShort && !isRenewing ? whyOf(trouble) : null;
-  // It was paid, and that is not enough: for the whole way, or any more.
-  const isUsed = why !== null && trouble === 'used';
-  const isSpent = isUsed || (isOn && isShort && fees.isPaid && wallet.tbnb > 0n);
-  const isStopped = isOn && (auto.isStuck || isUnclear);
+  const why = pause
+    ? pauseWhy(pause)
+    : isDear
+      ? 'dear'
+      : isOn && isShort && !isRenewing
+        ? (whyOf(trouble) ?? (fees.isLate && wallet.tbnb === 0n ? 'late' : null))
+        : null;
+  // It was paid, and too little of it is left. At these fees it would have lasted, so it went into refused steps.
+  const isUsed = why !== null && !pause && !isDear && trouble === 'used';
+  const isSpent = isUsed || (isOn && isShort && !isDear && fees.isPaid && wallet.tbnb > 0n);
+  const isStopped = isOn && (auto.isStuck || isUnclear || isRefused);
   const isUnread = (!step || !wallet) && isFailing(query);
-  const kind = why ?? (isSpent ? 'spent' : isUnread ? 'unread' : isStopped ? 'stopped' : isOn ? 'on' : 'ready');
+  const kind =
+    why ??
+    (isSpent ? 'spent' : isUnread ? 'unread' : isTooLong ? 'long' : isStopped ? 'stopped' : isOn ? 'on' : 'ready');
   const heading = useHeading(isFresh || gone !== null, `${String(part)} ${kind} ${String(step?.wait?.why)}`);
 
   const story = storyOf(round, number, now);
@@ -605,7 +715,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
       />
     );
   }
-  if (isSpent && (number > 3 || isUsed)) {
+  if (isSpent) {
     return (
       <Guide
         {...where}
@@ -617,7 +727,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
             <Tour quiet />
           </Acts>
         }
-        status={<p className="hidden">You can press the button now.</p>}
+        status={startProblem || <p className="hidden">You can press the button now.</p>}
       >
         <p className="guide__lead" role="alert">
           It has too little left to pay the network fees.{' '}
@@ -626,21 +736,27 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
       </Guide>
     );
   }
-  if (isSpent) return <Cannot why="dear" heading={heading} />;
-  if (why) return <Cannot why={why} heading={heading} />;
+  if (why) {
+    return <Cannot {...{ why, heading, where, story }} seconds={pause?.until != null ? pause.until - now : null} />;
+  }
+  if (isTooLong) return <TooLong {...{ heading, where, story }} />;
 
   if (isStopped) {
     return (
       <Stopped
         {...{ heading, where, story }}
-        title={isUnclear ? 'We are not sure that it was sent' : undefined}
-        details={problem?.text ?? note?.text ?? tx.failed?.text}
+        title={isUnclear ? 'We are not sure that it was sent' : isRefused ? 'The network refused it' : undefined}
+        details={isRefused ? undefined : (problem?.text ?? note?.text ?? tx.failed?.text)}
         again={() => {
-          setAccepted(tx.failed);
+          setAccepted(isRefused ? ended : tx.failed);
           auto.again();
         }}
       >
-        {isUnclear ? 'We are looking for it on the test network, and go on by ourselves if it is there.' : undefined}
+        {isUnclear
+          ? 'We are looking for it on the test network, and go on by ourselves if it is there.'
+          : isRefused
+            ? 'Only a small part of the network fees was lost, and we paid those. Each new try costs a little again.'
+            : undefined}
       </Stopped>
     );
   }
@@ -650,7 +766,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
   const low = formatDuration(round.lowFor);
   const isSent = number > 3 || (isSending && tx.subject?.kind === 'join');
   const words = wordsFor(number, round, now, step.wait?.why);
-  const waiting = pause ? { title: 'You can buy again in', until: pause.until } : step.wait && waitFor(step.wait);
+  const waiting = step.wait && waitFor(step.wait);
   const opensAt = isRunning ? round.lowSince + round.lowFor + CLOCK_ERROR : null;
   // The one thing to press, or what it waits for.
   const button = !isOn && !waiting && (
@@ -663,7 +779,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
       {words.button}
     </Button>
   );
-  const isHeld = waiting && step.wait?.why !== 'timer';
+  const isHeld = waiting !== undefined && step.wait?.why !== 'timer';
   const line = button
     ? null
     : isHeld
@@ -676,7 +792,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
     <Guide
       {...where}
       {...{ heading, story }}
-      title={pause ? WHY.paused.title : isOn && !isHeld ? words.doing : words.title}
+      title={isOn && !isHeld ? words.doing : words.title}
       // Sealing takes all the browser has.
       paused={stage === 'preparing' || stage === 'sealing'}
       price={
@@ -695,12 +811,19 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
           <Countdown title="Payout opens in" seconds={opensAt - now}>
             <p className="fine">Stay on this page. It checks the price for you.</p>
           </Countdown>
-        ) : isHeld && waiting.until !== null ? (
+        ) : isHeld ? (
           <Countdown title={waiting.title} seconds={waiting.until - now}>
             {step.wait?.why === 'late' && next ? (
-              <button type="button" className="link" onClick={() => void startOver()}>
-                Begin a new run instead
-              </button>
+              <>
+                <p className="fine">
+                  If you begin a new run, this browser forgets this guest wallet and the test money in it, and you
+                  cannot open how this run ended.
+                </p>
+                <Button quiet onClick={() => void startOver()}>
+                  Give this run up and begin a new one
+                </Button>
+                {startProblem}
+              </>
             ) : (
               <p className="fine">
                 <Link to="/tour">See a real run meanwhile</Link>
@@ -710,7 +833,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
         ) : undefined)
       }
       status={
-        <Working line={line} isCounted={isHeld === true || (opensAt !== null && opensAt > now)}>
+        <Working line={line} isCounted={isHeld || (opensAt !== null && opensAt > now)}>
           {hasRestarted && !isHeld && number >= 5 && number <= 7 && (
             <p>A price check came too late, so the time started again from zero. There is nothing you have to do.</p>
           )}
@@ -754,7 +877,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
         </>
       }
     >
-      <p className="guide__lead">{pause ? WHY.paused.text : words.text}</p>
+      <p className="guide__lead">{words.text}</p>
       {news && (
         <p role="alert" className="guide__news">
           {news}
@@ -802,7 +925,7 @@ function wordsFor(number: number, round: Round, now: number, wait?: string): Wor
     return {
       title: 'Buying your protection',
       doing: 'Buying your protection',
-      text: 'Your browser seals what you buy before it is sent. Nobody else can read it.',
+      text: 'Your browser seals the amounts before they are sent. The network only ever gets them sealed.',
       button: 'Buy protection',
     };
   }
@@ -833,7 +956,7 @@ function wordsFor(number: number, round: Round, now: number, wait?: string): Wor
       doing: 'The price is going back up',
       text: round.lowSince
         ? 'This time it was not low for long enough. It can fall once more in a moment.'
-        : 'Someone else has just let it fall. In a moment it can fall again, for you.',
+        : 'It was low until just now. In a moment it can fall again, for you.',
       button: '',
     };
   }
@@ -907,22 +1030,39 @@ interface ResultProps extends Guest {
   round: Round;
   position: Position;
   next: Round | undefined;
+  now: number;
 }
 
-function Result({ round, position, next, ...guest }: ResultProps) {
+/** When a new run can start, if it cannot yet. The price may still be low from this one. */
+function whenAgain(next: Round | undefined, now: number): ReactNode {
+  if (!next) return 'You can do it again when the next demo round opens. New ones open a few times a day.';
+  const pause = joinPause(next, now);
+  if (!pause) return null;
+  if (pause.until === null) return 'You can do it again once there is a fresh demo price.';
+  return (
+    <>
+      You can do it again in <strong>{timeLeft(pause.until - now)}</strong>, when the demo price is back up.
+    </>
+  );
+}
+
+function Result({ round, position, next, now, ...guest }: ResultProps) {
   const { press, setPress, isFresh } = guest;
   const { opener, result, openAll } = useResult(position);
   const { opening, problem } = opener;
   const { status } = useConnection();
-  const startOver = useStartOver(guest);
+  const { startOver, problem: startProblem } = useStartOver(guest);
+  const later = whenAgain(next, now);
+  const isTooLong = useTooLong('open', opening !== null);
   const isOn = goesOn(press, STEPS, round.id);
   const isDue = isOn && !result && opening === null && status === 'connected';
   const auto = useAuto('open', isDue, openAll);
-  const heading = useHeading(isFresh, `${String(result !== undefined)} ${String(auto.isStuck)}`);
+  const heading = useHeading(isFresh, `${String(result !== undefined)} ${String(auto.isStuck)} ${String(isTooLong)}`);
   const where = { label: `Step ${String(PARTS)} of ${String(PARTS)}`, done: STEPS, of: STEPS };
   const record = `/public/${String(round.id)}`;
 
   if (!result) {
+    if (isTooLong) return <TooLong {...{ heading, where }} story={BACK} />;
     if (auto.isStuck) {
       return (
         <Stopped
@@ -983,14 +1123,16 @@ function Result({ round, position, next, ...guest }: ResultProps) {
           <Link className="button" to={record}>
             See what everyone else sees
           </Link>
-          {next && (
+          {later ? (
+            <Tour quiet />
+          ) : (
             <Button quiet onClick={() => void startOver()}>
               Do it again
             </Button>
           )}
         </Acts>
       }
-      status={<p className="hidden">Your result is open.</p>}
+      status={startProblem || <p className="hidden">Your result is open.</p>}
       more={
         <Fold title="More about this result">
           <p>
@@ -1004,7 +1146,7 @@ function Result({ round, position, next, ...guest }: ResultProps) {
             All amounts are test money, worth nothing. Only you can open them. But the six other wallets in this round
             are ours, so we can work out that you bought, and nearly how much. Strangers outside the round cannot.
           </p>
-          {next && <p>Doing it again makes a new guest wallet, and this browser forgets this one.</p>}
+          {!later && <p>Doing it again makes a new guest wallet, and this browser forgets this one.</p>}
         </Fold>
       }
     >
@@ -1016,6 +1158,7 @@ function Result({ round, position, next, ...guest }: ResultProps) {
           { label: 'Received', you: formatAmount(received), everyone: <Sealed /> },
         ]}
       />
+      {later && <p>{later}</p>}
     </Guide>
   );
 }

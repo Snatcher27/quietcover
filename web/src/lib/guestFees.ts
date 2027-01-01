@@ -45,6 +45,9 @@ export const askStatus = () => ask({ method: 'GET' });
 /** Whether it may be over in a moment, and is worth asking again. */
 export const isPassing = (code: FeeAnswer) => code === 'silent' || code === 'chain-silent';
 
+/** Whether the money was sent, now or before. */
+const isPaid = (code: FeeAnswer) => code === 'sent' || code === 'funded';
+
 /** Whether a new guest would be paid, or why not. `undefined` until there is an answer. */
 export function useGuestStatus(): FeeAnswer | undefined {
   const { data } = useQuery({
@@ -68,21 +71,27 @@ export function useGuestFees(account: Address, isNeeded: boolean) {
     queryKey: ['guest', 'fees', account],
     queryFn: async ({ client, queryKey }) => {
       const code = await askForFees(account);
-      const before = client.getQueryData<{ silences: number }>(queryKey)?.silences ?? 0;
-      return { code, silences: isPassing(code) ? before + 1 : 0 };
+      const before = client.getQueryData<{ silences: number; payments: number }>(queryKey);
+      return {
+        code,
+        silences: isPassing(code) ? (before?.silences ?? 0) + 1 : 0,
+        payments: (before?.payments ?? 0) + (isPaid(code) ? 1 : 0),
+      };
     },
     enabled: isNeeded,
     staleTime: Infinity,
     refetchInterval: ({ state: { data } }) =>
-      !data ? false : isPassing(data.code) ? 5_000 : data.code === 'sent' || data.code === 'funded' ? 20_000 : false,
+      !data ? false : isPassing(data.code) ? 5_000 : isPaid(data.code) ? 20_000 : false,
     refetchIntervalInBackground: true,
   });
   const isStuck = data !== undefined && (!isPassing(data.code) || data.silences >= PATIENCE);
   return {
     /** Why no money comes, as far as anyone knows. */
-    trouble: isStuck && data.code !== 'sent' && data.code !== 'funded' ? data.code : null,
+    trouble: isStuck && !isPaid(data.code) ? data.code : null,
     /** It has been paid, now or before. */
-    isPaid: data?.code === 'sent' || data?.code === 'funded',
+    isPaid: data !== undefined && isPaid(data.code),
+    /** It was asked for again after 20 and 40 seconds. It was paid each time, and is still needed. */
+    isLate: isNeeded && data !== undefined && isPaid(data.code) && data.payments >= PATIENCE,
     isAsking: isFetching,
     ask: () => void refetch(),
   };
