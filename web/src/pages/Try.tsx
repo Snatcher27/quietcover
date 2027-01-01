@@ -1,58 +1,42 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link } from 'react-router';
 import type { Address, Hex } from 'viem';
 import { useConnection } from 'wagmi';
 
 import { ChoiceFields, Outcomes, SIDE_NAME } from '../components/Choice';
 import { GetTestMoney } from '../components/GetTestMoney';
+import { GuestDemo, GuestStart } from '../components/GuestDemo';
 import { Guide } from '../components/Guide';
 import { useSwitchNetwork } from '../components/NetworkNotice';
 import { NotAnswering } from '../components/NotAnswering';
 import { OpeningStatus } from '../components/OpeningStatus';
 import { TransactionStatus } from '../components/TransactionStatus';
 import { Button, Compare, Fold, Loading, Notice, Price, Sealed } from '../components/ui';
-import { WalletButton } from '../components/WalletButton';
 import { ZamaRoot } from '../components/ZamaRoot';
-import { demoHelperAbi } from '../lib/abi';
 import { amountProblem, costOf, madeChoice, type Choice } from '../lib/choice';
-import {
-  ADDRESSES,
-  CHAIN,
-  DEMO_HELPER,
-  FAUCET_BOT,
-  FAUCET_BOT_URL,
-  FAUCET_URL,
-  GAS_PRICE,
-  explorerUrl,
-} from '../lib/config';
-import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
-import {
-  afterJoining,
-  beforeJoining,
-  DEMO_COSTS,
-  DEMO_KINDS,
-  hasLapsed,
-  pickDemo,
-  type Demo,
-  type DemoStep,
-} from '../lib/demo';
-import { visitorRound } from '../lib/drop';
+import { CHAIN, DEMO_HELPER, explorerUrl, FAUCET_BOT, FAUCET_BOT_URL, FAUCET_URL } from '../lib/config';
+import { useRounds, type Snapshot } from '../lib/contract';
+import { costsFrom, DEMO_KINDS, hasLapsed, stepFor, type Demo, type DemoStep } from '../lib/demo';
+import { moneyCall, operatorCall } from '../lib/demoCalls';
 import { DROP_SECONDS, DROPPED_PRICE, priceAt } from '../lib/feed';
 import { formatAmount, formatDuration, formatPrice, formatTbnb, formatTime, timeLeft } from '../lib/format';
+import { GUEST } from '../lib/guest';
+import { usePress, USUAL } from '../lib/guestRun';
 import { isFailing } from '../lib/isFailing';
 import { OURS } from '../lib/ours';
-import { usePositions, type Position } from '../lib/positions';
+import type { Position } from '../lib/positions';
 import { NOT_CHARGED, resultOf } from '../lib/result';
 import { isTooLate, joinPause, MIN_PER_SIDE, Phase, statusOf, type Round } from '../lib/roundStatus';
-import { tokenAbi } from '../lib/tokenAbi';
-import { isAbout, useTransactions, type Transactions } from '../lib/transactions';
+import { isAbout, type Transactions } from '../lib/transactions';
 import { useChoice } from '../lib/useChoice';
 import { useCopy } from '../lib/useCopy';
+import { useDemo } from '../lib/useDemo';
 import { useDemoAct } from '../lib/useDemoAct';
 import { useFocusKeeper } from '../lib/useFocusWhen';
 import { STAGE_TEXT, useJoin } from '../lib/useJoin';
 import { useKnownMoney } from '../lib/useKnownMoney';
-import { useOpen } from '../lib/useOpen';
+import { useResult } from '../lib/useResult';
+import { useFrozen, useSteady } from '../lib/useSteady';
 import { feesFor, useWalletState, type WalletState } from '../lib/walletState';
 import { BACK, isLow, storyOf, UP } from '../scene/story';
 
@@ -74,10 +58,13 @@ interface ChoiceProps {
 
 function TryPage() {
   const query = useRounds();
-  const { address, chainId, isConnected } = useConnection();
+  const { address, chainId, connector, isConnected } = useConnection();
   const [choice, setChoice] = useChoice(address, FIRST_CHOICE);
   const { data } = query;
   const props = { choice, setChoice };
+  // What a guest chose and pressed stays while the guest wallet is made, or replaced.
+  const [amount, setAmount] = useState(USUAL);
+  const guest = { ...usePress(), amount, setAmount };
   return (
     <>
       {isFailing(query) && (
@@ -94,7 +81,9 @@ function TryPage() {
       ) : !DEMO_HELPER ? (
         <NoRound />
       ) : !isConnected || !address ? (
-        <Stranger snapshot={data} {...props} />
+        <GuestStart snapshot={data} {...guest} />
+      ) : connector?.id === GUEST ? (
+        <GuestDemo key={address} account={address} snapshot={data} {...guest} />
       ) : chainId !== CHAIN.id ? (
         <WrongNetwork />
       ) : (
@@ -108,42 +97,6 @@ function TryPage() {
 const DONE = { label: 'All steps done', done: STEPS, of: STEPS, story: BACK };
 const BEFORE = { label: 'Before you start', done: 0, of: STEPS, story: UP };
 
-/** Without a wallet: which round it would be, and connecting. */
-function Stranger({ snapshot, ...props }: ChoiceProps & { snapshot: Snapshot }) {
-  const now = useChainNow(snapshot.offset);
-  const round = visitorRound(snapshot.rounds, now);
-  if (!round) return <NoRound mayBeIn />;
-  return (
-    <Guide
-      {...BEFORE}
-      story={storyOf(round, 1, now)}
-      title="Try it with free test money"
-      act={<WalletButton />}
-      more={
-        <>
-          <p className="guide__phone">On a phone, this page must be open in your wallet app’s own browser.</p>
-          <Fold>
-            <p>
-              You need a browser wallet, such as MetaMask. Connecting shows your address to this site and moves no
-              money.
-            </p>
-            <p>
-              The demo is {STEPS} steps, and your wallet asks you to confirm each one. The network fees are paid in
-              tBNB, which is free: about {formatTbnb(feesFor(DEMO_COSTS, GAS_PRICE), 'up')} for all of them.
-            </p>
-            <p>
-              <Link to="/tour">See how it works first, without a wallet</Link>
-            </p>
-          </Fold>
-        </>
-      }
-    >
-      <p className="guide__lead">Buy cover, let the price fall, and collect the payout. No real money is involved.</p>
-      <ChoiceLine round={round} {...props} />
-    </Guide>
-  );
-}
-
 function WrongNetwork() {
   const { button, problem } = useSwitchNetwork();
   return (
@@ -155,7 +108,7 @@ function WrongNetwork() {
   );
 }
 
-function NoRound({ mayBeIn }: { mayBeIn?: boolean }) {
+function NoRound() {
   return (
     <Guide
       {...BEFORE}
@@ -164,14 +117,6 @@ function NoRound({ mayBeIn }: { mayBeIn?: boolean }) {
         <Link className="button" to="/tour">
           See how it works
         </Link>
-      }
-      more={
-        mayBeIn && (
-          <Fold title="Have you begun the demo already?">
-            <p>Connect the wallet you joined with, and you go on where you were.</p>
-            <WalletButton quiet />
-          </Fold>
-        )
       }
     >
       <p className="guide__lead">
@@ -236,66 +181,13 @@ function ChoiceLine({
   );
 }
 
-/** While a transaction ends, the last state stays on show: everything is being read again. */
-function useSteady<T>(value: T | undefined, hold: boolean) {
-  const [last, setLast] = useState(value);
-  if (value !== undefined && value !== last) setLast(value);
-  return value ?? (hold ? last : undefined);
-}
-
-/**
- * While a transaction is under way, the first answer stays, whatever is read in the meantime: its parts arrive one by one,
- * and mean something only together. Without one under way, it is always the current answer.
- */
-function useFrozen<T>(value: T | undefined, hold: boolean) {
-  const [last, setLast] = useState(value);
-  const current = hold ? (last ?? value) : value;
-  if (current !== last) setLast(current);
-  return current;
-}
-
 function OfAccount({ account, snapshot, ...props }: ChoiceProps & { account: Address; snapshot: Snapshot }) {
-  const now = useChainNow(snapshot.offset);
-  const navigate = useNavigate();
-  const { id = '' } = useParams();
-  const wanted = /^\d{1,9}$/.test(id) ? Number(id) : undefined;
-  const tx = useTransactions(account);
-  const query = usePositions(account);
-  // Also while it is not clear whether something was sent: the step below counts what went wrong, and must stay.
-  const positions = useSteady(query.positions, tx.pending !== null || tx.asking !== null || tx.failed !== null);
-
-  const isJoining = tx.subject?.kind === 'join' && !tx.failed && (tx.ended?.how ?? 'success') === 'success';
-  const joining = isJoining ? tx.subject?.round : undefined;
-  const demo = positions && pickDemo(snapshot.rounds, positions, now, { wanted, joining });
-  const current = demo?.round.id;
-
-  // Which round was on offer before, to say so if it went to someone else.
-  const [seen, setSeen] = useState<{ id: number; joined: boolean } | null>(null);
-  const [gone, setGone] = useState<number | null>(null);
+  const { query, positions, demo, ...rest } = useDemo(account, snapshot);
   // The private balance of which its owner has said that it is enough for the choice.
   const [said, setSaid] = useState<Hex | null>(null);
-  const joined = demo?.position !== undefined;
-  if (current !== undefined && (seen?.id !== current || seen.joined !== joined)) {
-    setSeen({ id: current, joined });
-    setGone(seen && !seen.joined && seen.id !== current ? seen.id : null);
-  }
-  useEffect(() => {
-    if (wanted !== undefined && current !== undefined && wanted !== current) {
-      void navigate(`/try/${String(current)}`, { replace: true });
-    }
-  }, [wanted, current, navigate]);
-
   if (!positions) return <Reading query={query} />;
   if (!demo) return <NoRound />;
-  const others = snapshot.rounds.filter((round) => round.id !== demo.round.id);
-  return (
-    <OneRound
-      key={demo.round.id}
-      {...{ account, tx, now, demo, gone, said, setSaid }}
-      next={visitorRound(others, now)}
-      {...props}
-    />
-  );
+  return <OneRound key={demo.round.id} {...{ account, demo, said, setSaid }} {...rest} {...props} />;
 }
 
 type Reads = Parameters<typeof isFailing>[0] & { isFetching: boolean; refetch: () => unknown };
@@ -327,11 +219,9 @@ interface OneRoundProps extends ChoiceProps {
   tx: Transactions;
   now: number;
   demo: Demo;
-  /** The round that was on offer until someone else took its last place. */
   gone: number | null;
   said: Hex | null;
   setSaid: (balance: Hex | null) => void;
-  /** Another round to do it again with. */
   next: Round | undefined;
 }
 
@@ -396,16 +286,12 @@ function Step({
   // Someone who comes back to change the choice finds it open.
   const [isChanging, setChanging] = useState(false);
 
-  // The wallet may be read before the positions are.
-  const step =
-    position || wallet?.joined ? afterJoining(round, now) : wallet && beforeJoining(wallet, isKnown || hasSaid);
+  const step = stepFor({ round, position }, wallet, isKnown || hasSaid, now);
   const number = step?.number ?? 0;
   const pause = number === 3 && !stage ? joinPause(round, now) : null;
   const isSending = tx.asking !== null || tx.pending !== null;
   const busy = isSending || stage !== null || working !== null || wallet?.busy === true;
-  // Up to joining, for the whole way: nobody should get stuck in the middle.
-  const fees =
-    !wallet || !step ? 0n : feesFor(number <= 3 ? DEMO_COSTS.slice(number - 1) : [kindOf(step)], wallet.gasPrice);
+  const fees = !wallet || !step ? 0n : feesFor(costsFrom(step), wallet.gasPrice);
   const isShort = wallet !== undefined && !busy && wallet.tbnb < fees;
   const news = useNews(step, round, tx);
 
@@ -423,13 +309,11 @@ function Step({
   const isFallback = number === 1 && direct;
   const cost = made && formatAmount(costOf(made.side, made.amount, round.rateBps));
   const press = () => {
-    if (number === 1 && DEMO_HELPER) {
-      // The same for every choice, and enough for any.
-      const args = [round.maxAmount];
-      void tx.send('money', { address: DEMO_HELPER, abi: demoHelperAbi, functionName: 'testMoney', args });
+    if (number === 1) {
+      const call = moneyCall(round);
+      if (call) void tx.send('money', call);
     } else if (number === 2) {
-      const args = [ADDRESSES.quietCover, now + 3_600];
-      void tx.send('operator', { address: ADDRESSES.token, abi: tokenAbi, functionName: 'setOperator', args });
+      void tx.send('operator', operatorCall(now));
     } else if (number === 3) {
       if (!made) return;
       setPaid(isKnown);
@@ -574,8 +458,6 @@ function Step({
     </Guide>
   );
 }
-
-const kindOf = ({ number, advance }: DemoStep) => advance?.kind ?? DEMO_KINDS[number - 1] ?? 'check';
 
 /** What has just changed by itself, or not as expected. It stays until the next change. */
 function useNews(step: DemoStep | undefined, round: Round, tx: Transactions) {
@@ -968,15 +850,10 @@ function Result({
   /** Whether it takes the place of the button that collected. */
   isFresh: boolean;
 }) {
-  const opener = useOpen();
-  const { opened, opening, open } = opener;
-  const { paid, cover, deposit, payout } = position;
+  const { opener, result, openAll } = useResult(position);
+  const { opening } = opener;
   const heading = useRef<HTMLHeadingElement>(null);
-  const [paidValue, coverValue, depositValue] = [opened[paid], opened[cover], opened[deposit]];
-  const received = payout ? opened[payout] : undefined;
-  const isOpen =
-    paidValue !== undefined && coverValue !== undefined && depositValue !== undefined && received !== undefined;
-  useFocusKeeper(heading, String(isOpen));
+  useFocusKeeper(heading, String(result !== undefined));
   useEffect(() => {
     if (isFresh && document.activeElement === document.body) heading.current?.focus();
   }, [isFresh]);
@@ -987,18 +864,14 @@ function Result({
   );
   const record = `/public/${String(round.id)}`;
 
-  if (!isOpen) {
-    const handles = [paid, cover, deposit, payout].filter((handle) => handle !== null);
+  if (!result) {
     return (
       <Guide
         {...DONE}
         heading={heading}
         title="See what you received"
         act={
-          <Button
-            busy={opening !== null}
-            onClick={() => void open(handles.map((handle) => ({ handle, contract: ADDRESSES.quietCover })))}
-          >
+          <Button busy={opening !== null} onClick={() => void openAll()}>
             {opening ? 'Opening' : 'Open my result'}
           </Button>
         }
@@ -1023,17 +896,18 @@ function Result({
       </Guide>
     );
   }
-  const isBuyer = coverValue > 0n;
+  const { paid, received } = result;
+  const isBuyer = result.cover > 0n;
   return (
     <Guide
       {...DONE}
       heading={heading}
       title={
-        paidValue === 0n ? (
+        paid === 0n ? (
           NOT_CHARGED
         ) : (
           <>
-            You paid {formatAmount(paidValue)}.{' '}
+            You paid {formatAmount(paid)}.{' '}
             <span className="guide__received">You received {formatAmount(received)}.</span>
           </>
         )
@@ -1046,7 +920,7 @@ function Result({
       more={
         <>
           <Fold title="More about this result">
-            <p>{resultOf(round, { paid: paidValue, cover: coverValue, deposit: depositValue }, received)}</p>
+            <p>{resultOf(round, result, received)}</p>
             <p>
               All amounts are in test USDC. Only you can open them. But the six other wallets in this round are ours, so
               we can work out your side, and nearly your amount, if you were the only other one. Strangers outside the
@@ -1062,10 +936,10 @@ function Result({
         rows={[
           {
             label: 'Side',
-            you: paidValue === 0n ? 'None' : SIDE_NAME[isBuyer ? 'buy' : 'invest'],
+            you: paid === 0n ? 'None' : SIDE_NAME[isBuyer ? 'buy' : 'invest'],
             everyone: <Sealed />,
           },
-          { label: 'Paid', you: formatAmount(paidValue), everyone: <Sealed /> },
+          { label: 'Paid', you: formatAmount(paid), everyone: <Sealed /> },
           { label: 'Received', you: formatAmount(received), everyone: <Sealed /> },
         ]}
       />

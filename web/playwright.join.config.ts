@@ -5,7 +5,7 @@ import base from './playwright.config.ts';
 
 export default defineConfig({
   ...base,
-  testMatch: ['join.spec.ts', 'positions.spec.ts', 'drop.spec.ts', 'demo.spec.ts'],
+  testMatch: ['join.spec.ts', 'positions.spec.ts', 'drop.spec.ts', 'demo.spec.ts', 'guest.spec.ts'],
   globalSetup: './tests/local/chain.ts',
   // They share the chain and its clock.
   workers: 1,

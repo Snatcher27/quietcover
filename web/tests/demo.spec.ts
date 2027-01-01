@@ -87,10 +87,8 @@ for (const terms of [NEW, OLD]) {
     await page.goto('/');
     await page.getByRole('link', { name: 'Try it', exact: true }).click();
 
-    await expect(title(page, 'Try it with free test money')).toBeVisible();
-    await expect(main(page)).toContainText('You buy 1,000 of cover for 20.');
-    await shot(page, 'before-connect');
-    await button(page, 'Connect wallet').click();
+    // Without a wallet, the page offers a guest wallet first. guest.spec.ts goes that way.
+    await button(page, 'Use my own wallet').click();
     await page.getByRole('button', { name: 'Test wallet' }).click();
 
     await at(page, 1);
@@ -610,13 +608,14 @@ test('without an open round, the page says so and offers the tour, before and af
   await addWallet(page, (await chain.getAddresses())[15]!, { connected: false });
   await page.goto('/#/try');
   await expect(title(page, 'No demo round is open right now')).toBeVisible();
-  await expect(main(page).getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#/tour');
-  await shot(page, 'no-round-open');
+  await expect(main(page).getByRole('link', { name: 'See a real run' })).toHaveAttribute('href', '#/tour');
   await main(page).getByText('Have you begun the demo already?').click();
   await button(page, 'Connect wallet').click();
   await page.getByRole('button', { name: 'Test wallet' }).click();
   await expect(page.getByRole('button', { name: /^Your wallet/ })).toBeVisible();
   await expect(title(page, 'No demo round is open right now')).toBeVisible();
+  await expect(main(page).getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#/tour');
+  await shot(page, 'no-round-open');
   await fillRound(id);
   await expect(main(page).getByText('Step 1 of 8')).toBeVisible(SOON);
 });

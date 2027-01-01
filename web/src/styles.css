@@ -1019,9 +1019,18 @@ main:has(.guide) + .footer {
 .guide__pair > :only-child {
   grid-column: 1 / -1;
 }
-/* Only where a wallet is likely an app of its own. */
-.guide__phone {
-  display: none;
+/* The one thing to press, and a quiet way round it. */
+.guide__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.guide__acts > .button:first-child {
+  min-width: 200px;
+}
+.guide__line {
+  font-size: 1.06rem;
+  font-weight: 620;
 }
 /* As high as the button that takes its place. */
 .guide__wait {
@@ -2163,6 +2172,9 @@ fieldset:disabled .side:hover strong {
   .guide__pair {
     max-width: none;
   }
+  .guide__acts {
+    display: grid;
+  }
 }
 /* What is under way stands above the button, and the button stays in reach, unless the page is very low. */
 @media (max-width: 820px) and (min-height: 30em) {
@@ -2417,9 +2429,6 @@ fieldset:disabled .side:hover strong {
   }
   .facts dd {
     grid-column: 2;
-  }
-  .guide__phone {
-    display: block;
   }
 }
 @media (max-width: 380px) {

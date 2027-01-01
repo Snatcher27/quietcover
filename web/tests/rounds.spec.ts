@@ -719,7 +719,7 @@ test('on a phone no screen of the tour begins with something cut in half', async
     await expectWholeThings(page);
   }
   await page.goto('/#/try');
-  await expect(page.getByText('Before you start')).toBeVisible();
+  await expect(page.getByText('Free demo, about 4 minutes')).toBeVisible();
   await expectWholeThings(page);
 });
 

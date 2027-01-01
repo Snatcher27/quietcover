@@ -114,6 +114,19 @@ function lower(round: Round, now: number, kind: AdvanceKind): DemoStep {
 export const hasLapsed = ({ phase, lowSince, lastReading, maxGap }: Round, now: number) =>
   phase === Phase.Active && lowSince !== 0 && now - lastReading > maxGap;
 
+/** The next step of a wallet in a round, if enough is known. The wallet may have been read before its positions were. */
+export const stepFor = (
+  { round, position }: Demo,
+  wallet: Pick<WalletState, 'joined' | 'hasOperator'> | undefined,
+  enough: boolean,
+  now: number,
+): DemoStep | undefined =>
+  position || wallet?.joined ? afterJoining(round, now) : wallet && beforeJoining(wallet, enough);
+
+/** What a wallet must be able to pay for at a step. Up to joining, the whole way: nobody should get stuck in the middle. */
+export const costsFrom = ({ number, advance }: DemoStep): readonly Kind[] =>
+  number <= 3 ? DEMO_COSTS.slice(number - 1) : [advance?.kind ?? DEMO_KINDS[number - 1] ?? 'check'];
+
 /** The demo rounds that `positions` are in, newest first. */
 const joinedDemos = (rounds: readonly Round[], positions: readonly Position[]) =>
   rounds

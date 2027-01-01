@@ -40,12 +40,15 @@ test('a permit is signed in the browser, and nobody can open a balance that is n
   expect(refusal.join(' ')).toMatch(/not (authorized|allowed|entitled)/i);
 });
 
-test('the demo loads without a wallet: it asks to connect, or says that no round is open', async ({ page }) => {
+test('the demo loads without a wallet: it offers a guest wallet, or says why it cannot', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('http://127.0.0.1:4173/#/try');
   await expect(
-    page.getByRole('heading', { level: 1, name: /Try it with free test money|No demo round is open right now/ }),
+    page.getByRole('heading', {
+      level: 1,
+      name: /Try it now, without a wallet|No demo round is open|Someone else is trying it|free runs|Guest mode|not answering/,
+    }),
   ).toBeVisible({ timeout: 40_000 });
   expect(errors).toEqual([]);
 });
