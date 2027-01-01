@@ -5,6 +5,7 @@ import { quietCoverAbi } from '../src/lib/abi.ts';
 import { tokenAbi } from '../src/lib/tokenAbi.ts';
 import { chain, hasJoined, joinAs, newAccount, openRound, passTime, prepare, timeLeft } from './local/chain.ts';
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
+import { breakReads, expectKeptWhileRetrying, isWalletRead } from './local/unread.ts';
 import { addWallet } from './local/wallet.ts';
 
 const go = (page: Page, id: number) => page.goto(`/#/join/${String(id)}`);
@@ -436,6 +437,44 @@ test('when the wallet cannot be read after sending, the page still says that som
     await chain.mine({ blocks: 1 });
     await chain.setAutomine(true);
   }
+});
+
+test('trying again to read the wallet keeps the message and the focus, and then shows what is true by then', async ({
+  page,
+}) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await addWallet(page, account);
+  const reads = await breakReads(page, isWalletRead);
+  await go(page, id);
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('balances could not be read');
+  // Since then, the wallet has got its private money.
+  await prepare(account, 100n, false);
+  await expectKeptWhileRetrying(page, 'Your wallet’s balances could not be read', reads);
+  await expect(button(page, 'Allow for one hour')).toBeVisible();
+});
+
+test('a balance from before the last transaction is not shown while the new one cannot be read', async ({ page }) => {
+  const account = await newAccount();
+  const id = await openRound();
+  await addWallet(page, account);
+  await go(page, id);
+  const ordinary = page.locator('.balances dd').first();
+  await expect(ordinary).toHaveText('0');
+  await page.getByRole('radio', { name: '100', exact: true }).check();
+  const reads = await breakReads(page, isWalletRead);
+  await button(page, 'Get 100 test USDC').click();
+  const notice = page.getByRole('main').getByRole('alert').filter({ hasText: 'balances could not be read' });
+  await expect(notice).toContainText('Your last transaction was sent, so do not send it again.');
+  await expect(ordinary).toHaveCount(0);
+  reads.hang();
+  await notice.getByRole('button').press('Enter');
+  await expect(notice.getByRole('button')).toHaveText('Trying again');
+  await expect(notice).toBeVisible();
+  await expect(ordinary).toHaveCount(0);
+  reads.answer();
+  await expect(ordinary).toHaveText('100');
+  await expect(notice).toHaveCount(0);
 });
 
 test('a refused transaction is not described as one that must not be repeated', async ({ page }) => {

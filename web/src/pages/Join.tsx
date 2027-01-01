@@ -320,7 +320,8 @@ type WithWalletProps = ChoiceProps & { account: Address; now: number };
 function WithWallet({ account, ...props }: WithWalletProps) {
   const { round, now, choice } = props;
   const tx = useJoinTransactions(account, round.id);
-  const { state: wallet, error, isFetching, refetch } = useWalletState(account, round.id);
+  const query = useWalletState(account, round.id);
+  const { state: wallet, isFetching, refetch } = query;
   const { stage, problem, join } = useJoin(account, round, tx);
   const pause = joinPause(round, now);
   const opener = useOpen();
@@ -339,7 +340,7 @@ function WithWallet({ account, ...props }: WithWalletProps) {
   if (!wallet || !step) {
     const sent = tx.pending ?? tx.ended;
     const undone = tx.ended?.how === 'reverted' || tx.ended?.how === 'replaced';
-    const news = error ? (
+    const news = isFailing(query) ? (
       <Notice
         title="Your wallet’s balances could not be read"
         action={

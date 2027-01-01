@@ -17,6 +17,7 @@ import {
 } from './local/chain.ts';
 import { DEPLOYER, DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { showDetails } from './local/details.ts';
+import { breakReads, expectKeptWhileRetrying, isPositionsRead } from './local/unread.ts';
 import { addWallet } from './local/wallet.ts';
 
 const card = (page: Page, id: number) => page.getByRole('article', { name: new RegExp(`Round ${String(id)}\\b`) });
@@ -260,6 +261,22 @@ test('a cancelled round gives back what was paid, and a wallet that paid nothing
   await button(page, 'Collect zero').click();
   await expect(card(page, id)).toContainText('You received0');
   await expect(card(page, id)).toContainText('Nothing was charged and you are not in this round.');
+});
+
+test('trying again to read the positions keeps the message and the focus, and then shows all there are by then', async ({
+  page,
+}) => {
+  const me = await newAccount();
+  const [first, second] = [await openRound(), await openRound()];
+  await joinAs(me, first, 'invest', 100n);
+  await addWallet(page, me);
+  const reads = await breakReads(page, isPositionsRead);
+  await page.goto('/#/positions');
+  await expect(main(page).getByRole('alert')).toContainText('Your positions could not be read');
+  await joinAs(me, second, 'invest', 100n);
+  await expectKeptWhileRetrying(page, 'Your positions could not be read', reads);
+  await expect(card(page, first)).toBeVisible();
+  await expect(card(page, second)).toBeVisible();
 });
 
 test('the button that stands out is to collect money, never zero', async ({ page }) => {

@@ -19,6 +19,7 @@ import {
 } from './local/chain.ts';
 import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { countDraws, scene } from './local/scene.ts';
+import { breakReads, expectKeptWhileRetrying, isPositionsRead, isWalletRead } from './local/unread.ts';
 import { addWallet } from './local/wallet.ts';
 import { expectWholeThings } from './local/whole.ts';
 
@@ -691,6 +692,25 @@ test('after one unclear error of the wallet, the single button for money is offe
   await button(page, 'Get test money').click();
   await expect(button(page, 'Get 10,000 test USDC')).toBeVisible();
 });
+
+for (const [what, isMeant] of [
+  ['positions', isPositionsRead],
+  ['wallet', isWalletRead],
+] as const) {
+  test(`trying again to read the ${what} keeps the message and the focus, and then shows the step reached by then`, async ({
+    page,
+  }) => {
+    const id = await demoRound();
+    const account = await newAccount();
+    await addWallet(page, account);
+    const reads = await breakReads(page, isMeant);
+    await page.goto('/#/try');
+    await expect(main(page).getByRole('alert')).toContainText('state could not be read');
+    await joinAs(account, id, 'buy', 1_000n);
+    await expectKeptWhileRetrying(page, 'Your wallet’s state could not be read', reads);
+    await at(page, 4);
+  });
+}
 
 test('if the test money cannot be had in one go, the three direct steps take over', async ({ page }) => {
   await demoRound();

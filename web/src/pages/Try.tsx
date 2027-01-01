@@ -298,10 +298,12 @@ function OfAccount({ account, snapshot, ...props }: ChoiceProps & { account: Add
   );
 }
 
-function Reading({ query }: { query: { error: unknown; isFetching: boolean; refetch: () => unknown } }) {
+type Reads = Parameters<typeof isFailing>[0] & { isFetching: boolean; refetch: () => unknown };
+
+function Reading({ query }: { query: Reads }) {
   return (
     <div className="page guide-wait">
-      {query.error ? (
+      {isFailing(query) ? (
         <Notice
           title="Your wallet’s state could not be read"
           action={

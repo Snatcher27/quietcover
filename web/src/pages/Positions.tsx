@@ -122,7 +122,8 @@ function stakeOf({ paid, cover, deposit }: Position, opened: Opener['opened']): 
 const sealed = (handles: readonly Hex[]) => handles.map((handle) => ({ handle, contract: ADDRESSES.quietCover }));
 
 function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot }) {
-  const { positions, error, isFetching, refetch } = usePositions(account);
+  const query = usePositions(account);
+  const { positions, isFetching, refetch } = query;
   const now = useChainNow(snapshot.offset);
   const opener = useOpen();
   const { opened, opening, open } = opener;
@@ -145,7 +146,7 @@ function OfAccount({ account, snapshot }: { account: Address; snapshot: Snapshot
   });
 
   if (!positions) {
-    return error ? (
+    return isFailing(query) ? (
       <Notice
         title="Your positions could not be read"
         action={
