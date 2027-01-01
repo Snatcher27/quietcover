@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { decodeFunctionData, encodeFunctionData, keccak256, parseAbi, toHex, type Address, type Hex } from 'viem';
 
 import { artifact } from '../scripts/chain.ts';
-import { deploy } from '../scripts/deploy.ts';
+import { deploy, deployDemoHelper, deployDemoPairs, requireDeployment } from '../scripts/deploy.ts';
 import { keepOnce, PHASE, readRound } from '../scripts/keeper.ts';
 import { loadParticipants } from '../scripts/rehearsal.ts';
 import { joinOpenRound, maintain, visitorAmounts, visitorRound, type VisitorOptions } from '../scripts/visitor.ts';
@@ -33,10 +33,15 @@ void describe('visitor rounds', async function () {
   const price = 10n ** 10n;
   const steady = { ...publicClient, getGasPrice: () => Promise.resolve(price) };
 
-  /** A deployment, and everything `visitorRound` needs. */
-  async function prepared() {
+  /** A deployment with so many demo prices, and everything `visitorRound` needs. */
+  async function prepared(prices = 1) {
     const made = await localChain();
-    const deployment = await deploy(made.context('deploy.json'), made.options);
+    let deployment = await deploy(made.context('deploy.json'), made.options);
+    if (prices > 1) {
+      await deployDemoHelper(made.context('deploy.json'), made.options.path);
+      await deployDemoPairs(made.context('deploy.json'), made.options.path, prices);
+      deployment = requireDeployment(made.options.path);
+    }
     const keysFile = join(made.folder, 'keys.json');
     const options = (change: Partial<VisitorOptions> = {}): VisitorOptions => ({
       ...made.context('visitor.json'),
@@ -400,6 +405,66 @@ void describe('visitor rounds', async function () {
     await increaseTime(600);
     await maintain({ ...made.options(), wanted: 1 });
     assert.equal((await readRound(made.keeper(), 3n)).participants, 6);
+  });
+
+  /** The demo prices of a deployment, and the number of the one that each of these rounds is on, from 0. */
+  const pricesOf = ({ deployment }: Awaited<ReturnType<typeof prepared>>) => [
+    deployment.publicDemoFeed ?? '0x',
+    ...(deployment.demoPairs ?? []).map(({ feed }) => feed),
+  ];
+  const priceOf = (made: Awaited<ReturnType<typeof prepared>>, ids: bigint[]) =>
+    Promise.all(
+      ids.map(async (id) => pricesOf(made).indexOf((await readRound(made.keeper(), id)).sources[0])),
+    );
+  const dropPrice = async (made: Awaited<ReturnType<typeof prepared>>, number: number) =>
+    (await viem.getContractAt('PublicDemoFeed', pricesOf(made)[number])).write.drop({ account: visitor });
+
+  void it('gives each open round a demo price of its own, as far as there are prices', async () => {
+    const made = await prepared(3);
+    const run = (wanted: number) => maintain({ ...made.options(), wanted });
+    // The deployment's own demo round can still be joined, so its price comes last.
+    await run(3);
+    assert.deepEqual(await priceOf(made, [1n, 2n, 3n, 4n]), [0, 1, 2, 0]);
+
+    // The last place of round 3 is taken: nobody can join on its price any more, so the next round gets it.
+    await visit(made, 3n, 100n * UNIT);
+    await run(3);
+    assert.deepEqual(await priceOf(made, [5n]), [2]);
+    // A round on any of the prices is a visitor's own for a while, and counts towards the day's limit.
+    assert.equal((await readRound(made.keeper(), 3n)).phase, PHASE.joining);
+    assert.equal(await made.cover.read.roundCount(), 6n);
+    await assert.rejects(
+      maintain({ ...made.options({ daily: 4 }), wanted: 4 }),
+      /4 visitor rounds in the last 24 hours/,
+    );
+  });
+
+  void it('among prices with as few open rounds, takes one that is up and that nobody is using', async () => {
+    const made = await prepared(3);
+    // The deployment's own demo round has closed, and every price has no open round.
+    await increaseTime(600);
+    await dropPrice(made, 0);
+    const run = () => maintain({ ...made.options(), wanted: 1 });
+    await run();
+    assert.deepEqual(await priceOf(made, [2n]), [1]);
+    await visit(made, 2n, 100n * UNIT);
+    // The first is still low, and a visitor is about to lower the second.
+    await run();
+    assert.deepEqual(await priceOf(made, [3n]), [2]);
+  });
+
+  void it('waits for a price that is low, and puts no second open round on another', async () => {
+    const made = await prepared(2);
+    await increaseTime(600);
+    await visitorRound(made.options());
+    // That one went to the price without a round that still runs.
+    await dropPrice(made, 0);
+    await maintain({ ...made.options(), wanted: 2 });
+    assert.match(made.lines.join('\n'), /nobody can join.*ends at.*no new visitor round/);
+    assert.equal(await made.cover.read.roundCount(), 3n);
+    await increaseTime(600);
+    await maintain({ ...made.options(), wanted: 2 });
+    assert.deepEqual(await priceOf(made, [2n, 3n]), [1, 0]);
   });
 
   void it('stops before joining if a drop starts while the round is being filled, and finishes later', async () => {

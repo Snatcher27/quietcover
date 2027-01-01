@@ -1,6 +1,7 @@
 // Deploys the contracts and creates rounds, recording them in the deployment file.
 // Run: node scripts/deploy.ts                      deploy what is new, and one live round
 //      node scripts/deploy.ts demo-helper          deploy the helper of demo rounds, and nothing else
+//      node scripts/deploy.ts demo-pairs           deploy further demo prices with a helper each, up to six in all
 //      node scripts/deploy.ts demo-round           another short demo round
 //      node scripts/deploy.ts chainlink-round <joining days> <term days>
 //                                                  another round on the Chainlink price only
@@ -10,6 +11,7 @@ import {
   type ContractFunctionArgs,
   encodeDeployData,
   encodeFunctionData,
+  formatEther,
   getAddress,
   parseAbi,
   parseEventLogs,
@@ -41,6 +43,8 @@ export interface Deployment {
   publicDemoFeed?: Address;
   /** Joins steps of a demo round. Absent until `demo-helper` deploys it. */
   demoHelper?: Address;
+  /** Further demo prices, so that not all demo rounds share the first one. Absent until `demo-pairs` deploys them. */
+  demoPairs?: DemoPair[];
   token: Address;
   underlying: Address;
   demoRounds: number[];
@@ -50,6 +54,19 @@ export interface Deployment {
   /** The QuietCover replaced, with its rounds. Nothing reads it: a record only. */
   previous?: Previous;
 }
+
+/** A demo price that anyone can lower, and the helper of the rounds on it. */
+export interface DemoPair {
+  feed: Address;
+  helper: Address;
+}
+
+/** How many demo prices there are in all, the first included: one for each round that scripts/runner.ts keeps open. */
+const DEMO_PAIRS = 6;
+
+/** Every demo price that anyone can lower, the first one first, as the contract returns addresses. */
+export const demoFeeds = ({ publicDemoFeed, demoPairs = [] }: Partial<Deployment>): Address[] =>
+  publicDemoFeed ? [publicDemoFeed, ...demoPairs.map(({ feed }) => feed)].map((feed) => getAddress(feed)) : [];
 
 /** A replaced QuietCover and whichever of its rounds were recorded. */
 export interface Previous {
@@ -138,7 +155,7 @@ type Identity = { getter: 'token' | 'feed' | 'quietCover'; value: Address } | { 
 /** Stops if the deployment file points at a contract other than the one it should. */
 async function checkRecorded(
   { sender, publicClient }: Context,
-  key: ContractKey,
+  key: string,
   address: Address,
   { getter, value }: Identity,
 ): Promise<void> {
@@ -154,6 +171,15 @@ async function checkRecorded(
   // An address may be written in either case.
   const same = type === 'address' ? getAddress(found) === getAddress(value) : found === value;
   if (!same) throw wrong(`${getter}() is ${found}, not ${value}`);
+}
+
+/** Deploys a contract under the step called `name`, or finds the one that this step has deployed already. */
+async function deployStep({ sender, account, publicClient }: Context, name: string, data: Hex): Promise<Address> {
+  const { contractAddress } = await sender.send(name, account, { data });
+  const code =
+    contractAddress && (await sender.read((at) => publicClient.getCode({ address: contractAddress, ...at })));
+  if (!contractAddress || !code) throw new Error(`${name} left no contract`);
+  return getAddress(contractAddress);
 }
 
 /** Whether `code` answers the current `createRound`, which an older version's terms do not fit. */
@@ -175,7 +201,7 @@ async function ensureContract(
   holds: readonly Identity[] = [],
   current: (code: Hex) => boolean = () => true,
 ): Promise<{ address: Address; deployed: boolean; replaced?: Address }> {
-  const { sender, account, publicClient } = context;
+  const { sender, publicClient } = context;
   const codeAt = (address: Address) => sender.read((at) => publicClient.getCode({ address, ...at }));
   const recorded = file[key];
   const code = recorded && (await codeAt(recorded));
@@ -190,9 +216,7 @@ async function ensureContract(
   const name = replaced ? `deploy ${key} replacing ${replaced}` : `deploy ${key}`;
   // A step confirmed earlier counts only if its contract is on this chain.
   if (recorded && !replaced) sender.forget(name);
-  const { contractAddress } = await sender.send(name, account, { data });
-  if (!contractAddress || !(await codeAt(contractAddress))) throw new Error(`${name} left no contract`);
-  return { address: getAddress(contractAddress), deployed: true, replaced };
+  return { address: await deployStep(context, name, data), deployed: true, replaced };
 }
 
 /** Sets the demo price, unless it already is `price8` and fresh. */
@@ -321,8 +345,9 @@ export async function deploy(context: Context, options: DeployOptions): Promise<
     // Rounds recorded for an earlier contract do not exist in this one.
     delete file.liveRound;
     delete file.chainlinkRounds;
-    // Nor does a helper made for the earlier contract serve this one: `demo-helper` deploys another.
+    // Nor do the helpers made for the earlier contract serve this one: `demo-helper` and `demo-pairs` deploy others.
     delete file.demoHelper;
+    delete file.demoPairs;
     context.sender.forget('deploy demoHelper');
     // In one write: the old rounds are never recorded as the new contract's, nor lost.
     await save({
@@ -365,6 +390,60 @@ export async function deployDemoHelper(context: Context, path: string): Promise<
   );
   if (deployed) await writeCommittedJson(path, { ...file, demoHelper: address });
   return address;
+}
+
+/**
+ * Adds demo prices with a helper each to a deployment, until there are `count` with the first one. Each pair is recorded
+ * as soon as it is there. What a stopped run has deployed of the next one is found again by the name of its step.
+ */
+export async function deployDemoPairs(context: Context, path: string, count = DEMO_PAIRS): Promise<DemoPair[]> {
+  const { sender, log } = context;
+  await sender.recover();
+  const file = requireDeployment(path);
+  const { quietCover, publicDemoFeed, demoHelper, token } = file;
+  if (!publicDemoFeed || !demoHelper) {
+    throw new Error(`${path} has no first demo price with its helper: run node scripts/deploy.ts demo-helper first`);
+  }
+  const [price, join] = [artifact('PublicDemoFeed'), artifact('DemoHelper')];
+  const check = async (number: number, { feed, helper }: DemoPair) => {
+    await checkRecorded(context, `feed of demo pair ${String(number)}`, feed, {
+      getter: 'label',
+      value: PUBLIC_FEED_LABEL,
+    });
+    for (const identity of [
+      { getter: 'quietCover', value: quietCover },
+      { getter: 'feed', value: feed },
+      { getter: 'token', value: token },
+    ] as const) {
+      await checkRecorded(context, `helper of demo pair ${String(number)}`, helper, identity);
+    }
+  };
+  const pairs = [...(file.demoPairs ?? [])];
+  for (const [i, pair] of [{ feed: publicDemoFeed, helper: demoHelper }, ...pairs].entries()) await check(i + 1, pair);
+  const isTwice = () => new Set(demoFeeds({ publicDemoFeed, demoPairs: pairs })).size <= pairs.length;
+  if (isTwice()) throw new Error(`${path} names a demo price twice`);
+
+  for (let number = pairs.length + 2; number <= count; number++) {
+    const step = (what: string) => `deploy demo pair ${String(number)} ${what} of ${quietCover}`;
+    const feed = await deployStep(
+      context,
+      step('feed'),
+      encodeDeployData({ abi: price.abi, bytecode: price.bytecode }),
+    );
+    const data = encodeDeployData({ abi: join.abi, bytecode: join.bytecode, args: [quietCover, feed, token] });
+    const pair = { feed, helper: await deployStep(context, step('helper'), data) };
+    await check(number, pair);
+    pairs.push(pair);
+    if (isTwice()) throw new Error(`${step('feed')} is in ${path} under another number already`);
+    await writeCommittedJson(path, { ...file, demoPairs: pairs });
+    log(`demo pair ${String(number)}: feed ${feed}, helper ${pair.helper}`);
+  }
+  const cost = sender
+    .entries()
+    .filter(({ name }) => name.startsWith('deploy demo pair '))
+    .reduce((sum, { costWei = '0' }) => sum + BigInt(costWei), 0n);
+  log(`${String(pairs.length)} further demo pairs, ${formatEther(cost)} BNB by this journal`);
+  return pairs;
 }
 
 /** The most days of joining, or of cover, that a further round may have. Money is locked that long. */
@@ -454,6 +533,8 @@ if (import.meta.main) {
       context.log(`demo round ${String(await createDemoRound(context, path))}`);
     } else if (command === 'demo-helper') {
       context.log(`demo helper ${await deployDemoHelper(context, path)}`);
+    } else if (command === 'demo-pairs') {
+      await deployDemoPairs(context, path);
     } else if (command === 'chainlink-round') {
       if (!/^\d+$/.test(value) || !/^\d+$/.test(days)) {
         throw new Error('usage: node scripts/deploy.ts chainlink-round <joining days> <term days>');

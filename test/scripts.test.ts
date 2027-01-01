@@ -12,6 +12,7 @@ import {
   createDemoRound,
   deploy,
   deployDemoHelper,
+  deployDemoPairs,
   readDeployment,
   type Deployment,
 } from '../scripts/deploy.ts';
@@ -303,6 +304,106 @@ void describe('scripts', async function () {
       const helper = await viem.getContractAt('DemoHelper', after);
       assert.equal(await helper.read.quietCover(), readDeployment(options.path).quietCover);
       assert.equal(await helper.read.feed(), feed);
+    });
+
+    /** A deployment that has its first pair, and how to add the others to it. */
+    async function withHelper() {
+      const made = await setup();
+      const { context, options, account } = made;
+      await deploy(context('deploy.json'), options);
+      await deployDemoHelper(context('deploy.json'), options.path);
+      const first = readDeployment(options.path);
+      const before = await transactions(account.address);
+      const sent = async () => (await transactions(account.address)) - before;
+      const add = (journal = 'deploy.json', client = publicClient, count?: number) =>
+        deployDemoPairs(context(journal, undefined, client), options.path, count);
+      return { ...made, first, sent, add };
+    }
+
+    void it('adds the missing demo pairs up to six, once, each helper on its own price, and says the cost', async () => {
+      const { first, options, sent, add, lines } = await withHelper();
+      // Asked for fewer first, so that the others are added to what there is.
+      const [one] = await add('deploy.json', publicClient, 2);
+      const pairs = await add();
+      assert.equal(pairs.length, 5);
+      assert.deepEqual(pairs[0], one);
+      assert.deepEqual(readDeployment(options.path), { ...first, demoPairs: pairs });
+      assert.equal(await check(readFileSync(options.path, 'utf8'), { parser: 'json', printWidth: 120 }), true);
+      assert.equal(new Set([first.publicDemoFeed, ...pairs.map(({ feed }) => feed)]).size, 6);
+      for (const { feed, helper } of pairs) {
+        const contract = await viem.getContractAt('DemoHelper', helper);
+        assert.deepEqual(
+          [await contract.read.quietCover(), await contract.read.feed(), await contract.read.token()],
+          [first.quietCover, feed, getAddress(first.token ?? '0x')],
+        );
+        assert.equal(await (await viem.getContractAt('PublicDemoFeed', feed)).read.droppedUntil(), 0n);
+      }
+      assert.match(lines.at(-1) ?? '', /5 further demo pairs, 0\.\d+ BNB/);
+
+      assert.equal(await sent(), 10);
+      for (const journal of ['deploy.json', 'other.json']) assert.deepEqual(await add(journal), pairs);
+      // Stopped before they were recorded: the same ones are found again.
+      writeFileSync(options.path, JSON.stringify(first));
+      assert.deepEqual(await add(), pairs);
+      assert.equal(await sent(), 10);
+    });
+
+    void it('goes on with a demo pair where a stopped run left it, without deploying anything twice', async () => {
+      const { first, options, sent, add } = await withHelper();
+      /** Loses the connection once `count` transactions are mined, before the last one is seen to have left a contract. */
+      const dyingAfter = (count: number) => ({
+        ...publicClient,
+        getCode: async (args: Parameters<typeof publicClient.getCode>[0]) => {
+          if ((await sent()) >= count) throw new Error('connection lost');
+          return publicClient.getCode(args);
+        },
+      });
+      for (const [count, recorded] of [
+        [1, 0],
+        [2, 0],
+        [3, 1],
+      ]) {
+        await assert.rejects(add('deploy.json', dyingAfter(count)), /connection lost/);
+        assert.equal(await sent(), count);
+        assert.equal(readDeployment(options.path).demoPairs?.length ?? 0, recorded);
+      }
+      const pairs = await add();
+      assert.equal(await sent(), 10);
+      assert.deepEqual(readDeployment(options.path), { ...first, demoPairs: pairs });
+    });
+
+    void it('adds no demo pair to a file without the first one, or with one that is something else', async () => {
+      const { first, options, sent, add } = await withHelper();
+      const { publicDemoFeed: feed = '0x', demoHelper: helper = '0x' } = first;
+      const other = await viem.deployContract('PublicDemoFeed');
+      for (const [change, reason] of [
+        [{ demoHelper: undefined }, /demo-helper first/],
+        [{ publicDemoFeed: undefined }, /demo-helper first/],
+        [{ demoHelper: first.quietCover }, /helper of demo pair 1 .* is not the contract expected/],
+        [{ demoPairs: [{ feed: first.quietCover, helper }] }, /feed of demo pair 2 .* is not the contract expected/],
+        // Made for another price.
+        [{ demoPairs: [{ feed: other.address, helper }] }, /helper of demo pair 2 .* is not the contract expected/],
+        [{ demoPairs: [{ feed, helper }] }, /twice/],
+      ] as const) {
+        writeFileSync(options.path, JSON.stringify({ ...first, ...change }));
+        await assert.rejects(add(), reason);
+      }
+      assert.equal(await sent(), 0);
+    });
+
+    void it('drops the demo pairs with the QuietCover they were made for, and deploys the next ones', async () => {
+      const made = await upgrading();
+      const { context, options } = made;
+      const add = () => deployDemoPairs(context('deploy.json'), options.path, 2);
+      await deployDemoHelper(context('deploy.json'), options.path);
+      const before = await add();
+
+      checkUpgraded(await deploy(context('deploy.json'), { ...options, demo: null }), made);
+      await deployDemoHelper(context('deploy.json'), options.path);
+      const [after] = await add();
+      assert.notEqual(after.helper, before[0].helper);
+      const helper = await viem.getContractAt('DemoHelper', after.helper);
+      assert.equal(await helper.read.quietCover(), readDeployment(options.path).quietCover);
     });
 
     void it('creates no round on a stale price, and keeps what it deployed', async () => {

@@ -29,6 +29,7 @@ import {
 import {
   createRound,
   DEMO,
+  demoFeeds,
   deploymentPath,
   JOIN_PRICE,
   RATE_BPS,
@@ -48,6 +49,8 @@ import {
 } from './keeper.ts';
 import { loadParticipants, testWallets, type Participant } from './rehearsal.ts';
 import { bscTestnetZama, type Zama } from './zama.ts';
+
+type Round = Awaited<ReturnType<typeof readRound>>;
 
 const DAY = 24 * 60 * 60;
 /** How long a visitor has for each step of their full round before maintain takes it, in seconds. */
@@ -132,14 +135,15 @@ export function visitorAmounts(secret: Hex, chainId: number, cover: Address, id:
 
 function setUp(options: VisitorOptions) {
   const { sender, publicClient, account, deployment, log, keysFile, secret } = options;
-  const { quietCover: cover, token, underlying, publicDemoFeed } = deployment;
-  /** As the contract returns addresses, however the file writes it. */
-  const source = publicDemoFeed && getAddress(publicDemoFeed);
-  /** The feed of visitor rounds, which joining any other round does without. */
-  const demoSource = () => {
-    if (!source) throw new Error('The deployment has no public demo feed: run node scripts/deploy.ts first');
-    return source;
+  const { quietCover: cover, token, underlying } = deployment;
+  /** The prices that visitor rounds are on. Joining any other round does without. */
+  const prices = demoFeeds(deployment);
+  const needPrice = () => {
+    if (prices.length === 0) {
+      throw new Error('The deployment has no public demo feed: run node scripts/deploy.ts first');
+    }
   };
+  const isVisitors = ({ sources: [price], closeWhenFull }: Round) => prices.includes(price) && closeWhenFull;
   const join = options.join ?? JOIN;
   const term = options.term ?? TERM;
   const daily = options.daily ?? DAILY;
@@ -224,7 +228,7 @@ function setUp(options: VisitorOptions) {
     let opened = 0;
     for (let id = (await roundCount(context)) - 1n; id >= 0n; id--) {
       const round = await readRound(context, id);
-      if (round.sources[0] !== demoSource() || !round.closeWhenFull) continue;
+      if (!isVisitors(round)) continue;
       if (round.cutoff - join <= now - DAY) break;
       opened++;
     }
@@ -251,16 +255,45 @@ function setUp(options: VisitorOptions) {
     await checkAfford(gas, 'a new round with those unfinished', 'no new visitor round');
   }
 
+  /**
+   * The price for a new round: the one with the fewest rounds that can still be joined, so that a visitor who lowers
+   * one leaves as many open rounds as possible alone. Of several, one that fewer running rounds are on, and that is up.
+   */
+  async function pickPrice(): Promise<Address> {
+    const now = await chainNow(context);
+    const rounds = await unfinishedRounds();
+    const counted = prices.map((price) => {
+      const on = rounds.filter(({ sources }) => sources[0] === price);
+      const open = on.filter(
+        (round) => round.phase === PHASE.joining && now < round.cutoff && round.participants < round.maxParticipants,
+      );
+      return { price, open: open.length, running: on.length };
+    });
+    const fewest = Math.min(...counted.map(({ open }) => open));
+    const best = counted.filter(({ open }) => open === fewest).sort((a, b) => a.running - b.running);
+    let low: unknown;
+    for (const { price } of best) {
+      try {
+        // Not while nobody could join: filling it would have to wait.
+        const priced = { sources: [price], maxAges: [DEMO.maxAge], joinPrice8: JOIN_PRICE };
+        await checkJoinPrice(context, priced, 'a new visitor round');
+        return price;
+      } catch (error) {
+        if (!(error instanceof JoinPriceError)) throw error;
+        low ??= error;
+      }
+    }
+    throw low;
+  }
+
   async function createAndFill(): Promise<number> {
     const n = current();
-    // Not while nobody could join: filling it would have to wait.
-    const priced = { sources: [demoSource()], maxAges: [DEMO.maxAge], joinPrice8: JOIN_PRICE };
-    await checkJoinPrice(context, priced, 'a new visitor round');
+    const price = await pickPrice();
     await checkMayOpen(await chainNow(context));
     // Money and approvals first: joining has a deadline once the round exists.
     await fund(seats());
     const plan = { ...DEMO, join, term, maxParticipants: PLACES };
-    const id = await createRound(context, cover, demoSource(), plan, `create ${idKey(n)}`);
+    const id = await createRound(context, cover, price, plan, `create ${idKey(n)}`);
     sender.note(idKey(n), String(id));
     // An earlier run may have created it and stopped, long enough ago that joining has closed.
     return (await finishPending()) ?? createAndFill();
@@ -291,7 +324,7 @@ function setUp(options: VisitorOptions) {
     for (let id = 0n; id < count; id++) {
       if (finished.has(id)) continue;
       const round = await readRound(context, id);
-      if (round.sources[0] !== source || !round.closeWhenFull) continue;
+      if (!isVisitors(round)) continue;
       if (round.participants < round.maxParticipants) {
         if (round.phase === PHASE.joining && now < round.cutoff) left.add(String(id));
       } else if (round.participants > SEATS) {
@@ -325,8 +358,7 @@ function setUp(options: VisitorOptions) {
     return (await unfinishedRounds()).filter(
       (round) =>
         round.phase === PHASE.joining &&
-        round.sources[0] === source &&
-        round.closeWhenFull &&
+        isVisitors(round) &&
         round.cutoff - now >= TIME_LEFT &&
         round.participants >= SEATS &&
         round.participants < round.maxParticipants,
@@ -400,13 +432,13 @@ function setUp(options: VisitorOptions) {
     log(`${name} now has ${String(after.participants)} of ${String(after.maxParticipants)} places taken`);
   }
 
-  return { context, demoSource, finishPending, createAndFill, leftToVisitors, serveAllBut, openRounds, joinExisting };
+  return { context, needPrice, finishPending, createAndFill, leftToVisitors, serveAllBut, openRounds, joinExisting };
 }
 
 /** Finishes the visitor round left unfinished, or else opens a new one. Returns its id. */
 export async function visitorRound(options: VisitorOptions): Promise<number> {
-  const { demoSource, finishPending, createAndFill } = setUp(options);
-  demoSource();
+  const { needPrice, finishPending, createAndFill } = setUp(options);
+  needPrice();
   return (await finishPending()) ?? createAndFill();
 }
 
@@ -418,11 +450,12 @@ export async function joinOpenRound(options: VisitorOptions & { id: bigint; inve
 /**
  * Does what is due in every round, once a visitor has had their time for it, and opens visitor rounds until `wanted` have a free place and at
  * least a day left to join. A round that cannot be served does not stop the new ones, but is reported
- * at the end. While the demo price is dropped, the new ones wait for a later run.
+ * at the end. A new one is put on a demo price of its own as far as there are enough, and waits for a later run while the
+ * price it would get is dropped.
  */
 export async function maintain(options: VisitorOptions & { wanted: number }): Promise<void> {
-  const { demoSource, finishPending, createAndFill, leftToVisitors, serveAllBut, openRounds } = setUp(options);
-  demoSource();
+  const { needPrice, finishPending, createAndFill, leftToVisitors, serveAllBut, openRounds } = setUp(options);
+  needPrice();
   let failure: unknown;
   await serveAllBut(await leftToVisitors()).catch((error: unknown) => {
     if (error instanceof SpendCapError) throw error;
