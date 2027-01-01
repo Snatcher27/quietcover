@@ -14,7 +14,7 @@ import { visitorRound } from '../lib/drop';
 import { DROPPED_PRICE, priceAt } from '../lib/feed';
 import { formatAmount, formatDuration, formatPrice, timeLeft } from '../lib/format';
 import { GUEST, hasGuest } from '../lib/guest';
-import { useGuestFees, useGuestStatus, type FeeAnswer } from '../lib/guestFees';
+import { isPassing, useGuestFees, useGuestStatus, type FeeAnswer } from '../lib/guestFees';
 import { goesOn, PARTS, partOf, USUAL, type Part, type Press } from '../lib/guestRun';
 import { isFailing } from '../lib/isFailing';
 import type { Position } from '../lib/positions';
@@ -37,7 +37,7 @@ import { WalletButton } from './WalletButton';
 
 const STEPS = DEMO_KINDS.length;
 /** The start has no number yet, so it says how long all of it takes. */
-const START = { label: 'Free demo, about 4 minutes', done: 0, of: STEPS, story: UP };
+const START = { label: 'Free demo, about 3 minutes', done: 0, of: STEPS, story: UP };
 const at = (part: Part, done: number) => ({
   label: `Step ${String(part)} of ${String(PARTS)}`,
   done,
@@ -54,10 +54,21 @@ export interface Guest {
   setAmount: (amount: string) => void;
 }
 
-/** Takes the focus over from a button that is gone, also when another component has taken its place. */
+/**
+ * Takes the focus over from a button that is gone, also when another component has taken its place. What follows a press,
+ * and each screen with another heading, is shown from its top, with the heading and the progress in sight.
+ */
 function useHeading(isFresh: boolean, screen: string) {
   const heading = useRef<HTMLHeadingElement>(null);
   const wasFresh = useRef(isFresh);
+  const title = useRef<string | null>(null);
+  useEffect(() => {
+    const now = heading.current?.textContent;
+    // Another component has the heading.
+    if (now === undefined) return;
+    if (title.current === null ? isFresh : title.current !== now) scrollTo(0, 0);
+    title.current = now;
+  });
   useEffect(() => {
     // A new address of the page has moved it to the main part.
     const isLost = document.activeElement === document.body || document.activeElement?.tagName === 'MAIN';
@@ -260,23 +271,24 @@ function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amou
           {more}
           <Fold title="Good to know">
             <p>
-              This is a real run on BNB testnet, a network for trying things out. It takes about 4 minutes. For a minute
-              and a half of that, the price has to stay low.
+              This is a real run on BNB testnet, a network for trying things out. It takes about 3 minutes. For half of
+              that, the price has to stay low.
             </p>
             <p>
               Your browser makes a guest wallet for you. Its key stays in this browser, and we do not get it. We pay its
               network fees, so we can see its address. It is only for this demo, so do not send anything to it.
             </p>
             <p>
-              What you buy is sealed in your browser before it is sent. Strangers outside the round cannot work it out,
-              though they may guess {formatAmount(1_000_000_000n)}, as most guests leave it at that.
+              What you buy is sealed in your browser before it is sent. In a real round the other wallets would belong
+              to strangers. Strangers outside the round cannot work out what you bought, though they may guess{' '}
+              {formatAmount(1_000_000_000n)}, as most guests leave it at that.
             </p>
           </Fold>
         </>
       }
     >
       <p className="guide__lead">
-        Protect a digital dollar against losing its value. Then let the price fall, and collect the payout.
+        A digital dollar should always be worth $1. Buy protection, let the price fall, and collect the payout.
       </p>
       {price && (
         <div className="guide__choice">
@@ -304,10 +316,7 @@ function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amou
           </details>
         </div>
       )}
-      <p>
-        In this demo the six other wallets are ours, so we can work out that you bought, and nearly how much. In a real
-        round they would be strangers.
-      </p>
+      <p>The six other wallets in this demo are ours, so we can work out that you bought, and nearly how much.</p>
     </Guide>
   );
 }
@@ -408,8 +417,8 @@ function Working({ line, isCounted = false, children }: WorkingProps) {
   );
 }
 
-/** Said while there is a guest wallet that a reload would lose. */
-function NotKept() {
+/** Whether the guest wallet, if there is one, is still there after a reload. */
+function useKept() {
   const [isKept, setKept] = useState(true);
   useEffect(() => {
     void import('../lib/guestSigner').then(
@@ -420,7 +429,12 @@ function NotKept() {
       () => undefined,
     );
   }, []);
-  return isKept ? null : (
+  return isKept;
+}
+
+/** Said while there is a guest wallet that a reload would lose. */
+function NotKept() {
+  return useKept() ? null : (
     <p className="fine">
       This browser does not let the page remember anything. Your guest wallet is gone when you close or reload the page.
     </p>
@@ -507,6 +521,17 @@ function Stopped({ heading, again, busy, details, title, children, where = START
 
 /** One call of a step never came back. Only loading the page again is sure to end it. */
 function TooLong({ where, ...rest }: Pick<StoppedProps, 'heading'> & { where: ReturnType<typeof at>; story: Story }) {
+  const isKept = useKept();
+  const reload = (
+    <Button
+      quiet={!isKept}
+      onClick={() => {
+        location.reload();
+      }}
+    >
+      {isKept ? 'Load the page again' : 'Begin again'}
+    </Button>
+  );
   return (
     <Guide
       {...where}
@@ -514,21 +539,17 @@ function TooLong({ where, ...rest }: Pick<StoppedProps, 'heading'> & { where: Re
       title="This takes far too long"
       act={
         <Acts>
-          <Button
-            onClick={() => {
-              location.reload();
-            }}
-          >
-            Load the page again
-          </Button>
-          <Tour quiet />
+          {isKept && reload}
+          <Tour quiet={isKept} />
+          {!isKept && reload}
         </Acts>
       }
       status={<p className="hidden">You can press the button now.</p>}
-      more={<NotKept />}
     >
       <p className="guide__lead" role="alert">
-        Something did not answer. What is done already stays done, and it goes on from there.
+        {isKept
+          ? 'Something did not answer. What is done already stays done, and it goes on from there.'
+          : 'Something did not answer. You can keep waiting. If you begin again you lose this guest wallet, as this browser does not let the page remember it.'}
       </p>
     </Guide>
   );
@@ -598,6 +619,8 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
     (subject?.round ?? round.id) === round.id;
   if (isOwnRefusal && refusal?.ended !== ended) setRefusal({ ended, what });
   const isRefused = isOwnRefusal && refusal?.what === what && ended !== accepted;
+  // Nobody can buy right now, so that is why the purchase was refused. It goes on once they can.
+  if (isRefused && pause) setAccepted(ended);
   const isDue =
     isOn &&
     !busy &&
@@ -950,6 +973,14 @@ function wordsFor(number: number, round: Round, now: number, wait?: string): Wor
       button: '',
     };
   }
+  if (wait === 'rest' && isLow(round, now)) {
+    return {
+      title: 'The price is low, but not for long enough',
+      doing: 'The price is low, but not for long enough',
+      text: 'It goes back up before your protection could pay. After that it can fall again.',
+      button: '',
+    };
+  }
   if (wait === 'rest') {
     return {
       title: 'The price is going back up',
@@ -982,7 +1013,7 @@ function wordsFor(number: number, round: Round, now: number, wait?: string): Wor
     doing: hasLapsed(round, now) ? 'Starting the time again' : isAlready ? 'The price is low' : 'The price is falling',
     text: isAlready
       ? `Someone else has let it fall. Your protection pays once it has stayed low for ${low} from your press on.`
-      : `Your protection is bought. It pays when the price stays at ${line} or lower for ${low}.`,
+      : `Your protection is bought. It pays when the digital dollar stays at ${line} or lower for ${low}.`,
     button: isAlready ? 'Start the time' : 'Let the price fall',
   };
 }
@@ -1052,7 +1083,15 @@ function Result({ round, position, next, now, ...guest }: ResultProps) {
   const { opening, problem } = opener;
   const { status } = useConnection();
   const { startOver, problem: startProblem } = useStartOver(guest);
-  const later = whenAgain(next, now);
+  const fees = useGuestStatus();
+  const limit = fees && !isPassing(fees) ? whyOf(fees) : null;
+  const later = limit ? (
+    <>
+      <strong>{WHY[limit].title}.</strong> {WHY[limit].text}
+    </>
+  ) : (
+    whenAgain(next, now)
+  );
   const isTooLong = useTooLong('open', opening !== null);
   const isOn = goesOn(press, STEPS, round.id);
   const isDue = isOn && !result && opening === null && status === 'connected';
@@ -1124,7 +1163,10 @@ function Result({ round, position, next, now, ...guest }: ResultProps) {
             See what everyone else sees
           </Link>
           {later ? (
-            <Tour quiet />
+            <>
+              <Tour quiet />
+              {limit && <OwnWallet />}
+            </>
           ) : (
             <Button quiet onClick={() => void startOver()}>
               Do it again

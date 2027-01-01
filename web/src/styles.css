@@ -936,6 +936,8 @@ main:has(.guide) + .footer {
 .guide {
   position: relative;
   isolation: isolate;
+  /* On a phone the picture is below the text. Held on to while the text grows, it would push the heading out of sight. */
+  overflow-anchor: none;
   display: grid;
   grid-template-columns: minmax(0, 460px);
   align-content: center;

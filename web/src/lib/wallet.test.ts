@@ -14,6 +14,9 @@ test('walletProblem names the cause in plain words', () => {
     'This wallet does not have enough tBNB for the network fee.',
   );
   expect(walletProblem(new HttpRequestError({ url: 'https://node.example' }))).toBe('BNB testnet did not answer.');
+  expect(
+    walletProblem(new Error('x', { cause: new Error('The guest wallet does not sign this: too high a gas price') })),
+  ).toBe('The network’s fees are higher than a guest wallet pays. Wait until they are lower.');
 });
 
 test('a refusal is told apart from an error', () => {
