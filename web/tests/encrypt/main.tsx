@@ -11,7 +11,8 @@ import { injected, useConnect, useConnection } from 'wagmi';
 
 import { ZamaRoot } from '../../src/components/ZamaRoot';
 import { Providers } from '../../src/components/Providers';
-import { ADDRESSES, CHAIN, wagmiConfig } from '../../src/lib/config';
+import { ADDRESSES, CHAIN } from '../../src/lib/config';
+import { wagmiConfig } from '../../src/lib/wagmi';
 import { readAtOrAfter } from '../../src/lib/contract';
 import { tokenAbi } from '../../src/lib/tokenAbi';
 

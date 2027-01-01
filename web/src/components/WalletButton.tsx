@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useConnect, useConnection, useConnectors, useDisconnect } from 'wagmi';
 
 import { explorerUrl } from '../lib/config';
+import { GUEST } from '../lib/guest';
 import { useCopy } from '../lib/useCopy';
 import { shortAddress, walletProblem } from '../lib/wallet';
 import { Button } from './ui';
@@ -10,20 +11,24 @@ import { Button } from './ui';
 /** Wallets that announced themselves, or else whichever one put itself on the page. */
 function useWallets() {
   const connectors = useConnectors();
-  const announced = connectors.filter(({ id }) => id !== 'injected');
+  const announced = connectors.filter(({ id }) => id !== 'injected' && id !== GUEST);
   if (announced.length > 0) return announced;
-  return 'ethereum' in window ? connectors.map((connector) => ({ ...connector, name: 'Browser wallet' })) : [];
+  return 'ethereum' in window
+    ? connectors.filter(({ id }) => id !== GUEST).map((connector) => ({ ...connector, name: 'Browser wallet' }))
+    : [];
 }
 
-/** `quiet`: something else on the page matters more. */
-export function WalletButton({ quiet = false }: { quiet?: boolean }) {
+/** `quiet`: something else on the page matters more. `label`: to connect a wallet of one's own, also for a guest. */
+export function WalletButton({ quiet = false, label }: { quiet?: boolean; label?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   // There can be two of these on a page.
   const title = useId();
   const wallets = useWallets();
   const connectors = useConnectors();
-  const { address, isConnected, isReconnecting } = useConnection();
-  const account = isConnected ? address : undefined;
+  const { address, connector, isConnected, isReconnecting } = useConnection();
+  const isGuest = isConnected && connector?.id === GUEST;
+  const account = isConnected && !(isGuest && label) ? address : undefined;
+  const name = isGuest ? 'Your guest wallet' : 'Your wallet';
   const { mutate: connect, isPending, error, reset } = useConnect();
   const { mutate: disconnect } = useDisconnect();
   const { copied, copy } = useCopy();
@@ -35,20 +40,32 @@ export function WalletButton({ quiet = false }: { quiet?: boolean }) {
         quiet={quiet || account !== undefined}
         disabled={isReconnecting}
         aria-haspopup="dialog"
-        aria-label={account ? `Your wallet, ${shortAddress(account)}` : undefined}
+        aria-label={account ? `${name}, ${shortAddress(account)}` : undefined}
         onClick={() => {
           reset();
           dialog.current?.showModal();
         }}
       >
-        {account ? shortAddress(account) : isReconnecting ? 'Reconnecting' : 'Connect wallet'}
+        {account
+          ? isGuest
+            ? 'Guest wallet'
+            : shortAddress(account)
+          : isReconnecting
+            ? 'Reconnecting'
+            : (label ?? 'Connect wallet')}
       </Button>
 
       <dialog ref={dialog} className="dialog" aria-labelledby={title}>
         {account ? (
           <>
-            <h2 id={title}>Your wallet</h2>
+            <h2 id={title}>{name}</h2>
             <p className="address">{account}</p>
+            {isGuest && (
+              <p>
+                This browser made it for the demo. Do not send anything to it. If you leave it, you can come back to it
+                here.
+              </p>
+            )}
             <p>
               <a href={explorerUrl(account)}>See it on BscScan</a>
             </p>
@@ -58,7 +75,7 @@ export function WalletButton({ quiet = false }: { quiet?: boolean }) {
                 close();
               }}
             >
-              Disconnect
+              {isGuest ? 'Leave the guest wallet' : 'Disconnect'}
             </Button>
           </>
         ) : wallets.length > 0 ? (
@@ -71,8 +88,13 @@ export function WalletButton({ quiet = false }: { quiet?: boolean }) {
                   <Button
                     busy={isPending}
                     onClick={() => {
-                      const connector = connectors.find((one) => one.uid === uid);
-                      if (connector) connect({ connector }, { onSuccess: close });
+                      const own = connectors.find((one) => one.uid === uid);
+                      const onSuccess = () => {
+                        close();
+                        // Otherwise the guest would be back when this one is disconnected.
+                        if (isGuest) disconnect({ connector });
+                      };
+                      if (own) connect({ connector: own }, { onSuccess });
                     }}
                   >
                     {icon && <img src={icon} alt="" width="24" height="24" />}

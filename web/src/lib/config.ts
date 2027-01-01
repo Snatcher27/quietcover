@@ -1,7 +1,6 @@
-import { createPublicClient, getAddress, type Address, type PublicClient } from 'viem';
-import { createConfig, fallback, http, injected } from 'wagmi';
+import { createPublicClient, getAddress, http, type Address, type PublicClient } from 'viem';
 
-import { CHAIN, DEPLOYMENT, LOGS_RPC_URL, RPC_URLS } from './network';
+import { CHAIN, DEPLOYMENT, LOGS_RPC_URL } from './network';
 
 export { CHAIN, GAS, GAS_PRICE, OWN_EXAMPLE, OWN_WALLETS, RPC_URLS } from './network';
 
@@ -28,20 +27,6 @@ export const FAUCET_URL = 'https://www.bnbchain.org/en/testnet-faucet';
 export const explorerUrl = (address: Address) => `https://testnet.bscscan.com/address/${address}`;
 export const transactionUrl = (hash: string) => `https://testnet.bscscan.com/tx/${hash}`;
 export const sourceUrl = (address: Address) => `https://sourcify.dev/server/repo-ui/97/${address}`;
-
-export const wagmiConfig = createConfig({
-  chains: [CHAIN],
-  // Wallets that announce themselves (EIP-6963) are found on their own. This is for older ones.
-  connectors: [injected()],
-  // Each node gets one try. The first load takes three reads in a row, so a first node that hangs must be given up
-  // on soon. The last one has more time, for a slow connection.
-  transports: {
-    [CHAIN.id]: fallback(
-      RPC_URLS.map((url, i) => http(url, { timeout: i < RPC_URLS.length - 1 ? 2_500 : 6_000, retryCount: 0 })),
-      { retryCount: 0 },
-    ),
-  },
-});
 
 /** For past events only. */
 export const logsClient: PublicClient = createPublicClient({

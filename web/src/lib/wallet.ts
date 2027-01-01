@@ -17,9 +17,12 @@ export const isRefusal = (error: unknown) =>
 
 const TOO_LITTLE = /insufficient funds|exceeds the balance/i;
 
-/** Whether nothing can have been sent. A wallet may also fail after it has sent a transaction. */
+/** Whether nothing can have been sent. A wallet may also fail after it has sent a transaction. The guest wallet knows. */
 export const isSurelyUnsent = (error: unknown) =>
-  isRefusal(error) || [...causes(error)].some(({ code, message }) => code in PROBLEMS || TOO_LITTLE.test(message));
+  isRefusal(error) ||
+  [...causes(error)].some(
+    ({ code, name, message }) => code in PROBLEMS || name === 'NotSent' || TOO_LITTLE.test(message),
+  );
 
 const NO_ANSWER = /^(HttpRequestError|TimeoutError|RpcRateLimitError)$/;
 

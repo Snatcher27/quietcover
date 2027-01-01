@@ -3,7 +3,7 @@
 import { createConfig } from '@zama-fhe/react-sdk/wagmi';
 import { MemoryStorage } from '@zama-fhe/sdk';
 
-import { wagmiConfig } from './config';
+import { wagmiConfig } from './wagmi';
 import { FHE_CHAIN, relayer } from './zamaNetwork';
 
 export const zamaConfig = createConfig({
