@@ -29,3 +29,7 @@ yarn.lock
 # local
 .superpowers/
 .env*
+
+# Wrangler, which runs the site's Worker
+.wrangler
+.dev.vars*

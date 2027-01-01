@@ -1,5 +1,5 @@
 // Keeps the rounds going from GitHub Actions (.github/workflows/rounds.yml), with wallets of its own
-// that are all derived from one secret, RUNNER_SEED. It does what `visitor.ts maintain 3` does.
+// that are all derived from one secret, RUNNER_SEED. It does what `visitor.ts maintain 6` does.
 // Run: node scripts/runner.ts addresses                the runner's seven addresses, and nothing else
 //      node scripts/runner.ts run                      one pass, once it owns the contract and has money
 //      node scripts/runner.ts hand-over <address> <tBNB> <code>
@@ -46,7 +46,7 @@ const MIN_SEED = 40;
 const MIN_DIFFERENT = 16;
 /** The six wallets that take part, and one more that the keys file has room for. */
 const WALLETS = 7;
-const ROUNDS_OPEN = 3;
+const ROUNDS_OPEN = 6;
 
 export interface RunnerKeys {
   owner: Hex;

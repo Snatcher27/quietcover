@@ -19,7 +19,7 @@
     "test:browser": "npm run build && playwright test --trace off",
     "test:join": "vite build --mode join && playwright test -c playwright.join.config.ts --trace off",
     "test:live": "npm run build && npm run build:check && playwright test -c playwright.live.config.ts --trace off",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p worker"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "6.0.1",
@@ -34,6 +34,7 @@
     "wagmi": "3.7.12"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.63.0",
     "@types/node": "22.20.5",
@@ -46,6 +47,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",
     "vite": "8.4.6",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wrangler": "4.177.0"
   }
 }

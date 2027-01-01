@@ -27,5 +27,5 @@ export default defineConfig(({ mode }) => ({
     mode === 'check'
       ? { outDir: 'build/check', rolldownOptions: { input: page('./tests/encrypt/index.html') } }
       : { outDir: mode === 'join' ? 'build/join' : 'dist' },
-  test: { include: ['src/**/*.test.ts'] },
+  test: { include: ['src/**/*.test.ts', 'worker/**/*.test.ts'] },
 }));

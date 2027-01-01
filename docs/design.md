@@ -204,7 +204,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - In a round that may close when full, cover can last longer than the time from cutoff to expiry, by up to the whole
   joining time, and investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of
   them can fill such a round for the network fees and start its cover early. When one place is free, as in a visitor
-  round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 3 such rounds
+  round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 6 such rounds
   open and replace a full one when our script next runs, but it opens at most 8 a day, and none once its spending cap or
   the wallet runs short. A few unpaid joins can therefore leave up to a day without a free place: after 8 rounds in 24
   hours the script opens nothing until the oldest of them is a day old. If fewer than 3 on either side have paid,
@@ -219,6 +219,9 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - `PublicDemoFeed`: the demo price anyone can lower for a short time (see Price sources).
 - `DemoHelper`: joins several steps of a demo round in one transaction (see Price sources).
 - Local test token for tests only.
+
+**Guest endpoint** (`web/worker`, a Cloudflare Worker with one Durable Object): pays a guest wallet's network fees. See
+[the guest mode design](superpowers/specs/2027-01-01-guest-mode-design.md#paying-its-fees).
 
 **Website** (React, Vite, `@zama-fhe/react-sdk` 3.10)
 - *Rounds*: open rounds, terms, status, real or demo price badge.
@@ -264,7 +267,7 @@ finish), then `collect`. Joining, closing and collecting go to `QuietCover` dire
 settles, with 7.74M computation units in total and 3.64M in sequence. `node scripts/deploy.ts demo-helper` adds the
 contract to a deployment.
 
-`node scripts/visitor.ts maintain 3`, run from time to time, keeps 3 such rounds with a free place and at least a day
+`node scripts/visitor.ts maintain 6`, run from time to time, keeps 6 such rounds with a free place and at least a day
 left to join, so each serves for 4 days or until somebody takes its place. It also serves every other round: it closes,
 finishes and settles, and reads a price only while it is low, or once to clear a running timer when the price is back
 up, as no other reading changes anything. A full round with a stranger in it is theirs first: the script takes a step
@@ -272,7 +275,7 @@ there only once it has seen that step waiting for 10 minutes. While the demo pri
 tries again the next time. It opens at most 8 a day.
 
 Opening and filling a visitor round cost 0.00093 tBNB on BNB testnet (three rounds, 0.0028 tBNB at 0.1 gwei), and
-closing, finishing and settling one is about 0.0005 tBNB more. With no visitor that is 24 rounds, about 0.035 tBNB, in
+closing, finishing and settling one is about 0.0005 tBNB more. With no visitor that is 48 rounds, about 0.07 tBNB, in
 30 days. With 5 visitors a day it is about 150 rounds, 0.14 to 0.22 tBNB, depending on who closes and settles them.
 
 Each pre-joined buyer asks 100 to 4,600 and each investor gives 8,000 to 10,000, so a lone visitor is covered in

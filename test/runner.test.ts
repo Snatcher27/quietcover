@@ -140,12 +140,12 @@ void describe('the runner on GitHub Actions', async function () {
     ];
   }
 
-  /** A deployment with three rounds filled by the deployer's wallets, and a runner with nothing. */
+  /** A deployment with six rounds filled by the deployer's wallets, and a runner with nothing. */
   async function prepared() {
     const made = await localChain();
     const deployment = await deploy(made.context('deploy.json'), made.options);
     const theirs = { ...made.context('theirs.json'), zama, deployment, secret: SECRET };
-    await maintain({ ...theirs, keysFile: join(made.folder, 'theirs-keys.json'), wanted: 3 });
+    await maintain({ ...theirs, keysFile: join(made.folder, 'theirs-keys.json'), wanted: 6 });
 
     const keys = runnerKeys(SEED);
     const account = privateKeyToAccount(keys.owner);
@@ -206,7 +206,7 @@ void describe('the runner on GitHub Actions', async function () {
     await runRounds(made.options());
     assert.match(made.lines.at(-1) ?? '', /no money.*nothing to do/);
     assert.equal(await transactions(made.account.address), sent);
-    assert.equal(await made.count(), 5n);
+    assert.equal(await made.count(), 8n);
   });
 
   void it('takes over without a journal: counts the rounds there are, serves them and opens more', async () => {
@@ -216,15 +216,15 @@ void describe('the runner on GitHub Actions', async function () {
     assert.equal((statSync(made.keysFile).mode & 0o777).toString(8), '600');
 
     const sent = await transactions(made.account.address);
-    // Rounds 2, 3 and 4, filled by other wallets, each have a free place.
+    // Rounds 2 to 7, filled by other wallets, each have a free place.
     await runRounds(made.options());
     assert.equal(await transactions(made.account.address), sent);
 
     await made.visit(2n);
     await runRounds(made.options());
-    assert.equal(await made.count(), 6n);
+    assert.equal(await made.count(), 9n);
     assert.equal(await made.phase(2n), PHASE.joining);
-    const [, , participants] = await made.cover.read.getRound([5n]);
+    const [, , participants] = await made.cover.read.getRound([8n]);
     assert.equal(participants, 6);
     await increaseTime(600);
     await runRounds(made.options());
@@ -238,7 +238,7 @@ void describe('the runner on GitHub Actions', async function () {
     const logged = made.lines.join('\n').toLowerCase();
     for (const value of secrets) assert.ok(!`${journal}${logged}`.includes(value.toLowerCase()));
     const rest = JSON.stringify(JSON.parse(journal), (key, value: unknown) => (key === 'raw' ? undefined : value));
-    const drawn = [2n, 3n, 4n, 5n].flatMap((id) => visitorAmounts(SECRET, CHAIN, made.cover.address, id));
+    const drawn = [2n, 3n, 4n, 5n, 6n, 7n, 8n].flatMap((id) => visitorAmounts(SECRET, CHAIN, made.cover.address, id));
     for (const value of [...drawn.map(String), ...drawn.map((amount) => amount.toString(16))]) {
       assert.ok(!rest.includes(value) && !logged.includes(value));
     }
@@ -251,12 +251,12 @@ void describe('the runner on GitHub Actions', async function () {
     await increaseTime(DAY);
     await made.visit(2n);
     await runRounds(made.options({ daily: 1 }));
-    assert.equal(await made.count(), 6n);
+    assert.equal(await made.count(), 9n);
 
     await made.visit(3n);
     rmSync(made.journalPath);
     await runRounds(made.options({ daily: 1 }));
-    assert.equal(await made.count(), 6n);
+    assert.equal(await made.count(), 9n);
     assert.match(made.lines.join('\n'), /::warning::1 visitor rounds in the last 24 hours/);
   });
 

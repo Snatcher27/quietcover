@@ -182,7 +182,7 @@ The site, in `web/`. It uses the deployed contracts on BNB testnet:
 cd web
 npm ci
 npm run dev
-npm test            # unit tests
+npm test            # unit tests, and the guest endpoint on a local chain (after the first npm ci above)
 npm run lint
 ```
 
@@ -218,6 +218,10 @@ So that demo rounds stay open through judging, a scheduled GitHub Actions workfl
 private, with test wallets of its own derived from one repository secret. It starts to work once those wallets have been
 given the contract and test money. A full round is replaced at the next pass, which can be 2 hours later, or longer when
 GitHub is slow to start it.
+
+The host, Cloudflare, also runs [web/worker/](web/worker): `/api/guest` pays the network fees of a guest wallet with
+0.0015 tBNB, 3 times a day for one visitor and 40 times in all. Its wallet comes from the secret `GUEST_SEED`, at least
+40 characters made by a password manager, set in Cloudflare. Without it the endpoint answers that it is not ready.
 
 ## Path to production
 

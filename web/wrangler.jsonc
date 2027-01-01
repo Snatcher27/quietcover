@@ -1,0 +1,17 @@
+// For Cloudflare, which runs, in this folder, `npm run build` and then
+//   npx wrangler deploy --assets dist --name quietcover --compatibility-date 2026-12-01
+// The site is served as files, with public/_headers. Only /api/* goes to the code in worker/ first, and so does a path
+// that is no file. The code needs the secret GUEST_SEED, which is set in Cloudflare and never written here.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // These two and the directory are also in the command above, which wins.
+  "name": "quietcover",
+  "compatibility_date": "2026-12-01",
+  "main": "worker/index.ts",
+  "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "GUEST_PAYER", "class_name": "GuestPayer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GuestPayer"] }],
+  // A log of requests would hold the addresses of visitors.
+  "observability": { "enabled": false },
+  "send_metrics": false,
+}

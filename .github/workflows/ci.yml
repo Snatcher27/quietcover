@@ -47,7 +47,7 @@ jobs:
           node-version: 22.x
           # package.json needs a recent Node 22, and the runner may hold an older one.
           check-latest: true
-      # The local chain of the browser tests is the repository root's Hardhat, with the compiled contracts.
+      # The browser tests and those of the guest endpoint use the repository root's Hardhat, with the compiled contracts.
       - run: npm ci && npm run compile
         working-directory: .
       - run: npm ci
