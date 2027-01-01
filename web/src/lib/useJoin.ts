@@ -46,16 +46,16 @@ export interface JoinProblem {
 const OBSTACLES: Record<Obstacle, JoinProblem> = {
   closed: {
     title: 'Joining has just closed',
-    text: 'It closed before your join could be sent. Nothing was sent and nothing was charged, and your side and amount never left this page unsealed.',
+    text: 'It closed before your join could be sent. Nothing was sent, and your side and amount never left this page unsealed.',
   },
   full: {
     title: 'The last place has just gone',
-    text: 'Nothing was sent and nothing was charged.',
+    text: 'Nothing was sent.',
   },
   joined: { title: 'This wallet is already in the round', text: 'Nothing was sent a second time.' },
   price: {
     title: 'Joining has just been paused',
-    text: 'The price fell too low, or is out of date. Nothing was sent and nothing was charged.',
+    text: 'The price fell too low, or is out of date. Nothing was sent.',
     passing: true,
   },
   permission: {
@@ -86,7 +86,7 @@ export function useJoin(account: Address, { id, sources }: Round, tx: Transactio
     if (!obstacle && read.cutoff - read.time < seconds) {
       setProblem({
         title: 'Too little time is left to join',
-        text: 'Joining closes in a few seconds, before your join could arrive. Nothing was sent and nothing was charged.',
+        text: 'Joining closes in a few seconds, before your join could arrive. Nothing was sent.',
       });
       return false;
     }
@@ -125,7 +125,7 @@ export function useJoin(account: Address, { id, sources }: Round, tx: Transactio
     } catch (error) {
       setProblem({
         title: 'Your choice could not be sealed',
-        text: `${walletProblem(error, 'Zama’s network or your internet connection may be busy.')} Nothing was sent and nothing was charged. Try again.`,
+        text: `${walletProblem(error, 'Zama’s network or your internet connection may be busy.')} Nothing was sent. Try again.`,
       });
     } finally {
       setWorking(null);

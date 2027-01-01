@@ -301,7 +301,9 @@ test('joining that closes while the choice is being sealed asks for nothing', as
   await page.evaluate(() => {
     (window as unknown as { finishSealing: () => void }).finishSealing();
   });
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('Nothing was sent and nothing was charged');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Nothing was sent, and your side');
+  // An earlier join may have been sent, and this message does not know of it.
+  await expect(page.getByRole('main').getByRole('alert')).not.toContainText(/nothing was charged/i);
   // By now Zama's network has the sealed choice.
   await expect(page.getByRole('main').getByRole('alert')).toContainText('never left this page unsealed');
   await expect(heading(page, 'This round takes no more joins')).toBeVisible();

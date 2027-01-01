@@ -493,7 +493,7 @@ test('when the last place goes to someone else, the page moves to the next round
   await at(page, 3);
   await joinAs(await newAccount(), first, 'invest', 10n);
   await expect(page.getByRole('alert')).toContainText(
-    `Round ${String(first)} takes no more joins, so you go on with round ${String(second)}. Nothing was charged.`,
+    `Round ${String(first)} takes no more joins, so you go on with round ${String(second)}.`,
     SOON,
   );
   await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`));
@@ -518,7 +518,7 @@ test('a round on another price: money, the fall and the checks are its own, and 
   await at(page, 3);
   await drop();
   await expect(page.getByRole('alert')).toContainText(
-    `The price in round ${String(first)} was low, so you go on with round ${String(second)}. Nothing was charged.`,
+    `The price in round ${String(first)} was low, so you go on with round ${String(second)}.`,
     SOON,
   );
   await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`));
@@ -569,7 +569,7 @@ for (const why of ['low', 'taken'] as const) {
     await expect(main(page).getByRole('alert')).toHaveText(
       `${why === 'low' ? `The price in round ${String(first)} was low` : `Round ${String(first)} takes no more joins`}, so you go on with round ${String(second)}. Your join was refused, and only the network fee was used.`,
     );
-    await expect(main(page)).not.toContainText('Nothing was charged');
+    await expect(main(page)).not.toContainText(/nothing was charged/i);
     await expect(main(page)).not.toContainText('You are not in this round');
     expect(await sent(account)).toBe(3);
     await shot(page, `refused-${why}`);
@@ -579,6 +579,85 @@ for (const why of ['low', 'taken'] as const) {
     expect(await sent(account)).toBe(4);
   });
 }
+
+/** Someone with money and permission, in front of step 3 of round `id`. */
+async function readyToJoin(page: Page, id: number) {
+  const account = await newAccount();
+  await prepare(account, 10_000n);
+  await addWallet(page, account);
+  await page.goto(`/#/try/${String(id)}`);
+  await main(page)
+    .getByRole('button', { name: /^I have at least/ })
+    .click();
+  await at(page, 3);
+  return account;
+}
+
+test('after a refused join and two moves, nothing is said about a round that it was not sent to', async ({ page }) => {
+  test.setTimeout(120_000);
+  const first = await openVisitorRound(NEW);
+  const wallets = await fillRound(first);
+  const second = await demoRound({ sources: [OTHER_FEED], cutoffIn: 5.3 * 86_400 });
+  // The chain has too few accounts for six more.
+  const third = await openVisitorRound({ ...NEW, sources: [OTHER_FEED], cutoffIn: 5.5 * 86_400 });
+  for (const one of wallets) await joinAs(one, third, 'invest', 1_000n);
+  const account = await readyToJoin(page, first);
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Seal and join').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible(SOON);
+    const call = { address: DEPLOYMENT.publicDemoFeed, abi: publicDemoFeedAbi, functionName: 'drop' } as const;
+    const fees = { maxPriorityFeePerGas: 10n ** 10n, maxFeePerGas: 10n ** 11n };
+    await chain.writeContract({ ...call, ...fees, account: DEPLOYER, gas: 80_000n });
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await expect(main(page).getByRole('alert')).toContainText('Your join was refused, and only the network fee', SOON);
+  await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`));
+
+  await joinAs(wallets[0], second, 'invest', 10n);
+  await expect(page).toHaveURL(new RegExp(`/try/${String(third)}$`), SOON);
+  await expect(main(page).getByRole('alert')).toHaveText([
+    `Round ${String(second)} takes no more joins, so you go on with round ${String(third)}.`,
+  ]);
+  await expect(main(page)).not.toContainText('You are not in this round');
+  await expect(main(page)).not.toContainText(/nothing was charged/i);
+  await shot(page, 'moved-twice');
+  const before = await sent(account);
+  await button(page, 'Seal and join').click();
+  await at(page, 4);
+  expect(await sent(account)).toBe(before + 1);
+});
+
+test('a join that may have been sent is still told of in the next round, and nobody says that it was free', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const first = await demoRound();
+  const second = await demoRound({ cutoffIn: 5.5 * 86_400 });
+  await readyToJoin(page, first);
+  await page.evaluate(() => {
+    const { testWallet } = window as unknown as { testWallet: { refuses: string[] } };
+    // Nothing is sent, and what went wrong is not said.
+    testWallet.refuses = {
+      includes: (method: string) => {
+        if (method === 'eth_sendTransaction') throw new Error('Internal error');
+        return false;
+      },
+    } as unknown as string[];
+  });
+  await button(page, 'Seal and join').click();
+  await expect(main(page)).toContainText('It is not clear whether that was sent', SOON);
+  await joinAs(await newAccount(), first, 'invest', 10n);
+  await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`), SOON);
+  await expect(main(page)).toContainText(
+    `Round ${String(first)} takes no more joins, so you go on with round ${String(second)}.`,
+  );
+  await expect(main(page)).toContainText('It is not clear whether that was sent');
+  await expect(main(page)).not.toContainText(/nothing was charged|paid nothing/i);
+  await shot(page, 'unclear-goes-on');
+});
 
 test('money from another helper: a wallet that starts on another price gets it too', async ({ page }) => {
   const id = await demoRound({ sources: [OTHER_FEED] });

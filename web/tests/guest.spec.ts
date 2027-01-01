@@ -729,7 +729,7 @@ test('when the price falls while a guest is sealing, it goes on in a round whose
   await expect(main(page).getByRole('status')).toContainText('Sealing what you buy', SOON);
   await drop();
   await expect(main(page).getByRole('alert')).toHaveText(
-    `The price in round ${String(first)} was low, so you go on with round ${String(second)}. Nothing was charged.`,
+    `The price in round ${String(first)} was low, so you go on with round ${String(second)}.`,
     SOON,
   );
   await shot(page, '38-price-low-goes-on');
