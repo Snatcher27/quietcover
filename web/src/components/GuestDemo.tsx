@@ -22,7 +22,7 @@ import { CLOCK_ERROR, joinPause, Phase, type Pause, type Round } from '../lib/ro
 import { ADVANCE_KINDS, type Kind, type Transactions } from '../lib/transactions';
 import { useAuto, useTooLong } from '../lib/useAuto';
 import { useAwake } from '../lib/useAwake';
-import { useDemo } from '../lib/useDemo';
+import { useDemo, type Gone } from '../lib/useDemo';
 import { useDemoAct } from '../lib/useDemoAct';
 import { useFocusKeeper } from '../lib/useFocusWhen';
 import { useJoin } from '../lib/useJoin';
@@ -143,7 +143,7 @@ const WHY: Record<Why, { title: string; text: string }> = {
   },
   paused: {
     title: 'The demo price is low right now',
-    text: 'Nobody can buy protection while it is low. Anyone can let it fall, for 10 minutes each time. This page goes on by itself once it is back up.',
+    text: 'Nobody can buy protection while it is low. Anyone can let it fall, for 10 minutes each time. This page goes on by itself as soon as the price in an open round is back up.',
   },
   'no-price': {
     title: 'There is no fresh price right now',
@@ -662,7 +662,7 @@ interface OneRunProps extends Guest {
   tx: Transactions;
   now: number;
   demo: Demo;
-  gone: number | null;
+  gone: Gone | null;
   next: Round | undefined;
   /** It is in no round yet. */
   isNew: boolean;
@@ -790,7 +790,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
   const where = at(part, Math.max(0, number - 1));
   const news =
     gone !== null && number <= 3
-      ? `Someone else took the last place in round ${String(gone)}, so you go on with round ${String(round.id)}. Nothing was charged.`
+      ? `${gone.why === 'low' ? `The price in round ${String(gone.round)} was low` : `Someone else took the last place in round ${String(gone.round)}`}, so you go on with round ${String(round.id)}. Nothing was charged.`
       : null;
 
   if (isUnread) {
@@ -1135,7 +1135,7 @@ function whenAgain(next: Round | undefined, now: number): ReactNode {
   if (pause.until === null) return 'You can do it again once there is a fresh demo price.';
   return (
     <>
-      You can do it again in <strong>{timeLeft(pause.until - now)}</strong>, when the demo price is back up.
+      You can do it again in <strong>{timeLeft(pause.until - now)}</strong>, when the price in an open round is back up.
     </>
   );
 }

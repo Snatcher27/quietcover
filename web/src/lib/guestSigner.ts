@@ -3,7 +3,7 @@
 import { createClient, hexToBigInt, http, isHex, keccak256, type Address, type Hex, type RpcRequestError } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { ADDRESSES, CHAIN, DEMO_HELPER, GAS, GAS_PRICE, MOST_GAS_PRICE, PUBLIC_DEMO_FEED, RPC_URLS } from './config';
+import { ADDRESSES, CHAIN, DEMO_PAIRS, GAS, GAS_PRICE, MOST_GAS_PRICE, RPC_URLS } from './config';
 import { GUEST_KEY, tellAccounts } from './guest';
 
 /** For browsers that refuse to store anything. Then the wallet lives until the page closes. */
@@ -55,7 +55,12 @@ const isSame = (a: unknown, b: string | undefined) => typeof a === 'string' && a
 const isOneOf = (address: unknown, all: readonly (string | undefined)[]) => all.some((one) => isSame(address, one));
 
 /** Where the demo's transactions go, and those of the other pages. */
-const CONTRACTS = [ADDRESSES.quietCover, ADDRESSES.token, ADDRESSES.underlying, PUBLIC_DEMO_FEED, DEMO_HELPER] as const;
+const CONTRACTS = [
+  ADDRESSES.quietCover,
+  ADDRESSES.token,
+  ADDRESSES.underlying,
+  ...DEMO_PAIRS.flatMap(({ feed, helper }) => [feed, helper]),
+];
 const MOST_GAS = Object.values<bigint>(GAS).reduce((most, one) => (one > most ? one : most));
 /** What a plain call is made of. Anything more could do more. */
 const FIELDS = ['from', 'to', 'data', 'gas', 'gasPrice', 'value', 'chainId', 'type', 'nonce'];

@@ -434,9 +434,14 @@ main:has(.guide) + .footer {
   column-gap: 20px;
 }
 /* High enough for a finger. */
-.contracts a {
+.contracts a,
+.contracts__more {
+  display: inline-block;
   justify-self: start;
   padding-block: 11px;
+}
+.contracts-page > :not(h1) {
+  max-width: 68ch;
 }
 
 /* The picture. Its measures come from src/scene/frame.ts: `--unit` and `--middle`. */
@@ -1043,8 +1048,10 @@ main:has(.guide) + .footer {
   border-radius: var(--radius);
 }
 /* Small enough for a line each, so that every button below is in sight. */
-.guide h1:has(.guide__received) {
-  font-size: clamp(2.1rem, 3.2vw, 2.6rem);
+@media (min-width: 821px) {
+  .guide h1:has(.guide__received) {
+    font-size: clamp(2.1rem, 3.2vw, 2.6rem);
+  }
 }
 .guide__received {
   display: block;

@@ -1,8 +1,8 @@
 // The guided demo: which round a visitor is in, and the one thing to do next. All of it follows from the chain, so
 // that it is right after a reload, and whoever took the last step. `now` is always the chain's time.
-import { dropOf, isVisitorRound, visitorRound } from './drop';
+import { dropOf, isVisitorRound, readyAt, visitorRound } from './drop';
 import type { Position } from './positions';
-import { canCloseEarly, CLOCK_ERROR, isTooLate, Phase, TO_SEND, type Round } from './roundStatus';
+import { canCloseEarly, CLOCK_ERROR, isTooLate, joinPause, Phase, TO_SEND, type Round } from './roundStatus';
 import type { AdvanceKind, Kind } from './transactions';
 import type { WalletState } from './walletState';
 
@@ -149,26 +149,35 @@ export interface Demo {
 
 /**
  * The round that the demo goes on with. `wanted` is the one in the page's address. `joining` is the one that a join of
- * this wallet is under way to: it stays, although that join may have taken its last place.
+ * this wallet is under way to: it stays, although that join may have taken its last place. `shown` is the one on offer so
+ * far. It and `wanted` give way to another while their price is low, unless that is not `free`: a join may have been sent.
  */
 export function pickDemo(
   rounds: readonly Round[],
   positions: readonly Position[],
   now: number,
-  { wanted, joining }: { wanted?: number; joining?: number } = {},
+  { wanted, joining, shown, free = true }: { wanted?: number; joining?: number; shown?: number; free?: boolean } = {},
 ): Demo | undefined {
   const joined = joinedDemos(rounds, positions);
   const named = (id: number | undefined) => rounds.find((round) => round.id === id);
-  const [asked, pinned] = [named(wanted), named(joining)];
+  const pinned = named(joining);
   const open = visitorRound(rounds, now);
+  /** A named round that still has its place, or the one that is ready sooner if nobody can join this one now. */
+  const offer = (id: number | undefined) => {
+    const round = named(id);
+    if (!round || !open || !visitorRound([round], now)) return undefined;
+    const isBetter = free && joinPause(round, now)?.reason === 'low' && readyAt(open, now) < readyAt(round, now);
+    return { round: isBetter ? open : round };
+  };
   return (
     joined.find(({ round }) => round.id === joining) ??
     (pinned && { round: pinned }) ??
     joined.find(({ round }) => round.id === wanted) ??
-    (asked && visitorRound([asked], now) && { round: asked }) ??
+    offer(wanted) ??
     joined.find(({ position }) => !position.collected) ??
     // Someone who named a round wants a new one. Otherwise the last result is what they come back to.
     (wanted === undefined ? joined[0] : undefined) ??
+    offer(shown) ??
     (open && { round: open }) ??
     joined[0]
   );

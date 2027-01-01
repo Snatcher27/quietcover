@@ -2,7 +2,7 @@ import { useState, type RefObject } from 'react';
 import type { Address } from 'viem';
 
 import { publicDemoFeedAbi } from '../lib/abi';
-import { PUBLIC_DEMO_FEED } from '../lib/config';
+import { pairOf } from '../lib/config';
 import { chainNow, useRounds } from '../lib/contract';
 import { checksFor, dropOf, type Drop } from '../lib/drop';
 import { DROP_SECONDS, DROPPED_PRICE, NORMAL_PRICE } from '../lib/feed';
@@ -46,8 +46,8 @@ const Explain = ({ round }: { round: Round }) => (
   <>
     <p>
       This lowers the demo price to {formatPrice(DROPPED_PRICE)} for {formatDuration(DROP_SECONDS)}. Then it goes back
-      to {formatPrice(NORMAL_PRICE)} by itself. It is one price for all demo rounds that use it, so it falls for all of
-      them, and nobody can join one while it is low.
+      to {formatPrice(NORMAL_PRICE)} by itself. It falls for every round that has the same demo price, and nobody can
+      join one of those while it is low.
     </p>
     <p>
       The payout opens once price checks have shown it low for {formatDuration(round.lowFor)}. That takes at least{' '}
@@ -197,7 +197,8 @@ function useDrop(id: number, tx: Transactions) {
     try {
       const { data } = await refetch({ throwOnError: true });
       const round = data?.rounds.find((one) => one.id === id);
-      if (!data || !round || !PUBLIC_DEMO_FEED) throw new Error('The round could not be read');
+      const feed = round && pairOf(round)?.feed;
+      if (!data || !feed) throw new Error('The round could not be read');
       const state = dropOf(round, chainNow(data))?.state;
       if (state !== 'ready') {
         const why =
@@ -209,7 +210,7 @@ function useDrop(id: number, tx: Transactions) {
       }
       if (!here.current) return;
       setIsChecking(false);
-      await tx.send('drop', { address: PUBLIC_DEMO_FEED, abi: publicDemoFeedAbi, functionName: 'drop', args: [] }, id);
+      await tx.send('drop', { address: feed, abi: publicDemoFeedAbi, functionName: 'drop', args: [] }, id);
     } catch (error) {
       setNote({
         title: 'Nothing was sent',

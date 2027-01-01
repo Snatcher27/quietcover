@@ -413,9 +413,7 @@ void describe('visitor rounds', async function () {
     ...(deployment.demoPairs ?? []).map(({ feed }) => feed),
   ];
   const priceOf = (made: Awaited<ReturnType<typeof prepared>>, ids: bigint[]) =>
-    Promise.all(
-      ids.map(async (id) => pricesOf(made).indexOf((await readRound(made.keeper(), id)).sources[0])),
-    );
+    Promise.all(ids.map(async (id) => pricesOf(made).indexOf((await readRound(made.keeper(), id)).sources[0])));
   const dropPrice = async (made: Awaited<ReturnType<typeof prepared>>, number: number) =>
     (await viem.getContractAt('PublicDemoFeed', pricesOf(made)[number])).write.drop({ account: visitor });
 

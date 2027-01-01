@@ -4,7 +4,7 @@ import { usePublicClient } from 'wagmi';
 
 import { demoHelperAbi, quietCoverAbi } from './abi';
 import { fetchAnswer } from './answer';
-import { ADDRESSES, CHAIN, DEMO_HELPER } from './config';
+import { ADDRESSES, CHAIN, pairOf } from './config';
 import { chainNow, useRounds } from './contract';
 import { afterJoining } from './demo';
 import { Phase } from './roundStatus';
@@ -50,9 +50,10 @@ export function useDemoAct(id: number, tx: Transactions) {
       if (!now || !here.current) return;
       setWorking(null);
       const { advance } = now.step;
-      if (advance && DEMO_HELPER) {
+      const helper = pairOf(now.round)?.helper;
+      if (advance && helper) {
         const args = [BigInt(id), advance.dropPrice, ...answer];
-        await tx.send(advance.kind, { address: DEMO_HELPER, abi: demoHelperAbi, functionName: 'advance', args }, id);
+        await tx.send(advance.kind, { address: helper, abi: demoHelperAbi, functionName: 'advance', args }, id);
       } else if (number === 4) {
         await tx.send('close', { ...quietCover, functionName: 'closeJoining', args: [BigInt(id)] }, id);
       } else if (number === 8) {

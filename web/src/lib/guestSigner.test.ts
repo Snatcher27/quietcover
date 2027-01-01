@@ -28,7 +28,12 @@ const nodes: { count: number | 'down'; say: Say; got: Hex[] }[] = [
   { count: 0, say: 'ok', got: [] },
 ];
 const { urls } = vi.hoisted(() => ({ urls: [] as string[] }));
-vi.mock('./network', async (original) => ({ ...(await original<object>()), RPC_URLS: urls }));
+/** Two more demo prices with a helper each, as `demo-pairs` in scripts/deploy.ts records them. */
+const PAIRS = vi.hoisted(() => ['11', '33'].map((a) => ({ feed: `0x${a.repeat(20)}`, helper: `0x${a.repeat(19)}22` })));
+vi.mock('./network', async (original) => {
+  const real = await original<typeof import('./network')>();
+  return { ...real, RPC_URLS: urls, DEPLOYMENT: { ...real.DEPLOYMENT, demoPairs: PAIRS } };
+});
 
 let servers: Server[];
 beforeAll(async () => {
@@ -159,6 +164,15 @@ test('it signs a call of one of our contracts, and says nothing of its key to a 
   expect(await recoverTransactionAddress({ serializedTransaction: raw as never })).toBe(from);
   expect(kept.get(GUEST_KEY)).toMatch(/^0x[0-9a-f]{64}$/);
   expect(raw).not.toContain(kept.get(GUEST_KEY)!.slice(2));
+});
+
+test('it signs for every demo price and helper of the deployment', async () => {
+  const { connect, ask } = await open();
+  const from = await connect();
+  for (const to of PAIRS.flatMap(({ feed, helper }) => [feed, helper])) {
+    await ask('eth_sendTransaction', { from, to, data: '0x1234', gas });
+    expect(parseTransaction(nodes[0]!.got.at(-1)!).to?.toLowerCase()).toBe(to);
+  }
 });
 
 test('it refuses everything else, and nothing of it reaches a node', async () => {

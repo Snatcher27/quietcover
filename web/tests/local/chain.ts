@@ -39,14 +39,15 @@ export default async function setUp() {
     const { contractAddress } = await mined(await chain.deployContract({ abi, bytecode, args, account: DEPLOYER }));
     if (contractAddress?.toLowerCase() !== expected.toLowerCase()) throw new Error(`${name} is not where it should be`);
   };
-  const { underlying, token, quietCover, demoFeed, publicDemoFeed, demoHelper } = DEPLOYMENT;
+  const { underlying, token, quietCover, demoFeed, publicDemoFeed, demoHelper, demoPairs } = DEPLOYMENT;
   await deploy('test/TestWrapper', 'TestUnderlying', [], underlying);
   await deploy('test/TestWrapper', 'TestWrapper', [underlying], token);
   await deploy('QuietCover', 'QuietCover', [token], quietCover);
   await deploy('prices/DemoPriceFeed', 'DemoPriceFeed', ['Demo USDT/USD'], demoFeed);
-
-  await deploy('prices/PublicDemoFeed', 'PublicDemoFeed', [], publicDemoFeed);
-  await deploy('DemoHelper', 'DemoHelper', [quietCover, publicDemoFeed, token], demoHelper);
+  for (const { feed, helper } of [{ feed: publicDemoFeed, helper: demoHelper }, ...demoPairs]) {
+    await deploy('prices/PublicDemoFeed', 'PublicDemoFeed', [], feed);
+    await deploy('DemoHelper', 'DemoHelper', [quietCover, feed, token], helper);
+  }
 
   // viem has the code of this contract, but does not export it.
   const viem = new URL('../../node_modules/viem/_esm/constants/contracts.js', import.meta.url);
@@ -207,11 +208,17 @@ export const setPrice = async (price8: bigint) => {
   return mined(await chain.writeContract(call));
 };
 
-/** Lowers the demo price that anyone can lower, from someone else than the visitor. */
-export const drop = async () =>
+/** The second demo price that anyone can lower. */
+export const OTHER_FEED = DEPLOYMENT.demoPairs[0]!.feed;
+/** Until when a demo price is low, or was. */
+export const droppedUntil = async (address: Address) =>
+  Number(await chain.readContract({ address, abi: publicDemoFeedAbi, functionName: 'droppedUntil' }));
+
+/** Lowers a demo price that anyone can lower, from someone else than the visitor. */
+export const drop = async (address: Address = DEPLOYMENT.publicDemoFeed) =>
   mined(
     await chain.writeContract({
-      address: DEPLOYMENT.publicDemoFeed,
+      address,
       abi: publicDemoFeedAbi,
       functionName: 'drop',
       account: DEPLOYER,

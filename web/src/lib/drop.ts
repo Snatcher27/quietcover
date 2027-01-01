@@ -1,7 +1,7 @@
 // What the demo price that anyone can lower means for a round. `now` is always the chain's time.
 import { DROP_SECONDS, DROPPED_PRICE, REST_SECONDS } from './feed';
 import type { Kind } from './transactions';
-import { CLOCK_ERROR, isDemo, Phase, takesJoins, TO_SEND, type Round } from './roundStatus';
+import { CLOCK_ERROR, isDemo, joinPause, Phase, takesJoins, TO_SEND, type Round } from './roundStatus';
 
 /** The feed of a round that anyone can lower, if no other source has a say in the payout. */
 export function publicFeedOf({ sources }: Round) {
@@ -103,13 +103,25 @@ export const isVisitorRound = (round: Round) =>
 /** Joining may be paused in it: it goes on by itself, and getting ready takes a few minutes anyway. */
 const hasTimeToJoin = (round: Round, now: number) => takesJoins(round, now) && round.cutoff - now >= TO_JOIN;
 
-/** The round where someone who comes alone can see everything: it has one place left, and closes the soonest. */
+/** From when someone could join a round and lower its price at once: 0 for now. Until then both take a wait. */
+export function readyAt(round: Round, now: number): number {
+  const pause = joinPause(round, now);
+  if (pause?.until === null) return Infinity;
+  const at = (publicFeedOf(round)?.droppedUntil ?? 0) + REST_SECONDS + CLOCK_ERROR;
+  return at <= now ? 0 : at;
+}
+
+/**
+ * The round where someone who comes alone can see everything: it has one place left. The one with the shortest wait for
+ * its price, and of several, the one that closes the soonest.
+ */
 export const visitorRound = (rounds: readonly Round[], now: number): Round | undefined =>
   rounds
     .filter(
       (round) => isVisitorRound(round) && hasTimeToJoin(round, now) && round.participants === round.maxParticipants - 1,
     )
-    .sort((a, b) => a.cutoff - b.cutoff)[0];
+    .map((round) => ({ round, at: readyAt(round, now) }))
+    .sort((a, b) => (a.at === b.at ? a.round.cutoff - b.round.cutoff : a.at - b.at))[0]?.round;
 
 /** Another round like `gone` that still takes joins, for someone who can no longer join that one. */
 export function otherRound(rounds: readonly Round[], gone: Round, now: number): Round | undefined {

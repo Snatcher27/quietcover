@@ -6,8 +6,15 @@ import { useChainNow, type Snapshot } from './contract';
 import { pickDemo } from './demo';
 import { visitorRound } from './drop';
 import { usePositions } from './positions';
+import { joinPause } from './roundStatus';
 import { useTransactions } from './transactions';
 import { useSteady } from './useSteady';
+
+/** A round that was on offer, and why it is not any more. */
+export interface Gone {
+  round: number;
+  why: 'taken' | 'low';
+}
 
 /** The round in which `account` does the demo, by the page's address and the chain, and what it is doing there. */
 export function useDemo(account: Address, snapshot: Snapshot) {
@@ -22,16 +29,23 @@ export function useDemo(account: Address, snapshot: Snapshot) {
 
   const isJoining = tx.subject?.kind === 'join' && !tx.failed && (tx.ended?.how ?? 'success') === 'success';
   const joining = isJoining ? tx.subject?.round : undefined;
-  const demo = positions && pickDemo(snapshot.rounds, positions, now, { wanted, joining });
-  const current = demo?.round.id;
-
-  // Which round was on offer before, to say so if it went to someone else.
+  // Which round was on offer before. It stays if it can, and if not, the page says why.
   const [seen, setSeen] = useState<{ id: number; joined: boolean } | null>(null);
-  const [gone, setGone] = useState<number | null>(null);
+  const [gone, setGone] = useState<Gone | null>(null);
+  const shown = seen?.joined === false ? seen.id : undefined;
+  const free = tx.failed === null || tx.failed.certain;
+  const demo = positions && pickDemo(snapshot.rounds, positions, now, { wanted, joining, shown, free });
+  const current = demo?.round.id;
   const joined = demo?.position !== undefined;
   if (current !== undefined && (seen?.id !== current || seen.joined !== joined)) {
     setSeen({ id: current, joined });
-    setGone(seen && !seen.joined && seen.id !== current ? seen.id : null);
+    const before = snapshot.rounds.find((round) => round.id === (seen ? shown : joined ? undefined : wanted));
+    const isLow =
+      before !== undefined && visitorRound([before], now) !== undefined && joinPause(before, now)?.reason === 'low';
+    // Of a round that only the address names, and that took no joins from the start, there is nothing to tell.
+    setGone(
+      before && before.id !== current && (isLow || seen) ? { round: before.id, why: isLow ? 'low' : 'taken' } : null,
+    );
   }
   useEffect(() => {
     if (wanted !== undefined && current !== undefined && wanted !== current) {
@@ -46,7 +60,7 @@ export function useDemo(account: Address, snapshot: Snapshot) {
     query,
     positions,
     demo,
-    /** The round that was on offer until someone else took its last place. */
+    /** The round that was on offer until someone else took its last place, or lowered its price. */
     gone,
     /** Another round to do it again with. */
     next: visitorRound(others, now),

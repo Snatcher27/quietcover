@@ -156,3 +156,34 @@ test('the demo goes on with the round that was begun, then with the last result,
   expect(unfinishedDemo(rounds, [position(2), position(3, true)])?.id).toBe(2);
   expect(unfinishedDemo(rounds, [position(3, true)])).toBeUndefined();
 });
+
+const OTHER = '0x00000000000000000000000000000000000000f2';
+/** An open round, on a demo price of its own if `address` says so, that was last lowered until `droppedUntil`. */
+const offered = (id: number, droppedUntil = 0, part: Partial<Round> = {}): Round => {
+  const made = round({ id, phase: Phase.Joining, participants: 6, ...part }, droppedUntil);
+  return { ...made, sources: made.sources.map((source) => ({ ...source, address: id % 2 ? OTHER : source.address })) };
+};
+
+test('a round on offer stays until nobody can join it, and gives way only to one that is ready sooner', () => {
+  const pick = (rounds: Round[], more = {}) => pickDemo(rounds, [], T, more)?.round.id;
+  const late = { cutoff: T + 60_000 };
+  // Another one is chosen first, but this one is being shown.
+  expect(pick([offered(1), offered(2, 0, late)])).toBe(1);
+  expect(pick([offered(1), offered(2, 0, late)], { shown: 2 })).toBe(2);
+  // Its price has just come back up: it can be joined, so nothing changes under the visitor.
+  expect(pick([offered(1), offered(2, T - 10, late)], { shown: 2 })).toBe(2);
+  for (const by of ['shown', 'wanted']) {
+    // Somebody lowers its price.
+    expect(pick([offered(1), offered(2, until)], { [by]: 2 })).toBe(1);
+    // Both are low: the one that comes back sooner.
+    expect(pick([offered(1, until - 300), offered(2, until)], { [by]: 2 })).toBe(1);
+    expect(pick([offered(1, until), offered(2, until - 300)], { [by]: 2 })).toBe(2);
+    // On one price there is nothing to gain.
+    expect(pick([offered(4, until), offered(2, until, late)], { [by]: 2 })).toBe(2);
+    // Something may have been sent to it.
+    expect(pick([offered(1), offered(2, until)], { [by]: 2, free: false })).toBe(2);
+    // Its last place is taken.
+    expect(pick([offered(1), offered(2, 0, { participants: 7 })], { [by]: 2 })).toBe(1);
+  }
+  expect(pick([offered(1), offered(2, until)], { joining: 2 })).toBe(2);
+});

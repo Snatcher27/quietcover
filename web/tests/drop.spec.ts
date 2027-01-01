@@ -7,11 +7,13 @@ import { DROP_SECONDS, DROPPED_PRICE, NORMAL_PRICE, REST_SECONDS } from '../src/
 import {
   chain,
   drop,
+  droppedUntil,
   fillRound,
   joinAs,
   newAccount,
   openRound,
   openVisitorRound,
+  OTHER_FEED,
   passTime,
   prepare,
   send,
@@ -86,7 +88,9 @@ test('one wallet goes from a round’s own page to a payout, also without the de
   await button(page, 'Get the answer').click();
 
   await expect(card(page, id)).toContainText('This lowers the demo price to $0.90 for 10 minutes.');
-  await expect(card(page, id)).toContainText('it falls for all of them, and nobody can join one while it is low');
+  await expect(card(page, id)).toContainText(
+    'It falls for every round that has the same demo price, and nobody can join one of those while it is low.',
+  );
   await expect(card(page, id)).toContainText('at least 3 checks, no more than 1 minute 40 seconds apart');
   await expect(card(page, id)).toContainText(/The network fee is at most 0\.\d+ tBNB/);
   // At $1.00 a check would prove nothing, so none is offered.
@@ -314,6 +318,38 @@ test('a price check is not sent once the drop is over', async ({ page }) => {
   await page.clock.resume();
   await expect(main(page)).toContainText('so nothing was sent and you paid nothing.');
   expect(await wallet.asked()).toEqual([]);
+});
+
+test('the button lowers the price of its own round, and a refusal is judged by that price', async ({ page }) => {
+  const id = await running({ sources: [OTHER_FEED] });
+  await addWallet(page, await newAccount());
+  await page.goto('/#/rounds');
+  await expect(button(page, 'Drop the demo price')).toBeVisible();
+  await chain.setAutomine(false);
+  try {
+    await button(page, 'Drop the demo price').click();
+    await expect(page.getByText('Waiting for the network.')).toBeVisible();
+    await chain.writeContract({
+      ...feed,
+      address: OTHER_FEED,
+      functionName: 'drop',
+      account: DEPLOYER,
+      gas: 80_000n,
+      maxPriorityFeePerGas: 10n ** 10n,
+      maxFeePerGas: 10n ** 11n,
+    });
+  } finally {
+    await chain.mine({ blocks: 1 });
+    await chain.setAutomine(true);
+  }
+  await expect(main(page)).toContainText('Someone else’s transaction did this step, so this one was not needed.');
+  await expect(card(page, id)).toContainText('The demo price is $0.90 for another');
+
+  await passTime(DROP_SECONDS + REST_SECONDS);
+  await page.reload();
+  await button(page, 'Drop the demo price').click();
+  await expect(card(page, id)).toContainText('Shown low for 0 seconds of the 2 minutes needed.');
+  expect(await droppedUntil(DEPLOYMENT.publicDemoFeed)).toBe(0);
 });
 
 test('two people dropping at once ends calmly, before sending and after', async ({ page }) => {

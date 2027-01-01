@@ -4,6 +4,7 @@ import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanst
 import { useCallback, useSyncExternalStore } from 'react';
 import {
   parseAbi,
+  type Address,
   type ContractFunctionParameters,
   type MulticallReturnType,
   type PublicClient,
@@ -13,7 +14,7 @@ import { multicall } from 'viem/actions';
 import { usePublicClient } from 'wagmi';
 
 import { priceSourceAbi, publicDemoFeedAbi, quietCoverAbi } from './abi';
-import { ADDRESSES, CHAIN, PUBLIC_DEMO_FEED } from './config';
+import { ADDRESSES, CHAIN, DEMO_PAIRS } from './config';
 import type { Phase, PriceSource, Round } from './roundStatus';
 
 const clockAbi = parseAbi([
@@ -69,6 +70,9 @@ export async function readAtOrAfter<const T extends readonly ContractFunctionPar
 
 const quietCover = { address: ADDRESSES.quietCover, abi: quietCoverAbi } as const;
 
+/** Whether it is a demo price that anyone can lower. */
+const isLowered = (address: Address) => DEMO_PAIRS.some(({ feed }) => feed === address);
+
 export async function fetchRounds(client: PublicClient, minBlock: bigint): Promise<Omit<Snapshot, 'offset'>> {
   const counted = await readAtOrAfter(client, [{ ...quietCover, functionName: 'roundCount' }], minBlock);
   const [count] = counted.results;
@@ -89,14 +93,12 @@ export async function fetchRounds(client: PublicClient, minBlock: bigint): Promi
   const asked = addresses.flatMap((address) => [
     { address, abi: priceSourceAbi, functionName: 'read' } as const,
     { address, abi: priceSourceAbi, functionName: 'isDemo' } as const,
-    // Only one source has this, so the others are not asked.
-    ...(address === PUBLIC_DEMO_FEED
-      ? [{ address, abi: publicDemoFeedAbi, functionName: 'droppedUntil' } as const]
-      : []),
+    // Only these sources have it, so the others are not asked.
+    ...(isLowered(address) ? [{ address, abi: publicDemoFeedAbi, functionName: 'droppedUntil' } as const] : []),
   ]);
   const prices = await readAtOrAfter(client, asked, found.block);
   const source = (address: (typeof addresses)[number], maxAge: number): PriceSource => {
-    const isKnownDemo = address === ADDRESSES.demoFeed || address === PUBLIC_DEMO_FEED;
+    const isKnownDemo = address === ADDRESSES.demoFeed || isLowered(address);
     const own = asked.flatMap((call, i) => (call.address === address ? [prices.results[i]] : []));
     const [read, demo, dropped] = own;
     const [price8, updatedAt] = read?.status === 'success' ? (read.result as readonly [bigint, bigint]) : [null, null];

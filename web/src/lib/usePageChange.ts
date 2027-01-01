@@ -11,6 +11,7 @@ const TITLES: Record<string, string> = {
   privacy: `What is public, and what is sealed - ${NAME}`,
   join: `Join a round - ${NAME}`,
   positions: `Your positions - ${NAME}`,
+  contracts: `The other demo prices and helpers - ${NAME}`,
   public: `What the world sees - ${NAME}`,
 };
 

@@ -16,7 +16,7 @@ import { useConfig, usePublicClient } from 'wagmi';
 import { getConnection, writeContract, type WriteContractParameters } from 'wagmi/actions';
 
 import { publicDemoFeedAbi, quietCoverAbi } from './abi';
-import { ADDRESSES, CHAIN, GAS, PUBLIC_DEMO_FEED } from './config';
+import { ADDRESSES, CHAIN, GAS } from './config';
 import { useAfterReceipt, WALLET_KEY } from './contract';
 import { isDone, PUBLIC_KINDS } from './nextStep';
 import { Phase } from './roundStatus';
@@ -104,26 +104,22 @@ export async function followUp(
 async function wasOvertaken(client: PublicClient, { kind, round }: Pending, blockNumber: bigint): Promise<boolean> {
   const step = PUBLIC_KINDS.find((one) => one === kind);
   try {
-    if (kind === 'drop' && PUBLIC_DEMO_FEED) {
-      const [{ timestamp }, droppedUntil] = await Promise.all([
-        getBlock(client, { blockNumber }),
-        readContract(client, {
-          address: PUBLIC_DEMO_FEED,
-          abi: publicDemoFeedAbi,
-          functionName: 'droppedUntil',
-          blockNumber,
-        }),
-      ]);
-      return timestamp < droppedUntil;
-    }
-    if ((!step && !isAdvance(kind)) || round === undefined) return false;
-    const [, phase, , , lastReading, triggered] = await readContract(client, {
+    if ((!step && !isAdvance(kind) && kind !== 'drop') || round === undefined) return false;
+    const [{ sources }, phase, , , lastReading, triggered] = await readContract(client, {
       address: ADDRESSES.quietCover,
       abi: quietCoverAbi,
       functionName: 'getRound',
       args: [BigInt(round)],
       blockNumber,
     });
+    const [address] = sources;
+    if (kind === 'drop' && address) {
+      const [{ timestamp }, droppedUntil] = await Promise.all([
+        getBlock(client, { blockNumber }),
+        readContract(client, { address, abi: publicDemoFeedAbi, functionName: 'droppedUntil', blockNumber }),
+      ]);
+      return timestamp < droppedUntil;
+    }
     // The helper has nothing to do only in a round that is over already.
     if (!step) return phase === Phase.Settled || phase === Phase.Cancelled;
     return isDone(step, { phase: phase as Phase, lastReading, triggered });

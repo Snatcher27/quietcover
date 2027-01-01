@@ -234,6 +234,24 @@ test('during a drop the round for a lone visitor is still named, as joining goes
   expect(visitorRound([open(1, { sources: [feed!] })], T)?.id).toBe(1);
 });
 
+test('a lone visitor is sent to a round whose price is up, then to the one with the shortest wait', () => {
+  const on = (id: number, droppedUntil: number, part: Partial<Round> = {}) =>
+    open(id, { sources: [...round(T, droppedUntil).sources], ...part });
+  const pick = (...rounds: Round[]) => visitorRound(rounds, T)?.id;
+  const soon = { cutoff: T + 9_000 };
+  expect(pick(on(1, until, soon), on(2, 0))).toBe(2);
+  // It can be joined, but not be lowered again yet.
+  expect(pick(on(1, T - 10, soon), on(2, 0))).toBe(2);
+  expect(pick(on(1, until, soon), on(2, T - 10))).toBe(2);
+  expect(pick(on(1, until, soon), on(2, until - 60))).toBe(2);
+  // Long enough ago to make no difference.
+  expect(pick(on(1, T - REST_SECONDS - 5, soon), on(2, 0))).toBe(1);
+  const [feed] = round(T).sources;
+  const unread = on(1, 0, { ...soon, sources: [{ ...feed!, price8: null }] });
+  expect(pick(unread, on(2, until))).toBe(2);
+  expect(pick(unread)).toBe(1);
+});
+
 test('someone whose round is gone is led to another of the same kind', () => {
   const full = open(1, { participants: 7 });
   const [feed] = round(T).sources;

@@ -24,6 +24,7 @@ export const DEPLOYMENT = {
   demoFeed: deployed(3n),
   publicDemoFeed: deployed(4n),
   demoHelper: deployed(5n),
+  demoPairs: [{ feed: deployed(6n), helper: deployed(7n) }],
   chainlinkSource: '0x0000000000000000000000000000000000000001',
 };
 

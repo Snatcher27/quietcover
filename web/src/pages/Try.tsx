@@ -30,7 +30,7 @@ import { isTooLate, joinPause, MIN_PER_SIDE, Phase, statusOf, type Round } from 
 import { isAbout, type Transactions } from '../lib/transactions';
 import { useChoice } from '../lib/useChoice';
 import { useCopy } from '../lib/useCopy';
-import { useDemo } from '../lib/useDemo';
+import { useDemo, type Gone } from '../lib/useDemo';
 import { useDemoAct } from '../lib/useDemoAct';
 import { useFocusKeeper } from '../lib/useFocusWhen';
 import { STAGE_TEXT, useJoin } from '../lib/useJoin';
@@ -219,7 +219,7 @@ interface OneRoundProps extends ChoiceProps {
   tx: Transactions;
   now: number;
   demo: Demo;
-  gone: number | null;
+  gone: Gone | null;
   said: Hex | null;
   setSaid: (balance: Hex | null) => void;
   next: Round | undefined;
@@ -424,7 +424,10 @@ function Step({
       <p className="guide__lead">{pause ? statusOf(round, now).detail : words.text}</p>
       {gone !== null && number <= 3 && (
         <p role="alert" className="guide__news">
-          Round {gone} takes no more joins, so you go on with round {round.id}. Nothing was charged.
+          {gone.why === 'low'
+            ? `The price in round ${String(gone.round)} was low`
+            : `Round ${String(gone.round)} takes no more joins`}
+          , so you go on with round {round.id}. Nothing was charged.
         </p>
       )}
       {number === 1 && !busy && <ChoiceLine {...{ round, choice, setChoice }} startOpen={isChanging} />}
@@ -769,8 +772,8 @@ const DropMore = ({ step, round, timer }: { step: DemoStep; round: Round; timer:
       <>
         <p>
           The demo price then falls for {formatDuration(DROP_SECONDS)} and goes back up by itself. It is not the real
-          USDT price. It is one price for all demo rounds that use it, so it falls for all of them, and nobody can join
-          one while it is low.
+          USDT price. It falls for every round that has the same demo price, and nobody can join one of those while it
+          is low.
         </p>
         {timer}
       </>

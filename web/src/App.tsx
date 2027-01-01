@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { HashRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router';
 
+import { Contracts } from './components/Contracts';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NetworkNotice } from './components/NetworkNotice';
 import { Opening } from './components/Opening';
 import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
-import { ADDRESSES, DEMO_HELPER, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
+import { ADDRESSES, DEMO_HELPER, MORE_PAIRS, PUBLIC_DEMO_FEED } from './lib/config';
 import { canCloseEarly } from './lib/roundStatus';
 import { useIsNarrow } from './lib/useIsNarrow';
 import { ROUNDS, usePageChange } from './lib/usePageChange';
@@ -38,6 +39,7 @@ const Privacy = lazy(() => import('./pages/Privacy').catch(() => ({ default: Not
 const Join = lazy(() => import('./pages/Join').catch(() => ({ default: NotLoaded })));
 const Positions = lazy(() => import('./pages/Positions').catch(() => ({ default: NotLoaded })));
 const Try = lazy(() => import('./pages/Try').catch(() => ({ default: NotLoaded })));
+const DemoContracts = lazy(() => import('./pages/DemoContracts').catch(() => ({ default: NotLoaded })));
 const PublicView = lazy(() => import('./pages/PublicView').catch(() => ({ default: NotLoaded })));
 
 function NotLoaded() {
@@ -228,6 +230,7 @@ function Site() {
               <Route path="/join/:id" element={<Join />} />
               <Route path="/positions" element={<Positions />} />
               <Route path="/public/:id?" element={<PublicView />} />
+              {MORE_PAIRS.length > 0 && <Route path="/contracts" element={<DemoContracts />} />}
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
@@ -239,19 +242,16 @@ function Site() {
             QuietCover is a test version on BNB testnet. Its tokens are free and worth nothing. Do not treat it as real
             insurance.
           </p>
-          <ul className="contracts" aria-label="Contracts">
-            {CONTRACTS.map(({ name, address }) => (
-              <li key={address}>
-                <span>{name}</span>
-                <a href={sourceUrl(address)} aria-label={`Verified source of ${name}`}>
-                  Verified source
-                </a>
-                <a href={explorerUrl(address)} aria-label={`${name} on BscScan`}>
-                  BscScan
-                </a>
-              </li>
-            ))}
-          </ul>
+          <div>
+            <Contracts label="Contracts" list={CONTRACTS} />
+            {MORE_PAIRS.length > 0 && (
+              <p>
+                <Link className="contracts__more" to="/contracts">
+                  The other demo prices and helpers
+                </Link>
+              </p>
+            )}
+          </div>
         </div>
       </footer>
     </>

@@ -7,12 +7,14 @@ import { DROP_SECONDS, REST_SECONDS } from '../src/lib/feed.ts';
 import {
   chain,
   drop,
+  droppedUntil,
   fillRound,
   finishClosing,
   joinAs,
   newAccount,
   openRound,
   openVisitorRound,
+  OTHER_FEED,
   passTime,
   prepare,
   send,
@@ -499,6 +501,44 @@ test('when the last place goes to someone else, the page moves to the next round
   await button(page, 'Seal and join').click();
   await at(page, 4);
   expect(await wallet.asked()).toHaveLength(3);
+});
+
+test('a round on another price: money, the fall and the checks are its own, and a drop elsewhere moves nobody', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const first = await demoRound();
+  const second = await demoRound({ sources: [OTHER_FEED], cutoffIn: 5.5 * 86_400 });
+  const account = await newAccount();
+  await addWallet(page, account);
+  await page.goto(`/#/try/${String(first)}`);
+  await button(page, 'Get test money').click();
+  await button(page, 'Allow for one hour').click();
+  await at(page, 3);
+  await drop();
+  await expect(page.getByRole('alert')).toContainText(
+    `The price in round ${String(first)} was low, so you go on with round ${String(second)}. Nothing was charged.`,
+    SOON,
+  );
+  await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`));
+  await shot(page, 'price-low-goes-on');
+  await button(page, 'Seal and join').click();
+  await at(page, 4);
+  await button(page, 'Close joining').click();
+  const before = await droppedUntil(DEPLOYMENT.publicDemoFeed);
+  await button(page, 'Lower the price').click();
+  await at(page, 6);
+  expect(await droppedUntil(OTHER_FEED)).toBeGreaterThan(0);
+  expect(await droppedUntil(DEPLOYMENT.publicDemoFeed)).toBe(before);
+  expect(await sent(account)).toBe(5);
+});
+
+test('money from another helper: a wallet that starts on another price gets it too', async ({ page }) => {
+  const id = await demoRound({ sources: [OTHER_FEED] });
+  await addWallet(page, await newAccount());
+  await page.goto(`/#/try/${String(id)}`);
+  await button(page, 'Get test money').click();
+  await at(page, 2);
 });
 
 test('money that may be too little is not passed over: more is offered, or its owner says that it is enough', async ({

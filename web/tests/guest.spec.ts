@@ -1,6 +1,6 @@
 // The demo without a wallet, in three presses, on a chain that runs on this computer. SHOTS=folder keeps a picture of
 // every screen, at the width of the test.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { toFunctionSelector, type Address } from 'viem';
 
 import { publicDemoFeedAbi, quietCoverAbi } from '../src/lib/abi.ts';
@@ -8,12 +8,14 @@ import { DROP_SECONDS, REST_SECONDS } from '../src/lib/feed.ts';
 import {
   chain,
   drop,
+  droppedUntil,
   fillRound,
   finishClosing,
   hasJoined,
   joinAs,
   newAccount,
   openVisitorRound,
+  OTHER_FEED,
   passTime,
   send,
 } from './local/chain.ts';
@@ -653,6 +655,157 @@ test('a guest can leave and come back, and a wallet of one’s own takes over fo
   await expect(title(page, 'Try it now, without a wallet')).toBeVisible(SOON);
 });
 
+/** Two demo rounds, each on a price of its own. The first one closes sooner. */
+const twoPrices = async () =>
+  [await demoRound(), await demoRound({ sources: [OTHER_FEED], cutoffIn: 5.5 * 86_400 })] as const;
+
+/** Another visitor at the same time, in a browser of their own. */
+async function anotherVisitor(browser: Browser) {
+  const context = await browser.newContext({
+    baseURL: test.info().project.use.baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+  return context.newPage();
+}
+
+test('two visitors at once: one lets the price fall, the other still buys, and both collect', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(170_000);
+  const [first, second] = await twoPrices();
+  const other = await anotherVisitor(browser);
+  await payGuests(page);
+  await payGuests(other);
+  const one = await buy(page);
+  await other.goto('/#/try');
+  await hold(other, 'sealing');
+  await button(other, 'Buy protection').click();
+  await expect(main(other).getByRole('status')).toContainText('Sealing what you buy', SOON);
+
+  await button(page, 'Let the price fall').click();
+  await expect(title(page, 'The price has fallen')).toBeVisible(SOON);
+  expect(await droppedUntil(DEPLOYMENT.publicDemoFeed)).toBeGreaterThan(0);
+  expect(await droppedUntil(OTHER_FEED)).toBe(0);
+  await letGo(other, 'sealing');
+  await button(other, 'Let the price fall').click(SOON);
+  await expect(title(other, 'The price has fallen')).toBeVisible(SOON);
+  expect(await droppedUntil(OTHER_FEED)).toBeGreaterThan(0);
+  const two = await guestOf(other);
+  expect([await hasJoined(first, one), await hasJoined(second, two)]).toEqual([true, true]);
+  expect([await hasJoined(second, one), await hasJoined(first, two)]).toEqual([false, false]);
+
+  await Promise.all([page, other].map((visitor) => expect(title(visitor, 'The price has fallen')).toBeVisible(SOON)));
+  await passTime(51);
+  const bar = async (visitor: Page) =>
+    Number((await main(visitor).locator('.guide__bar span').getAttribute('style'))?.match(/[\d.]+/)?.[0]);
+  await expect.poll(async () => Math.min(await bar(page), await bar(other)), SOON).toBeGreaterThan(0.7);
+  await passTime(46);
+  for (const visitor of [page, other]) {
+    await button(visitor, 'Collect').click(SOON);
+    await expect(title(visitor, RESULT)).toBeVisible(SOON);
+  }
+  await other.context().close();
+});
+
+test('while one price is low, a guest starts in a round whose price is up', async ({ page }) => {
+  test.setTimeout(90_000);
+  const [first, second] = await twoPrices();
+  await payGuests(page);
+  await drop();
+  const account = await buy(page);
+  expect([await hasJoined(first, account), await hasJoined(second, account)]).toEqual([false, true]);
+  await button(page, 'Let the price fall').click();
+  await expect(title(page, 'The price has fallen')).toBeVisible(SOON);
+});
+
+test('when the price falls while a guest is sealing, it goes on in a round whose price is up', async ({ page }) => {
+  test.setTimeout(120_000);
+  const [first, second] = await twoPrices();
+  await payGuests(page);
+  await page.goto('/#/try');
+  await hold(page, 'sealing');
+  await button(page, 'Buy protection').click();
+  await expect(main(page).getByRole('status')).toContainText('Sealing what you buy', SOON);
+  await drop();
+  await expect(main(page).getByRole('alert')).toHaveText(
+    `The price in round ${String(first)} was low, so you go on with round ${String(second)}. Nothing was charged.`,
+    SOON,
+  );
+  await shot(page, '38-price-low-goes-on');
+  // The first price comes back, and that is no reason to go back.
+  await passTime(DROP_SECONDS + REST_SECONDS + 10);
+  await letGo(page, 'sealing');
+  await expect(title(page, 'Now let the price fall')).toBeVisible(SOON);
+  const account = await guestOf(page);
+  expect([await hasJoined(first, account), await hasJoined(second, account)]).toEqual([false, true]);
+  expect(await sent(account)).toBe(4);
+});
+
+test('with every price low, it counts down to the one that is back up first', async ({ page }) => {
+  const [first, second] = await twoPrices();
+  await payGuests(page);
+  await drop(OTHER_FEED);
+  await passTime(300);
+  await drop();
+  await page.goto(`/#/try/${String(first)}`);
+  await expect(title(page, 'The demo price is low right now')).toBeVisible(SOON);
+  await expect(main(page)).toContainText(/It opens again in [45] minutes/);
+  await passTime(310);
+  await button(page, 'Buy protection').click(SOON);
+  await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`), SOON);
+});
+
+test('doing it again starts at once where another price is up', async ({ page }) => {
+  test.setTimeout(150_000);
+  const [, second] = await twoPrices();
+  await payGuests(page);
+  const account = await buy(page);
+  await button(page, 'Let the price fall').click();
+  await waitOut(page);
+  await button(page, 'Collect').click(SOON);
+  await expect(title(page, RESULT)).toBeVisible(SOON);
+  await expect(main(page)).not.toContainText('You can do it again');
+  // Each half of the headline has a line of its own.
+  const line = main(page).locator('.guide__received');
+  expect(
+    await line.evaluate((one) => one.getBoundingClientRect().height / parseFloat(getComputedStyle(one).fontSize)),
+  ).toBeLessThan(1.5);
+  await shot(page, '39-again-at-once');
+  await button(page, 'Do it again').click();
+  await button(page, 'Buy protection').click(SOON);
+  await expect(title(page, 'Now let the price fall')).toBeVisible(SOON);
+  const next = await guestOf(page);
+  expect(next).not.toBe(account);
+  expect(await hasJoined(second, next)).toBe(true);
+});
+
+test('the other demo contracts are listed once, one tap from every page', async ({ page }) => {
+  await page.goto('/#/rounds');
+  const footer = page.getByRole('contentinfo');
+  await expect(footer.getByRole('listitem')).toHaveCount(5);
+  await footer.getByRole('link', { name: 'The other demo prices and helpers' }).click();
+  await expect(title(page, 'The other demo prices and helpers')).toBeVisible();
+  await expect(page).toHaveTitle(/^The other demo prices and helpers/);
+  const [{ feed, helper }] = DEPLOYMENT.demoPairs as [(typeof DEPLOYMENT.demoPairs)[number]];
+  for (const [name, address] of [
+    ['Demo price 2', feed],
+    ['Demo helper 2', helper],
+  ] as const) {
+    await expect(main(page).getByRole('link', { name: `${name} on BscScan` })).toHaveAttribute(
+      'href',
+      `https://testnet.bscscan.com/address/${address}`,
+    );
+  }
+  await expect(main(page).getByRole('listitem')).toHaveCount(2);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const { SHOTS } = process.env;
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/40-demo-contracts-${String(width)}.png`, fullPage: true });
+  }
+});
+
 test('doing it again makes a new guest wallet', async ({ page }) => {
   test.setTimeout(170_000);
   await demoRound();
@@ -1008,7 +1161,7 @@ test('a purchase that a drop has just overtaken is refused, and goes on by itsel
   await chain.mine({ blocks: 1 });
   await chain.setAutomine(true);
   await expect(title(page, 'The demo price is low right now')).toBeVisible(SOON);
-  await expect(main(page)).toContainText('This page goes on by itself once it is back up.');
+  await expect(main(page)).toContainText('goes on by itself as soon as the price in an open round is back up.');
   expect(await sent(account)).toBe(3);
   await passTime(DROP_SECONDS + 5);
   await expect(title(page, 'The price is going back up')).toBeVisible(SOON);
