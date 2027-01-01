@@ -516,10 +516,13 @@ test('no log and no record holds the seed or an IP address', async () => {
 });
 
 test('without a seed, or with a short one, it is not ready', async () => {
-  for (const seed of [undefined, 'x'.repeat(39)]) {
+  for (const [seed, why] of [
+    [undefined, 'no-seed'],
+    ['x'.repeat(39), 'short-seed'],
+  ] as const) {
     await site.update(options(seed));
     origin = (await site.listen()).url.origin;
-    expect(await status()).toEqual({ address: null, ready: false, code: 'not-ready' });
+    expect(await status()).toEqual({ address: null, ready: false, code: 'not-ready', why });
     expect(await pay(newAddress())).toEqual({ code: 'not-ready' });
   }
 });

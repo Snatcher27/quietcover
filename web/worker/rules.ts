@@ -48,7 +48,9 @@ export type Code =
   | 'ready';
 
 export type Answer = { code: Code; hash?: string };
-export type Status = { address: string | null; ready: boolean; code: Code };
+/** Why it is not ready, for the owner. It says nothing about a seed but that it is missing or too short. */
+export type Why = 'no-seed' | 'short-seed' | 'failed';
+export type Status = { address: string | null; ready: boolean; code: Code; why?: Why };
 
 const MIN_SEED = 40;
 /** The seed without the spaces a phone may add, or nothing if it is too short. */

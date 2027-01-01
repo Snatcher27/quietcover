@@ -122,7 +122,9 @@ export class GuestPayer extends DurableObject<Env> {
   /** The address that pays, and whether a guest who asks now would be paid. */
   async status(ip: string): Promise<Status> {
     const keys = await this.#getKeys();
-    if (!keys) return { address: null, ready: false, code: 'not-ready' };
+    if (!keys) {
+      return { address: null, ready: false, code: 'not-ready', why: this.env.GUEST_SEED ? 'short-seed' : 'no-seed' };
+    }
     const { address } = keys.account;
     let code: Code = this.#limit(await this.#visitor(keys, ip)) ?? 'ready';
     if (code === 'ready') {

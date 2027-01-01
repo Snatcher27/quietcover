@@ -3,7 +3,7 @@
 import { isAddress } from 'viem';
 
 import type { Env } from './payer';
-import type { Code } from './rules';
+import type { Code, Why } from './rules';
 
 export { GuestPayer } from './payer';
 
@@ -23,7 +23,7 @@ const STATUS: Record<Code, number> = {
 };
 
 /** public/_headers does not apply to what the Worker answers itself. */
-const answer = (body: { code: Code }, status = STATUS[body.code], headers = {}) =>
+const answer = (body: { code: Code; why?: Why }, status = STATUS[body.code], headers = {}) =>
   Response.json(body, {
     status,
     headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
@@ -84,7 +84,7 @@ export default {
     } catch (error) {
       // The name only: a message may quote what was sent.
       console.error('guest:', error instanceof Error ? error.name : 'unknown error');
-      return answer({ code: 'not-ready' });
+      return answer({ code: 'not-ready', why: 'failed' });
     }
   },
 } satisfies ExportedHandler<Env>;
