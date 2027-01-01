@@ -16,7 +16,7 @@ export const isRefusal = (error: unknown) =>
   [...causes(error)].some(({ code, message }) => code === 4001 || /user (rejected|denied)/i.test(message));
 
 /** As guestSigner.ts says it. */
-const TOO_DEAR = /too high a gas price/;
+const TOO_DEAR = 'too high a gas price';
 const TOO_LITTLE = /insufficient funds|exceeds the balance/i;
 
 /** Whether nothing can have been sent. A wallet may also fail after it has sent a transaction. The guest wallet knows. */
@@ -37,7 +37,7 @@ export function walletProblem(error: unknown, otherwise = 'Your wallet reported 
     if (TOO_LITTLE.test(message)) {
       return 'This wallet does not have enough tBNB for the network fee.';
     }
-    if (TOO_DEAR.test(message)) {
+    if (message.includes(TOO_DEAR)) {
       return 'The network’s fees are higher than a guest wallet pays. Wait until they are lower.';
     }
     if (NO_ANSWER.test(name)) return 'BNB testnet did not answer.';

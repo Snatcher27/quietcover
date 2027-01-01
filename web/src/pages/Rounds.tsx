@@ -2,11 +2,10 @@ import { Link } from 'react-router';
 
 import { DropPrice } from '../components/DropPrice';
 import { MoveForward } from '../components/MoveForward';
-import { Opening } from '../components/Opening';
 import { RoundCard } from '../components/RoundCard';
-import { SealedCard } from '../components/SealedCard';
+import { Drawing } from '../components/Scene';
 import { Button, Loading, Notice } from '../components/ui';
-import { DEMO_HELPER, OWN_EXAMPLE } from '../lib/config';
+import { DEMO_HELPER } from '../lib/config';
 import { useChainNow, useRounds, type Snapshot } from '../lib/contract';
 import { visitorRound } from '../lib/drop';
 import { formatTime } from '../lib/format';
@@ -81,11 +80,14 @@ function RoundList({ snapshot }: { snapshot: Snapshot }) {
         </details>
       )}
       <Rules />
+      <p className="section__next">
+        <Link to="/privacy">What is public, and what is sealed</Link>
+      </p>
     </div>
   );
 }
 
-export function Rounds() {
+export default function Rounds() {
   const query = useRounds();
   const { data, isFetching, refetch } = query;
   const failing = isFailing(query);
@@ -95,45 +97,26 @@ export function Rounds() {
     </Button>
   );
   return (
-    <>
-      <Opening />
-      {OWN_EXAMPLE && (
-        <section className="page section numbers" aria-labelledby="numbers">
-          <div>
-            <h2 id="numbers">Your numbers stay sealed</h2>
-            <p>
-              Your side, your amount and your payout are encrypted on the chain. That your wallet joined a round, and
-              when, stays visible.
-            </p>
-            <p className="fine">
-              The card is a real record: round {OWN_EXAMPLE.round} on BNB testnet, with one of our own test wallets and
-              test money.
-            </p>
-          </div>
-          <SealedCard example={OWN_EXAMPLE} />
-        </section>
-      )}
-      <section className="page section rounds" aria-labelledby="rounds">
-        {/* Links from the menu and from other pages lead here. */}
-        <h2 id="rounds" tabIndex={-1}>
-          Open rounds
-        </h2>
-        {failing &&
-          (data ? (
-            <Notice title="BNB testnet is not answering" action={retry}>
-              Prices and statuses below are from {formatTime(data.time)} and may have changed.
-            </Notice>
-          ) : (
-            <Notice title="The rounds could not be loaded" action={retry}>
-              BNB testnet did not answer. Check your internet connection, then try again.
-            </Notice>
-          ))}
-        {data ? <RoundList snapshot={data} /> : !failing && <Loading what="the rounds" />}
-      </section>
-      <div className="page">
-        <Privacy />
-      </div>
-    </>
+    <div className="page join">
+      <header className="head">
+        <div>
+          <h1>Rounds</h1>
+          <p>In a round, some people buy protection, and others put up the money that pays them.</p>
+        </div>
+        <Drawing />
+      </header>
+      {failing &&
+        (data ? (
+          <Notice title="BNB testnet is not answering" action={retry}>
+            Prices and statuses below are from {formatTime(data.time)} and may have changed.
+          </Notice>
+        ) : (
+          <Notice title="The rounds could not be loaded" action={retry}>
+            BNB testnet did not answer. Check your internet connection, then try again.
+          </Notice>
+        ))}
+      {data ? <RoundList snapshot={data} /> : !failing && <Loading what="the rounds" />}
+    </div>
   );
 }
 
@@ -177,71 +160,5 @@ function Rules() {
         </li>
       </ol>
     </details>
-  );
-}
-
-function Privacy() {
-  return (
-    <section className="section" aria-labelledby="privacy">
-      <h2 id="privacy">What is public, and what is sealed</h2>
-      <div className="privacy">
-        <div>
-          <h3>Anyone can see</h3>
-          <ul>
-            <li>Your wallet address, and when you joined and collected</li>
-            <li>The terms of each round, its price checks and its outcome</li>
-            <li>Whether at least 3 buyers and 3 investors joined, as a yes or no</li>
-            <li>Any amount of ordinary test USDC you make private, or turn back into ordinary test USDC</li>
-          </ul>
-        </div>
-        <div className="privacy__sealed">
-          <h3>Only you can open</h3>
-          <ul>
-            <li>Whether you bought cover or invested</li>
-            <li>Your amount and your premium</li>
-            <li>How much cover you got, and your payout</li>
-          </ul>
-        </div>
-        <div className="privacy__sealed">
-          <h3>Nobody is allowed to open</h3>
-          <ul>
-            <li>The total cover, investments and premiums in a round</li>
-            <li>How many buyers and how many investors joined</li>
-          </ul>
-        </div>
-      </div>
-      <details>
-        <summary>Who holds the key, and what can still be worked out</summary>
-        <div className="notes">
-          <div>
-            <h3>How it works while sealed</h3>
-            <p>
-              The contract adds up the totals, checks that cover never exceeds the money behind it, and works out every
-              payout on the encrypted numbers. It never opens them, and no one, including us, can change it to let
-              someone in.
-            </p>
-          </div>
-          <div>
-            <h3>Who holds the key</h3>
-            <p>
-              Zama’s network does, split between its operators. They open a value only for someone the contract allows,
-              and you prove that is you with a wallet signature. You are trusting that enough of them do not break this
-              rule together. Private balances are kept by Zama’s test token, which Zama can update.
-            </p>
-          </div>
-          <div>
-            <h3>What can still be worked out</h3>
-            <p>
-              If you invest, your own return shows quite exactly how the round’s premiums, or its payouts, compare with
-              all the money invested. When amounts are round numbers, that can be enough to estimate the totals. If your
-              cover is only partly filled, you learn the share every buyer got. Someone who controlled every other
-              wallet in a round could estimate your amount. In a demo round with one place left, that is us: the six
-              wallets already in it are ours, so we can work out the side, and nearly the amount, of a visitor who is
-              the only other one.
-            </p>
-          </div>
-        </div>
-      </details>
-    </section>
   );
 }

@@ -123,7 +123,7 @@ test('without a wallet, from the first page to the payout in three presses', asy
   const said = listen(page);
   const coinIs = (place: string) => expect(scene(page)).toHaveAttribute('data-place', place);
   await page.goto('/');
-  await page.getByRole('link', { name: 'Try it', exact: true }).click();
+  await main(page).getByRole('link', { name: 'Try it' }).first().click();
 
   await expect(title(page, 'Try it now, without a wallet')).toBeVisible();
   await expect(main(page)).toContainText('Free demo, about 3 minutes');

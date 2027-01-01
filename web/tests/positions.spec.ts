@@ -346,7 +346,7 @@ test('a visitor who joined nothing can move a round from its cutoff to its end',
   await fillRound(id);
   await addWallet(page, await newAccount());
   await passTime((await timeLeft(id)) - 60);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(card(page, id)).toBeVisible();
   // Nothing is offered that the contract would refuse.
   await expect(card(page, id).getByRole('group', { name: /^Next step/ })).toHaveCount(0);
@@ -390,7 +390,7 @@ test('two people pressing at the same time ends calmly, before sending and after
   const wallet = await addWallet(page, await newAccount());
   await passTime(2 * 3_600);
   await page.clock.install();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(button(page, 'Close joining')).toBeVisible();
 
   // Someone else is faster by a moment: seen before the wallet is asked. Until then, the page does not look
@@ -443,7 +443,7 @@ test('a price check that is no longer due is not put down to someone else', asyn
   await setPrice(95_000_000n);
   const wallet = await addWallet(page, await newAccount());
   await page.clock.install();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(button(page, 'Check the price')).toBeVisible();
   // The page does not look again by itself before the button is pressed.
   await page.waitForLoadState('networkidle');
@@ -481,7 +481,7 @@ test('a step that failed by itself is not put down to someone who does it later'
   await startCover(id);
   await setPrice(95_000_000n);
   await addWallet(page, await newAccount());
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await chain.setAutomine(false);
   try {
     await button(page, 'Check the price').click();
@@ -505,7 +505,7 @@ test('when the public answer does not come, it can be asked for again', async ({
   await passTime(2 * 3_600);
   await send('closeJoining', id);
   await addWallet(page, await newAccount());
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(button(page, 'Get the answer')).toBeVisible();
   await page.evaluate(() => {
     const refused = Promise.reject(new Error('busy'));

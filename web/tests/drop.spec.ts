@@ -126,7 +126,7 @@ test('during a drop nobody can join: the page says so first, and goes on by itse
   await prepare(account, 1_000n);
   const wallet = await addWallet(page, account);
   await drop();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   const why =
     /Someone dropped the demo price to \$0\.90, and nobody can join at or below \$0\.99\. It opens again in \d+ minutes/;
   await expect(card(page, id)).toContainText('Joining is paused');
@@ -153,7 +153,7 @@ test('during a drop nobody can join: the page says so first, and goes on by itse
 test('joining also stops while a price is out of date or too low, and the card says so', async ({ page }) => {
   const id = await openRound(6, { maxAges: [300] });
   await passTime(400);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(card(page, id)).toContainText('The demo price is out of date, and nobody can join without a fresh one.');
   await setPrice(99_000_000n);
   await page.goto(`/#/join/${String(id)}`);
@@ -186,7 +186,7 @@ test('when the last place goes, the visitor is led to another round, with the ch
 test('a drop by someone else is shown to all, with the time left, and none is offered on top', async ({ page }) => {
   const id = await running();
   await drop();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   // Without a wallet the way to the payout is just as clear.
   await expect(card(page, id)).toContainText('The demo price is $0.90 for another 9 minutes');
   await expect(card(page, id)).toContainText('Check the price now. The first check starts the timer.');
@@ -216,7 +216,7 @@ test('the check that opens the payout is there until the drop ends', async ({ pa
   await send('observe', id);
   await passTime(60);
   await addWallet(page, await newAccount());
-  await page.goto('/');
+  await page.goto('/#/rounds');
   // About 20 seconds are left, and the price has been low for longer than it takes.
   await expect(card(page, id)).toContainText(/Your transaction must arrive within \d+ seconds\./);
   await expect(card(page, id)).toContainText('After that, this drop can no longer open the payout.');
@@ -230,7 +230,7 @@ test('a missed deadline is not said to restart the timer if the drop has no time
   await passTime(DROP_SECONDS - 270);
   await send('observe', id);
   await passTime(60);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(card(page, id)).toContainText('After that, this drop can no longer open the payout.');
 });
 
@@ -238,7 +238,7 @@ test('someone who was a moment too late keeps their place, for a check and for a
   const id = await running();
   await addWallet(page, await newAccount());
   await page.clock.install();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   // The page does not look again by itself before a button is pressed.
   const freeze = async () => {
     await page.waitForLoadState('networkidle');
@@ -270,7 +270,7 @@ test('with two rounds under way, the focus stays with the one that was acted on'
   for (const id of ids) await fillRound(id);
   for (const id of ids.reverse()) await startCover(id);
   await addWallet(page, await newAccount());
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(button(page, 'Drop the demo price')).toHaveCount(2);
   const [upper, lower] = [page.getByRole('article').nth(0), page.getByRole('article').nth(1)];
   await lower.getByRole('button', { name: 'Drop the demo price' }).click();
@@ -285,7 +285,7 @@ for (const connected of [true, false]) {
   test(`what a stranger does with the price leaves ${who} where they are`, async ({ page }) => {
     const id = await running();
     if (connected) await addWallet(page, await newAccount());
-    await page.goto('/');
+    await page.goto('/#/rounds');
     await expect(card(page, id)).toContainText('This lowers the demo price');
     const place = () => page.evaluate(() => [scrollY, document.activeElement === document.body]);
     await drop();
@@ -305,7 +305,7 @@ test('a price check is not sent once the drop is over', async ({ page }) => {
   await passTime(60);
   const wallet = await addWallet(page, await newAccount());
   await page.clock.install();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(button(page, 'Check the price')).toBeVisible();
   await page.waitForLoadState('networkidle');
   await page.clock.pauseAt(Date.now() + 1_000);
@@ -320,7 +320,7 @@ test('two people dropping at once ends calmly, before sending and after', async 
   const id = await running();
   const wallet = await addWallet(page, await newAccount());
   await page.clock.install();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(button(page, 'Drop the demo price')).toBeVisible();
   // The page does not look again by itself before the button is pressed.
   await page.waitForLoadState('networkidle');
@@ -362,7 +362,7 @@ test('two people dropping at once ends calmly, before sending and after', async 
 test('a round that ends too soon says so instead of offering a drop', async ({ page }) => {
   const id = await running();
   await passTime(86_400 - 200);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(card(page, id)).toContainText('Too late to see a payout in this round');
   await expect(card(page, id)).toContainText('When cover ends, the round will most likely finish without one.');
   await expect(button(page, 'Drop the demo price')).toHaveCount(0);
@@ -371,7 +371,7 @@ test('a round that ends too soon says so instead of offering a drop', async ({ p
 test('a round on the owner’s demo price has no such button, and is not the one to take', async ({ page }) => {
   const id = await openRound(7);
   await fillRound(id);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(card(page, id)).toBeVisible();
   await expect(main(page).getByRole('link', { name: /^Try round/ })).toHaveCount(0);
   await startCover(id);
@@ -385,7 +385,7 @@ test('at 390 px the drop fits', async ({ page }) => {
   const id = await running();
   await openVisitorRound().then(fillRound);
   await drop();
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(card(page, id)).toContainText('The demo price is $0.90');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

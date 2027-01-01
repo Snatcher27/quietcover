@@ -85,7 +85,7 @@ for (const terms of [NEW, OLD]) {
     const draws = await countDraws(page);
     const coinIs = (place: string) => expect(scene(page)).toHaveAttribute('data-place', place);
     await page.goto('/');
-    await page.getByRole('link', { name: 'Try it', exact: true }).click();
+    await main(page).getByRole('link', { name: 'Try it' }).first().click();
 
     // Without a wallet, the page offers a guest wallet first. guest.spec.ts goes that way.
     await button(page, 'Use my own wallet').click();

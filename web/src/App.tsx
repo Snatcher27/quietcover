@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { HashRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router';
+import { HashRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router';
 
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NetworkNotice } from './components/NetworkNotice';
+import { Opening } from './components/Opening';
 import { Loading } from './components/ui';
 import { WalletButton } from './components/WalletButton';
 import { ADDRESSES, DEMO_HELPER, explorerUrl, sourceUrl, PUBLIC_DEMO_FEED } from './lib/config';
@@ -10,11 +11,14 @@ import { canCloseEarly } from './lib/roundStatus';
 import { useIsNarrow } from './lib/useIsNarrow';
 import { ROUNDS, usePageChange } from './lib/usePageChange';
 import { useUnfinishedDemo } from './lib/useUnfinishedDemo';
-import { Rounds } from './pages/Rounds';
 import Tour from './pages/Tour';
 
 /** Add a page here and to the routes below. */
 const NAV = [
+  { to: '/try', label: 'Try it' },
+  { to: '/tour', label: 'How it works' },
+];
+const MORE = [
   { to: ROUNDS, label: 'Rounds' },
   { to: '/positions', label: 'Your positions' },
   { to: '/public', label: 'Public view' },
@@ -28,7 +32,9 @@ const CONTRACTS = [
   ...(DEMO_HELPER ? [{ name: 'Demo helper', address: DEMO_HELPER }] : []),
 ];
 
-// Downloads of their own, as they bring Zama's SDK.
+// Downloads of their own. Most of them bring Zama's SDK.
+const Rounds = lazy(() => import('./pages/Rounds').catch(() => ({ default: NotLoaded })));
+const Privacy = lazy(() => import('./pages/Privacy').catch(() => ({ default: NotLoaded })));
 const Join = lazy(() => import('./pages/Join').catch(() => ({ default: NotLoaded })));
 const Positions = lazy(() => import('./pages/Positions').catch(() => ({ default: NotLoaded })));
 const Try = lazy(() => import('./pages/Try').catch(() => ({ default: NotLoaded })));
@@ -91,13 +97,17 @@ const Logo = () => (
 );
 
 function Menu() {
-  // Only on a phone does it have to be opened.
-  const [isOpen, setOpen] = useState(false);
+  // Only on a phone does the menu itself have to be opened. "More" is a part of it.
+  const [open, setOpen] = useState<'menu' | 'more' | null>(null);
+  const isOpen = open !== null;
+  const close = () => {
+    setOpen(null);
+  };
   const nav = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!isOpen) return;
     const closeOutside = ({ target }: PointerEvent) => {
-      if (!nav.current?.contains(target as Node)) setOpen(false);
+      if (!nav.current?.contains(target as Node)) setOpen(null);
     };
     document.addEventListener('pointerdown', closeOutside);
     return () => {
@@ -110,13 +120,13 @@ function Menu() {
       aria-label="Main"
       onBlur={({ currentTarget, relatedTarget }) => {
         // Null when the window itself loses the focus, or a tap lands on nothing.
-        if (relatedTarget && !currentTarget.contains(relatedTarget)) setOpen(false);
+        if (relatedTarget && !currentTarget.contains(relatedTarget)) close();
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !isOpen) return;
-        setOpen(false);
-        // What had the focus in the list is gone.
-        nav.current?.querySelector('button')?.focus();
+        close();
+        // What had the focus in the list is gone. On a phone this is "Menu", else "More".
+        [...(nav.current?.querySelectorAll('button') ?? [])].find((one) => one.checkVisibility())?.focus();
       }}
     >
       <button
@@ -125,29 +135,45 @@ function Menu() {
         aria-expanded={isOpen}
         aria-controls="menu"
         onClick={() => {
-          setOpen(!isOpen);
+          setOpen(isOpen ? null : 'menu');
         }}
       >
         Menu
       </button>
       <ul id="menu" className={`nav${isOpen ? ' is-open' : ''}`}>
-        {NAV.map(({ to, label }) => (
-          <li key={to}>
-            <NavLink
-              to={to}
-              end={to === ROUNDS}
-              onClick={() => {
-                setOpen(false);
-              }}
-            >
-              {label}
-            </NavLink>
-          </li>
-        ))}
+        <NavLinks links={NAV} close={close} />
+        <li>
+          <button
+            type="button"
+            className="nav__more"
+            aria-expanded={open === 'more'}
+            aria-controls="more"
+            onClick={() => {
+              setOpen(open === 'more' ? 'menu' : 'more');
+            }}
+          >
+            More
+          </button>
+          <ul id="more" className={`nav__list${open === 'more' ? ' is-open' : ''}`}>
+            <NavLinks links={MORE} close={close} />
+          </ul>
+        </li>
       </ul>
     </nav>
   );
 }
+
+const NavLinks = ({ links, close }: { links: typeof NAV; close: () => void }) =>
+  links.map(({ to, label }) => (
+    <li key={to}>
+      <NavLink to={to} onClick={close}>
+        {label}
+      </NavLink>
+    </li>
+  ));
+
+/** The first page. The rounds were a part of it before, and old links still name that part. */
+const Home = () => (useLocation().hash === '#rounds' ? <Navigate to={ROUNDS} replace /> : <Opening />);
 
 function Site() {
   const main = useRef<HTMLElement>(null);
@@ -194,7 +220,9 @@ function Site() {
             }
           >
             <Routes>
-              <Route path="/" element={<Rounds />} />
+              <Route path="/" element={<Home />} />
+              <Route path={ROUNDS} element={<Rounds />} />
+              <Route path="/privacy" element={<Privacy />} />
               <Route path="/try/:id?" element={<Try />} />
               <Route path="/tour/:screen?" element={<Tour />} />
               <Route path="/join/:id" element={<Join />} />

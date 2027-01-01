@@ -1,4 +1,4 @@
-// The top of the first page: three short texts, one after the other, over a picture that stays in place and follows the
+// The first page: what this is, and how it works in three steps, over a picture that stays in place and follows the
 // scrolling. The texts are ordinary parts of the page, so that links, a search and a screen reader find them.
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router';
@@ -14,7 +14,7 @@ import { DemoBadge } from './ui';
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 
-/** How many of the texts have been passed: 1.5 is half way from the second to the third. */
+/** How many of the steps have been passed: 1.5 is half way from the second to the third. Before the first it is 0. */
 function passed(stage: HTMLElement): number {
   const texts = [...stage.querySelectorAll<HTMLElement>('.opening__text')];
   const y = -stage.getBoundingClientRect().top;
@@ -25,7 +25,7 @@ function passed(stage: HTMLElement): number {
   const [text, next] = [texts[at], texts[at + 1]];
   if (!text) return 0;
   const height = next ? next.offsetTop - text.offsetTop : innerHeight;
-  return Math.max(0, at + (y - text.offsetTop) / height);
+  return Math.max(0, at - 1 + (y - text.offsetTop) / height);
 }
 
 /** On a phone, the coin has what the longest text leaves free. */
@@ -90,6 +90,11 @@ export function Opening() {
     };
   }, [at]);
 
+  const start = (
+    <Link className="button" to={unfinished === undefined ? '/try' : `/try/${String(unfinished.id)}`}>
+      {unfinished === undefined ? 'Try it' : 'Continue the demo'}
+    </Link>
+  );
   return (
     <div ref={stage} className="opening">
       <div className="opening__picture">
@@ -100,19 +105,11 @@ export function Opening() {
           <div>
             <h1>Your dollar slips. You don’t.</h1>
             <p>
-              Private cover for the day a stablecoin loses its dollar. A test version on BNB testnet, with free test
-              money.
+              Private protection for digital dollars, such as USDT. If they lose value and stay low, you get paid. This
+              is a test version, with free test money.
             </p>
             <div className="opening__acts">
-              {unfinished === undefined ? (
-                <Link className="button" to="/try">
-                  Try it
-                </Link>
-              ) : (
-                <Link className="button" to={`/try/${String(unfinished.id)}`}>
-                  Continue the demo
-                </Link>
-              )}
+              {start}
               <Link className="button button--quiet" to="/tour">
                 See how it works
               </Link>
@@ -123,6 +120,18 @@ export function Opening() {
           <>
             <div className="opening__text">
               <div>
+                <h2>1. Buy protection</h2>
+                <p>
+                  You pay a little now. Everyone can see that you joined a round, but not what you bought. That is
+                  sealed.
+                </p>
+                <p>
+                  <Link to="/privacy">What others can still see</Link>
+                </p>
+              </div>
+            </div>
+            <div className="opening__text">
+              <div>
                 <p className="opening__number">
                   {/* A screen reader gets the number at which it ends, not each one on the way. */}
                   <span ref={price} className="is-low" aria-hidden="true">
@@ -131,11 +140,10 @@ export function Opening() {
                   <span className="hidden">{formatPrice(OWN_EXAMPLE.dropped8)}</span>
                   <DemoBadge />
                 </p>
-                <h2>At $0.97 or below, your cover starts to count</h2>
+                <h2>2. The price falls</h2>
                 <p>
-                  Anyone can check the price on the chain. If it stays low long enough, the round pays out. In our round{' '}
-                  {OWN_EXAMPLE.round}, that was {formatDuration(OWN_EXAMPLE.lowFor)}, and the demo price fell to{' '}
-                  {formatPrice(OWN_EXAMPLE.dropped8)}.
+                  If it stays at $0.97 or lower for long enough, your protection pays. In our round {OWN_EXAMPLE.round},
+                  that took {formatDuration(OWN_EXAMPLE.lowFor)}.
                 </p>
               </div>
             </div>
@@ -147,13 +155,12 @@ export function Opening() {
                   </span>
                   <span className="hidden">{formatAmount(OWN_EXAMPLE.received)}</span>
                 </p>
-                <h2>
-                  We paid {formatAmount(OWN_EXAMPLE.paid)}. We received {formatAmount(OWN_EXAMPLE.received)}.
-                </h2>
+                <h2>3. You get paid</h2>
                 <p>
-                  Investors put up the money before cover starts, so the cover you get is backed when the price falls.
-                  This was our own wallet in round {OWN_EXAMPLE.round}, with test money.
+                  In round {OWN_EXAMPLE.round}, our own wallet paid {formatAmount(OWN_EXAMPLE.paid)} and received{' '}
+                  {formatAmount(OWN_EXAMPLE.received)}, in test money. Others had put that money up before.
                 </p>
+                <div className="opening__acts">{start}</div>
               </div>
             </div>
           </>

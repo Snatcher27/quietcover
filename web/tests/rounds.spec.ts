@@ -99,7 +99,7 @@ for (const width of [1280, 390]) {
     await showDetails(page);
     await page.setViewportSize({ width, height: 850 });
     await mock(page, chain());
-    await page.goto('/');
+    await page.goto('/#/rounds');
 
     const live = round(page, 0);
     await expect(live).toContainText('USDT at or below $0.97 for 10 minutes');
@@ -132,7 +132,7 @@ for (const width of [1280, 390]) {
 
 test('nodes that never answer lead to a retry message within 20 seconds', async ({ page }) => {
   await page.route(/bsc-testnet/, () => undefined);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(page.getByRole('alert')).toContainText('The rounds could not be loaded', { timeout: 20_000 });
 });
 
@@ -141,7 +141,7 @@ test('retrying after a failed first load keeps the message and the focus until t
 }) => {
   const down = { now: true };
   await mock(page, chain(), down);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   const button = page.getByRole('alert').getByRole('button');
   await expect(button).toHaveText('Try again');
   await page.unrouteAll();
@@ -213,7 +213,7 @@ for (const width of [390, 1280]) {
 test('a failed RPC shows a retry message, and trying again loads the rounds', async ({ page }) => {
   const down = { now: true };
   await mock(page, chain(), down);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(page.getByRole('alert')).toContainText('The rounds could not be loaded');
   await expect(page.getByRole('article')).toHaveCount(0);
   down.now = false;
@@ -224,7 +224,7 @@ test('a failed RPC shows a retry message, and trying again loads the rounds', as
 
 test('while the first answer is awaited, no numbers are shown', async ({ page }) => {
   await page.route(/bsc-testnet/, () => undefined);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(page.getByText('Reading the rounds from BNB testnet.')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(0);
 });
@@ -232,7 +232,7 @@ test('while the first answer is awaited, no numbers are shown', async ({ page })
 test('times follow the chain when the device clock is wrong', async ({ page }) => {
   await page.clock.install({ time: new Date('2001-01-01T00:00:00Z') });
   await mock(page, chain());
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(round(page, 0)).toContainText(/Joining closes in (2 days 0 hours|1 day 23 hours)\./);
   await expect(round(page, 0)).toContainText('Fresh.');
 });
@@ -242,7 +242,7 @@ test('an older answer never replaces a newer one, and a later failure keeps the 
   const state = chain();
   const down = { now: false };
   await mock(page, state, down);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(round(page, 0)).toContainText('4 of 20');
 
   // Notes every count that is ever on the page, however briefly.
@@ -294,7 +294,7 @@ test('says so when there are no rounds, and when none is open', async ({ page })
   const state = chain();
   state.rounds = [];
   await mock(page, state);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(page.getByText('There are no rounds yet.')).toBeVisible();
   state.rounds = [demoRound];
   await page.reload();
@@ -305,7 +305,7 @@ test('while cover runs on Chainlink, or on the owner’s demo price, no drop is 
   const state = chain();
   state.rounds = [{ ...demoRound, source: SOURCES.chainlink }, demoRound];
   await mock(page, state);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(page.getByRole('article')).toHaveCount(2);
   await expect(page.getByRole('article', { name: /^Round 0:/ })).toContainText('Cover is running');
   await expect(page.getByRole('main')).not.toContainText(/drop the demo price|has one place left/i);
@@ -321,7 +321,7 @@ test('a stale and a broken price say so, and finished rounds wait behind one lin
     ...Array.from({ length: 5 }, () => ({ ...demoRound, phase: 5, triggered: true })),
   ];
   await mock(page, state);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(round(page, 0)).toContainText('Out of date. Updated 1 day 6 hours ago. The limit is 1 day 2 hours');
   await expect(round(page, 1)).toContainText('No price');
   // Only a running round is checked, so only there does a bad price block anything.
@@ -343,7 +343,7 @@ test('a round that cannot be read is named, and the others are shown', async ({ 
   const state = chain();
   state.rounds = [undefined, demoRound];
   await mock(page, state);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(round(page, 1)).toBeVisible();
   await expect(page.getByText('Round 0 could not be read just now.')).toBeVisible();
   // It might be the one that is open.
@@ -357,7 +357,7 @@ test('once cover is over, the next step is marked and no drop is called too late
   const over = { ...demoRound, expiry: NOW - 60 };
   state.rounds = [liveRound, demoRound, over, { ...demoRound, phase: 3, triggered: true }];
   await mock(page, state);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(round(page, 0)).toContainText('is too late to pay out');
   await expect(round(page, 1)).toContainText('is too late to pay out');
   for (const id of [2, 3]) {
@@ -436,14 +436,14 @@ test('the keyboard reaches the content first, and an unknown route survives a re
 test('a main node that hangs does not hold up the first load for long', async ({ page }) => {
   await mock(page, chain());
   await page.route(/bsc-testnet\.bnbchain/, () => undefined);
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(round(page, 0)).toBeVisible({ timeout: 10_000 });
 });
 
 test('a link to another page starts it at its top, with the focus and a title of its own', async ({ page }) => {
   await mock(page, chain());
-  await page.goto('/');
-  await expect(page).toHaveTitle(/^QuietCover: private cover against/);
+  await page.goto('/#/rounds');
+  await expect(page).toHaveTitle('Rounds - QuietCover');
   await round(page, 1).getByRole('link', { name: 'See public record 1' }).click();
   await expect(page.getByRole('heading', { name: 'What the world sees, and what you see' })).toBeVisible();
   expect(await page.evaluate(() => scrollY)).toBe(0);
@@ -465,38 +465,52 @@ test('an unexpected error leaves a page that explains and offers a way on', asyn
       },
     });
   });
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await expect(page.getByRole('heading', { name: 'Something went wrong on this page' })).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Nothing you own is affected');
   await expect(page.getByRole('button', { name: 'Reload the page' })).toBeVisible();
   // A page that formats no number still works.
-  await page.getByRole('link', { name: 'Your positions' }).click();
+  await (await openMore(page)).getByRole('link', { name: 'Your positions' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Your positions' })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('the first page offers two things, and is short at 390 px with eight rounds', async ({ page }) => {
+test('the first page says what it is and how it works in three steps, and leads to the demo', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const state = chain();
-  const over = { ...demoRound, phase: 5, triggered: true };
-  state.rounds = [liveRound, over, over, liveRound, over, over, liveRound, liveRound];
-  await mock(page, state);
+  await mock(page, chain());
   await page.goto('/');
-  await expect(round(page, 0)).toBeVisible();
+  const main = page.getByRole('main');
   const hero = page.locator('.hero');
   await expect(hero.getByRole('link')).toHaveText(['Try it', 'See how it works']);
   await expect(hero.getByRole('link', { name: 'Try it' })).toHaveAttribute('href', '#/try');
   await expect(hero.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#/tour');
   await expect(hero.getByRole('link', { name: 'See how it works' })).toBeInViewport({ ratio: 1 });
-  // Every open round has one thing to do in sight, and the rest behind its details.
+  await expect(main).toContainText('with free test money');
+  await expect(main.getByRole('heading', { level: 2 })).toHaveText([
+    '1. Buy protection',
+    '2. The price falls',
+    '3. You get paid',
+  ]);
+  await expect(main.getByRole('link', { name: 'Try it' })).toHaveCount(2);
+  await expect(page.getByRole('article')).toHaveCount(0);
+  const height = await page.evaluate(() => document.querySelector('main')!.scrollHeight / innerHeight);
+  expect(height).toBeLessThanOrEqual(4);
+  // What can still be guessed is one tap away.
+  await main.getByRole('link', { name: 'What others can still see' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'What is public, and what is sealed' })).toBeVisible();
+  await expect(main).toContainText('the six wallets already in it are ours');
+});
+
+test('each open round has one thing to do in sight, and the rest behind its details', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = chain();
+  const over = { ...demoRound, phase: 5, triggered: true };
+  state.rounds = [liveRound, over, over, liveRound, over, over, liveRound, liveRound];
+  await mock(page, state);
+  await page.goto('/#/rounds');
+  await expect(round(page, 0)).toBeVisible();
   for (const one of await page.getByRole('article').all()) await expect(one.getByRole('link')).toHaveCount(1);
   await expect(round(page, 0).getByText('Wallets joined')).toBeHidden();
-  // Without the three texts over the picture, which are three and a half screens on their own.
-  const height = await page.evaluate(
-    () => document.documentElement.scrollHeight - (document.querySelector('.opening')?.clientHeight ?? 0),
-  );
-  console.log(`Height at 390 px with eight rounds, after the opening: ${String(height)} px`);
-  expect(height).toBeLessThan(4_000);
 });
 
 const coin = (page: Page) => scene(page).locator('.scene__coin');
@@ -511,7 +525,6 @@ test('without WebGL a still drawing stands in, and everything works', async ({ p
   const loaded = page.waitForResponse(/assets\/scene-/);
   await page.goto('/');
   await loaded;
-  await expect(round(page, 0)).toBeVisible();
   await expect(coin(page)).toBeVisible();
   await page.getByRole('link', { name: 'See how it works' }).click();
   await page.getByRole('link', { name: 'Next' }).click();
@@ -543,7 +556,6 @@ test('with reduced motion nothing moves by itself, and the picture still follows
   const draws = await countDraws(page);
   await mock(page, chain());
   await page.goto('/');
-  await expect(round(page, 0)).toBeVisible();
   await expect(coin(page)).toBeHidden();
   await page.waitForTimeout(500);
   const first = await draws();
@@ -557,6 +569,8 @@ test('with reduced motion nothing moves by itself, and the picture still follows
 });
 
 test('the picture rests while it is out of sight', async ({ page }) => {
+  // The end of the page fills such a screen.
+  await page.setViewportSize({ width: 390, height: 600 });
   const draws = await countDraws(page);
   await mock(page, chain());
   await page.goto('/');
@@ -577,7 +591,7 @@ for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await mock(page, chain());
-    for (const path of ['', 'tour/4', 'join/0', 'positions', 'public/1']) {
+    for (const path of ['', 'rounds', 'privacy', 'tour/4', 'join/0', 'positions', 'public/1']) {
       await page.goto(`/#/${path}`);
       await page.getByRole('heading').first().waitFor();
       const header = page.locator('.masthead');
@@ -593,86 +607,117 @@ for (const width of [320, 390, 768, 1280]) {
   });
 }
 
-const openRounds = (page: Page) => page.getByRole('heading', { name: 'Open rounds' });
-const topOf = (page: Page) => openRounds(page).evaluate((one) => one.getBoundingClientRect().top);
-
-for (const width of [390, 1280]) {
-  test(`at ${String(width)} px a reload of the address of the list lands on the list`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await mock(page, chain());
-    await page.goto('/#/#rounds');
-    // From the top, from the list and from the end, with the answer of the chain sooner or later.
-    for (const from of [0, 1, 0.5, 0, 1, 0.5]) {
-      await expect(round(page, 0)).toBeVisible();
-      await page.evaluate((share) => {
-        scrollTo(0, share * document.body.scrollHeight);
-      }, from);
-      await page.waitForTimeout(150);
-      await page.reload();
-      await expect(round(page, 0)).toBeVisible();
-      // The browser puts back the place it had kept late, if at all.
-      await page.waitForTimeout(400);
-      expect(await topOf(page)).toBeGreaterThan(68);
-      expect(await topOf(page)).toBeLessThan(200);
-    }
-    // From then on the browser keeps the places for Back again.
-    expect(await page.evaluate(() => history.scrollRestoration)).toBe('auto');
-  });
+/** What is under "More" in the menu. On a phone, the menu itself has to be opened first. */
+async function openMore(page: Page) {
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const menu = nav.getByRole('button', { name: 'Menu' });
+  if (await menu.isVisible()) await menu.click();
+  await nav.getByRole('button', { name: 'More' }).click();
+  return nav;
 }
 
-for (const width of [390, 1280]) {
-  test(`at ${String(width)} px links to the rounds land on the list from every page, and the logo on the top`, async ({
+test('the old address of the list leads to the page of the rounds, also after a reload', async ({ page }) => {
+  await mock(page, chain());
+  for (const old of ['/#/#rounds', '/#rounds']) {
+    await page.goto('about:blank');
+    await page.goto(old);
+    await expect(page).toHaveURL(/#\/?rounds$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Rounds' })).toBeVisible();
+    await expect(round(page, 0)).toBeVisible();
+    await page.reload();
+    await expect(round(page, 0)).toBeVisible();
+  }
+  await expect(page).toHaveTitle('Rounds - QuietCover');
+});
+
+for (const width of [360, 390, 1280]) {
+  test(`at ${String(width)} px the menu shows three things, and each leads to its page from its top`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
     await mock(page, chain());
-    const nav = page.getByRole('navigation', { name: 'Main' });
-    const press = async () => {
-      if (width < 821) await nav.getByRole('button', { name: 'Menu' }).click();
-      await nav.getByRole('link', { name: 'Rounds' }).click();
-    };
-    const landed = async () => {
-      await expect(openRounds(page)).toBeFocused();
-      await expect.poll(() => topOf(page)).toBeGreaterThan(68);
-      expect(await topOf(page)).toBeLessThan(200);
-      await expect(round(page, 0)).toBeInViewport();
-    };
     await page.goto('/');
-    await expect(round(page, 0)).toBeVisible();
-    await press();
-    await landed();
-    // Back leads to where one was.
-    await page.goBack();
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
-    await press();
-    await landed();
-    // Pressed again, from further down.
-    await page.evaluate(() => {
-      scrollTo(0, document.body.scrollHeight);
-    });
-    await press();
-    await landed();
-    await page.getByRole('link', { name: 'QuietCover', exact: true }).click();
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
-    await expect(page.getByRole('main')).toBeFocused();
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const open = async () => {
+      if (width < 821) await nav.getByRole('button', { name: 'Menu' }).click();
+    };
+    await open();
+    await expect(nav.getByRole('link')).toHaveText(['Try it', 'How it works']);
+    const more = nav.getByRole('button', { name: 'More' });
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await more.click();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await expect(nav.getByRole('link')).toHaveText([
+      'Try it',
+      'How it works',
+      'Rounds',
+      'Your positions',
+      'Public view',
+    ]);
+    for (const one of [...(await nav.getByRole('link').all()), more]) {
+      const box = (await one.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    if (width < 821) await nav.getByRole('button', { name: 'Menu' }).click();
+    else await more.click();
 
-    for (const path of ['join/0', 'positions', 'public/1', 'tour/2', 'try']) {
-      await page.goto(`/#/${path}`);
-      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-      await press();
-      await landed();
-      await page.goBack();
+    for (const [name, path, isMore] of [
+      ['Try it', 'try', false],
+      ['How it works', 'tour', false],
+      ['Rounds', 'rounds', true],
+      ['Your positions', 'positions', true],
+      ['Public view', 'public', true],
+    ] as const) {
+      await page.evaluate(() => {
+        scrollTo(0, document.body.scrollHeight);
+      });
+      if (isMore) await openMore(page);
+      else await open();
+      await nav.getByRole('link', { name }).click();
       await expect(page).toHaveURL(new RegExp(`#/${path}$`));
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+      await expect(page.getByRole('main')).toBeFocused();
+      await expect(nav.getByRole('link', { name: 'Rounds' })).toHaveCount(0);
     }
     await page.goto('/#/join/0');
     await page.getByRole('link', { name: 'All rounds' }).click();
-    await landed();
+    await expect(page).toHaveURL(/#\/rounds$/);
     await page.goto('/#/join/99');
     await page.getByRole('link', { name: 'Find an open round' }).click();
-    await landed();
+    await expect(round(page, 0)).toBeVisible();
+    await page.getByRole('link', { name: 'QuietCover', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Your dollar slips.' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   });
 }
+
+test('on a wide screen, More opens and closes with the keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mock(page, chain());
+  await page.goto('/#/tour');
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const more = nav.getByRole('button', { name: 'More' });
+  const first = nav.getByRole('link', { name: 'Rounds' });
+  await nav.getByRole('link', { name: 'How it works' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(first).toBeHidden();
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(first).toBeVisible();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+  await expect(first).toBeHidden();
+  await more.click();
+  await page.mouse.click(200, 600);
+  await expect(first).toBeHidden();
+});
 
 test('on a phone the menu closes when it is left, and the keyboard goes in the order of the screen', async ({
   page,
@@ -681,7 +726,7 @@ test('on a phone the menu closes when it is left, and the keyboard goes in the o
   await mock(page, chain());
   await page.goto('/#/positions');
   const menu = page.getByRole('button', { name: 'Menu' });
-  const first = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Rounds' });
+  const first = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Try it' });
   await menu.click();
   await expect(first).toBeVisible();
   await page.mouse.click(60, 500);
@@ -694,10 +739,12 @@ test('on a phone the menu closes when it is left, and the keyboard goes in the o
   await page.keyboard.press('Tab');
   await expect(menu).toBeFocused();
   await page.keyboard.press('Enter');
-  for (const name of ['Rounds', 'Your positions', 'Public view']) {
+  for (const name of ['Try it', 'How it works']) {
     await page.keyboard.press('Tab');
     await expect(header.getByRole('link', { name })).toBeFocused();
   }
+  await page.keyboard.press('Tab');
+  await expect(header.getByRole('button', { name: 'More' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(first).toBeHidden();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
@@ -719,7 +766,7 @@ test('on a phone no screen of the tour begins with something cut in half', async
     await expectWholeThings(page);
   }
   await page.goto('/#/try');
-  await expect(page.getByText('Free demo, about 4 minutes')).toBeVisible();
+  await expect(page.getByText('Free demo, about 3 minutes')).toBeVisible();
   await expectWholeThings(page);
 });
 
@@ -731,7 +778,7 @@ test('a phone held sideways has the first headline clear of the header', async (
   const header = await page.locator('.masthead').boundingBox();
   // The fade below the header is 18 px high.
   expect(box!.y).toBeGreaterThan(header!.y + header!.height + 18);
-  await expect(page.getByRole('link', { name: 'Try it', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.hero').getByRole('link', { name: 'Try it' })).toBeInViewport({ ratio: 1 });
 });
 
 test('a screen reader gets the final numbers of the opening, and not each one on the way', async ({ page }) => {
@@ -739,7 +786,7 @@ test('a screen reader gets the final numbers of the opening, and not each one on
   await page.goto('/');
   await expect(page.locator('.opening')).toMatchAriaSnapshot(`
     - paragraph: $0.90 Demo price
-    - heading "At $0.97 or below, your cover starts to count" [level=2]
+    - heading "2. The price falls" [level=2]
     - paragraph
     - paragraph: "500"
   `);
@@ -762,7 +809,7 @@ test('positions lead someone without a wallet to the demo, the tour and the roun
   await page.goto('/#/positions');
   const main = page.getByRole('main');
   await expect(main.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#/tour');
-  await expect(main.getByRole('link', { name: 'See the rounds' })).toHaveAttribute('href', '#/#rounds');
+  await expect(main.getByRole('link', { name: 'See the rounds' })).toHaveAttribute('href', '#/rounds');
   await main.getByRole('link', { name: 'Try the demo' }).click();
   await expect(page).toHaveURL(/#\/try$/);
 });

@@ -44,7 +44,7 @@ test('someone with an empty wallet gets test money, gives permission, and buys c
   const account = await newAccount();
   const id = await openRound();
   await addWallet(page, account, { connected: false });
-  await page.goto('/');
+  await page.goto('/#/rounds');
   await page.getByRole('link', { name: `Join round ${String(id)}` }).click();
 
   // Everything can be worked out before connecting.

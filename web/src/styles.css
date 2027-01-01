@@ -342,15 +342,62 @@ main > .page:has(+ .opening) {
   gap: 30px;
   font-size: 0.92rem;
 }
-.nav a {
-  display: block;
-  padding-block: 10px;
+.nav a,
+.nav__more {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
   color: var(--soft);
   text-decoration: none;
 }
+.nav__more {
+  gap: 9px;
+  padding: 0;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.nav__more::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-top: -4px;
+  border: solid;
+  border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+}
+.nav__more[aria-expanded='true']::after {
+  margin-top: 4px;
+  rotate: 225deg;
+}
 .nav a:hover,
-.nav a[aria-current='page'] {
+.nav a[aria-current='page'],
+.nav__more:hover,
+.nav__more[aria-expanded='true'],
+.nav__more:has(+ .nav__list [aria-current='page']) {
   color: var(--cream);
+}
+.nav > li {
+  position: relative;
+}
+.nav__list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -20px;
+  display: none;
+  width: 190px;
+  padding: 6px 20px;
+  background: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.nav__list.is-open {
+  display: block;
+}
+.nav__list li + li {
+  border-top: 1px solid var(--rule);
 }
 .menu {
   display: none;
@@ -520,7 +567,7 @@ main:has(.guide) + .footer {
   top: 8px;
 }
 
-/* The first page: three texts, one after the other, over one picture. */
+/* The first page: four texts, one after the other, over one picture. */
 .opening {
   position: relative;
   isolation: isolate;
@@ -547,13 +594,6 @@ main:has(.guide) + .footer {
   min-height: 100svh;
   padding: var(--head) var(--gut);
 }
-/* The last one stays for as long as the picture does. */
-.opening__text:last-child {
-  min-height: 150vh;
-  min-height: 150svh;
-  padding-bottom: calc(50vh + var(--head));
-  padding-bottom: calc(50svh + var(--head));
-}
 @media (min-width: 821px) {
   .opening__text {
     display: grid;
@@ -562,8 +602,7 @@ main:has(.guide) + .footer {
 }
 /* A phone held sideways: the text begins clear of the header and its fade. */
 @media (min-width: 821px) and (max-height: 560px) {
-  .opening__text,
-  .opening__text:last-child {
+  .opening__text {
     padding-top: calc(var(--head) + 28px);
   }
   .opening h1 {
@@ -604,92 +643,6 @@ main:has(.guide) + .footer {
   line-height: 1;
   letter-spacing: -0.05em;
 }
-/* The card that turns */
-.numbers {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: 34px 60px;
-}
-.numbers p {
-  max-width: 42ch;
-  margin-top: 18px;
-  color: var(--soft);
-}
-.card {
-  perspective: 1100px;
-}
-.card__deck {
-  position: relative;
-  width: 100%;
-  max-width: 430px;
-  margin-inline: auto;
-  transform: rotateX(var(--lean-x, 7deg)) rotateY(var(--lean-y, -15deg));
-  transform-style: preserve-3d;
-}
-.card__sheet {
-  position: absolute;
-  inset: 0;
-  background: var(--ink);
-  border: 1px solid #4c4a45;
-  border-radius: 22px;
-}
-.card__sheet:nth-child(1) {
-  transform: translateZ(-56px);
-}
-.card__sheet:nth-child(2) {
-  transform: translateZ(-28px);
-}
-.card__face {
-  position: relative;
-  padding: 26px 26px 24px;
-  background: var(--ink);
-  border: 1.5px solid var(--cream);
-  border-radius: 22px;
-}
-.is-sealed .card__face {
-  border-color: var(--amber);
-}
-.card .card__who {
-  margin: 0 0 12px;
-  font-size: 1.18rem;
-  font-weight: 640;
-  color: var(--cream);
-}
-.card dl > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding-block: 14px;
-  border-top: 1px solid var(--rule);
-}
-.card dt {
-  color: var(--soft);
-}
-.card dd {
-  /* As high in both states. */
-  height: 1.55em;
-  font-size: 1.18rem;
-  font-weight: 620;
-  white-space: nowrap;
-}
-.is-sealed dd {
-  color: var(--amber);
-}
-.card .button {
-  width: 100%;
-  margin-top: 14px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .card__deck {
-    transition: transform 0.5s var(--settle);
-  }
-  .card__face {
-    transition: border-color 0.4s;
-  }
-}
-
 /* Rounds */
 .group {
   display: grid;
@@ -697,10 +650,6 @@ main:has(.guide) + .footer {
 }
 .group > * {
   width: 100%;
-}
-.rounds > h2 {
-  margin-bottom: 34px;
-  scroll-margin-top: 28px;
 }
 .group > .line:first-of-type {
   border-top: 1px solid #4c4a45;
@@ -910,6 +859,13 @@ main:has(.guide) + .footer {
 }
 .privacy > .privacy__sealed {
   border-color: var(--amber);
+}
+.privacy h2,
+.notes h2 {
+  font-size: 1.2rem;
+  font-stretch: normal;
+  letter-spacing: normal;
+  line-height: 1.25;
 }
 .privacy ul {
   margin-top: 10px;
@@ -2005,15 +1961,17 @@ fieldset:disabled .side:hover strong {
   .nav.is-open {
     display: block;
   }
-  .nav a {
-    padding-block: 12px;
-  }
-  .nav li + li {
+  .nav > li + li {
     border-top: 1px solid var(--rule);
   }
+  .nav__list {
+    position: static;
+    width: auto;
+    padding: 0 0 6px 16px;
+    border: 0;
+  }
 
-  .opening__text,
-  .opening__text:last-child {
+  .opening__text {
     padding-block: 96px 0;
   }
   .opening__text > div {
@@ -2052,7 +2010,6 @@ fieldset:disabled .side:hover strong {
     margin-bottom: 8px;
     font-size: clamp(3.6rem, 21vw, 5.2rem);
   }
-  .numbers,
   .privacy,
   .head {
     grid-template-columns: minmax(0, 1fr);
