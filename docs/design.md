@@ -307,7 +307,7 @@ existing rounds, and opens a new one only within the daily limit and if the spen
 all unfinished rounds. `MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each
 keep their own.
 
-**On a schedule.** `.github/workflows/rounds.yml` does what `maintain 3` does from GitHub Actions
+**On a schedule.** `.github/workflows/rounds.yml` does what `maintain 6` does from GitHub Actions
 (`scripts/runner.ts`). Its owner key and six test wallets are derived from the repository secret `RUNNER_SEED`: scrypt
 with a fixed salt and a high cost, then HMAC-SHA256 with a label for each key. No key is sent to anyone. During a run
 the test wallets' keys are in a temporary file outside the checkout, which is removed when the run ends, also after an

@@ -1,5 +1,5 @@
 // The rules of the endpoint that pays a guest wallet's network fees: who is paid, how much and how often.
-import { parseEther } from 'viem';
+import { BaseError, parseEther, RpcRequestError } from 'viem';
 
 import { GAS_PRICE } from '../src/lib/network';
 
@@ -13,7 +13,14 @@ const PER_VISITOR = 3;
 const PER_DAY = 40;
 
 /** A payment that no block has taken after this long is sent again at a higher price. In ms, as all times here. */
-const STUCK = 60_000;
+export const STUCK = 60_000;
+/** A payment this old that every node refuses is given up, so that the next ones can go out. */
+export const GIVE_UP = 3 * STUCK;
+/** With so many payments on their way, the chain stands still, and nothing new is sent. It also bounds what one request
+ * asks the nodes: Cloudflare's free plan allows it 50 questions. */
+export const MOST_ON_THE_WAY = 5;
+/** How many guests may wait in line. */
+export const LONGEST_LINE = 10;
 /** How soon a payment on its way is looked at again. */
 const LOOK_AGAIN = 15_000;
 /** The most a unit of gas may cost us, whatever a node says: 50 times today's price. */
@@ -25,7 +32,8 @@ export type Code =
   | 'sent'
   /** The address has money already. */
   | 'funded'
-  /** The address has sent transactions and has nothing left. It gets no second payment. */
+  /** The address gets no second payment: it has sent transactions and is empty, or its payment failed and was replaced.
+   * A new wallet may be paid. */
   | 'used'
   | 'limit-visitor'
   | 'limit-today'
@@ -71,18 +79,37 @@ const capped = (price: bigint) => (price > HIGHEST_PRICE ? HIGHEST_PRICE : price
 
 export const priceFor = (network: bigint) => capped(network > GAS_PRICE ? network : GAS_PRICE);
 
-/** The price to send a payment again at: higher if it is stuck, as a node takes a second one only for a tenth more. */
-export function priceAgain(price: bigint, network: bigint, age: number): bigint {
-  if (age < STUCK) return price;
+/** A price that replaces an earlier one: a node takes a second transaction with the same number for a tenth more. */
+export function priceAbove(price: bigint, network: bigint): bigint {
   const more = (price * 5n) / 4n;
-  return capped(network > more ? network : more);
+  return capped(network) > more ? capped(network) : more;
 }
+
+/** The price to send a payment again at: higher if it is stuck, up to the cap, and never lower. */
+export function priceAgain(price: bigint, network: bigint, age: number): bigint {
+  const more = age < STUCK ? price : capped(priceAbove(price, network));
+  return more > price ? more : price;
+}
+
+/** BSC's own software takes no transaction to these: core/types/blacklist.go in github.com/bnb-chain/bsc. */
+const REFUSED_BY_BSC = [
+  '0x489a8756c18c0b8b24ec2a2b9ff3d4d447f79bec',
+  '0xfd6042df3d74ce9959922fec559d7995f3933c55',
+  '0xdb789eb5bdb4e559bed199b8b82ded94e1d056c9',
+];
+export const cannotBePaid = (address: string) => REFUSED_BY_BSC.includes(address.toLowerCase());
 
 /** A node's refusal, which means that it has not passed the payment on. Any other error leaves that open. */
 export const isRefusal = (error: unknown) =>
-  /underpriced|insufficient funds|enough funds|gas price too low|less than block|nonce too (low|high)/i.test(
+  /underpriced|insufficient funds|enough funds|gas price too low|less than block|nonce too (low|high)|black list/i.test(
     String(error),
   );
+/** Whether the node itself answered with an error, whatever it says: not silence, a failing server or a limit on requests. */
+export function isAnswer(error: unknown): boolean {
+  const found = error instanceof BaseError ? error.walk((cause) => cause instanceof RpcRequestError) : null;
+  if (!(found instanceof RpcRequestError)) return false;
+  return found.code !== -32005 && (found.status === undefined || found.status < 300);
+}
 export const lacksMoney = (error: unknown) => /insufficient funds|enough funds/i.test(String(error));
 /** The node has this payment already, or a block has taken one with its number. */
 export const isKnown = (error: unknown) => /already known|known transaction|already imported/i.test(String(error));

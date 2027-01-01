@@ -7,16 +7,23 @@ import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { RPC_URLS } from '../src/lib/network';
 import {
   AMOUNT,
+  cannotBePaid,
   DAY,
   GAS,
+  GIVE_UP,
+  isAnswer,
   isKnown,
   isPast,
   isRefusal,
   lacksMoney,
   limitReached,
+  LONGEST_LINE,
+  MOST_ON_THE_WAY,
   nextLook,
+  priceAbove,
   priceAgain,
   priceFor,
+  STUCK,
   usableSeed,
   visitorOf,
   type Answer,
@@ -43,8 +50,22 @@ const VISITOR_LABEL = 'quietcover guest visitors v1';
 
 type Keys = { account: PrivateKeyAccount; visitors: Uint8Array };
 /** A payment. Signing it again gives the same transaction. */
-type Payment = { nonce: number; address: Address; price: number; at: number; mined: number };
-type Outcome = 'sent' | 'no-money' | 'refused' | 'unclear';
+type Payment = {
+  nonce: number;
+  address: Address;
+  price: number;
+  /** When it was first sent, and when at this price. */
+  since: number;
+  at: number;
+  /** By the last count of the chain. A block can also lose it again. */
+  mined: number;
+  /** No node took it the last time. */
+  failed: number;
+  /** Given up: a transaction of nothing to ourselves goes out in its place. */
+  replaced: number;
+};
+/** `refused` is surely not sent. `rejected`: every node there is answered with an error, but not one we know. */
+type Outcome = 'sent' | 'no-money' | 'refused' | 'rejected' | 'unclear';
 
 async function hmac(key: Uint8Array, text: string): Promise<Uint8Array> {
   const made = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -56,6 +77,7 @@ export class GuestPayer extends DurableObject<Env> {
   /** The nodes that said, since this object started, that they are on chain 97. */
   readonly #checked = new Map<string, PublicClient>();
   #last: Promise<unknown> = Promise.resolve();
+  #waiting = 0;
   readonly #sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -65,7 +87,8 @@ export class GuestPayer extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS counts (id INTEGER PRIMARY KEY, visitor TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS payments (
         payer TEXT NOT NULL, nonce INTEGER NOT NULL, address TEXT NOT NULL, price INTEGER NOT NULL,
-        at INTEGER NOT NULL, mined INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (payer, nonce)
+        since INTEGER NOT NULL, at INTEGER NOT NULL, mined INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0, replaced INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (payer, nonce)
       );
     `);
   }
@@ -74,6 +97,7 @@ export class GuestPayer extends DurableObject<Env> {
   async pay(address: Address, ip: string): Promise<Answer> {
     const keys = await this.#getKeys();
     if (!keys) return { code: 'not-ready' };
+    if (cannotBePaid(address)) return { code: 'bad-request' };
     const payer = keys.account.address;
     const visitor = await this.#visitor(keys, ip);
     // An address that was paid is answered again without counting.
@@ -81,12 +105,13 @@ export class GuestPayer extends DurableObject<Env> {
     const reached = limit();
     if (reached) return { code: reached };
 
-    const held = await this.#read((node) =>
+    const held = await this.#ask((node) =>
       Promise.all([node.getBalance({ address }), node.getTransactionCount({ address })]),
     );
-    if (!held) return { code: 'chain-silent' };
-    if (held[0] > 0n) return { code: 'funded' };
-    if (held[1] > 0) return { code: 'used' };
+    if (held.length === 0) return { code: 'chain-silent' };
+    if (held.some(([balance]) => balance > 0n)) return { code: 'funded' };
+    if (held.some(([, count]) => count > 0)) return { code: 'used' };
+    if (this.#waiting >= LONGEST_LINE) return { code: 'chain-silent' };
     return this.#inTurn(async () => {
       // Others may have been paid while this one waited.
       const late = limit();
@@ -104,6 +129,7 @@ export class GuestPayer extends DurableObject<Env> {
       const state = await this.#state(address);
       if (!state) code = 'chain-silent';
       else if (!this.#canPay(address, state)) code = 'no-money';
+      else if (this.#isStuck(address)) code = 'chain-silent';
     }
     return { address, ready: code === 'ready', code };
   }
@@ -138,7 +164,8 @@ export class GuestPayer extends DurableObject<Env> {
 
   /** Runs one thing after the other: waiting for a node would otherwise let a second payment in between. */
   #inTurn<T>(body: () => Promise<T>): Promise<T> {
-    const turn = this.#last.then(body);
+    this.#waiting++;
+    const turn = this.#last.then(body).finally(() => this.#waiting--);
     this.#last = turn.catch(() => undefined);
     return turn;
   }
@@ -167,6 +194,18 @@ export class GuestPayer extends DurableObject<Env> {
     return this.#sql.exec<Payment>(query, payer).toArray();
   }
 
+  /** Whether a new payment would have to wait for the ones before it. */
+  #isStuck(payer: Address): boolean {
+    const all = this.#onTheWay(payer);
+    return all.length >= MOST_ON_THE_WAY || all.some(({ failed, since }) => failed || Date.now() - since >= STUCK);
+  }
+
+  #change(payer: Address, payment: Payment, change: Partial<Payment>): void {
+    const { nonce, price, at, failed, replaced } = Object.assign(payment, change);
+    const query = 'UPDATE payments SET price = ?, at = ?, failed = ?, replaced = ? WHERE payer = ? AND nonce = ?';
+    this.#sql.exec(query, price, at, failed, replaced, payer, nonce);
+  }
+
   async #lookLater(payer?: Address): Promise<void> {
     const { oldest } = this.#sql
       .exec<{ oldest: number | null }>(
@@ -177,9 +216,13 @@ export class GuestPayer extends DurableObject<Env> {
     if (at !== undefined) await this.ctx.storage.setAlarm(at);
   }
 
+  #urls(): readonly string[] {
+    return this.env.RPC_URLS?.split(',') ?? RPC_URLS;
+  }
+
   /** The nodes that are on chain 97. One that does not say so is asked again the next time, and not used until then. */
   async #nodes(): Promise<PublicClient[]> {
-    const urls = this.env.RPC_URLS?.split(',') ?? RPC_URLS;
+    const urls = this.#urls();
     await Promise.all(
       urls.map(async (url) => {
         if (this.#checked.has(url)) return;
@@ -191,45 +234,43 @@ export class GuestPayer extends DurableObject<Env> {
     return urls.flatMap((url) => this.#checked.get(url) ?? []);
   }
 
-  /** The answer of the first node that gives one. */
-  async #read<T>(query: (node: PublicClient) => Promise<T>): Promise<T | undefined> {
-    for (const node of await this.#nodes()) {
-      try {
-        return await query(node);
-      } catch {
-        // The next one may answer.
-      }
-    }
-    return undefined;
+  /** What each node answers, without those that do not. One may be behind the others. */
+  async #ask<T>(query: (node: PublicClient) => Promise<T>): Promise<T[]> {
+    const nodes = await this.#nodes();
+    const answers = await Promise.allSettled(nodes.map((node) => query(node)));
+    return answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
   }
 
   async #state(payer: Address) {
-    const state = await this.#read((node) =>
+    const states = await this.#ask((node) =>
       Promise.all([
         node.getTransactionCount({ address: payer }),
         node.getBalance({ address: payer }),
         node.getGasPrice(),
       ]),
     );
+    // The node that knows of the most is the one to believe.
+    const [state] = states.sort(([one], [other]) => other - one);
     if (!state) return undefined;
     const [count, balance, network] = state;
-    // Every number below the count is in a block. That stays so if a node that is behind says less later.
-    this.#sql.exec('UPDATE payments SET mined = 1 WHERE payer = ? AND nonce < ?', payer, count);
+    // Both ways, as a block can be dropped with what was in it. If the only node to answer is behind, payments that are
+    // in a block are offered once more, which does nothing: their numbers are used up.
+    this.#sql.exec('UPDATE payments SET mined = (nonce < ?) WHERE payer = ?', count, payer);
     return { count, balance, network };
   }
 
   #canPay(payer: Address, { balance, network }: { balance: bigint; network: bigint }): boolean {
-    const onTheWay = this.#onTheWay(payer).map(({ price }) => AMOUNT + GAS * BigInt(price));
+    const onTheWay = this.#onTheWay(payer).map(({ price, replaced }) => (replaced ? 0n : AMOUNT) + GAS * BigInt(price));
     return balance >= onTheWay.reduce((sum, cost) => sum + cost, AMOUNT + GAS * priceFor(network));
   }
 
-  #sign(account: PrivateKeyAccount, { nonce, address, price }: Payment): Promise<Hex> {
+  #sign(account: PrivateKeyAccount, { nonce, address, price, replaced }: Payment): Promise<Hex> {
     return account.signTransaction({
       type: 'legacy',
       chainId: CHAIN_ID,
       nonce,
-      to: address,
-      value: AMOUNT,
+      to: replaced ? account.address : address,
+      value: replaced ? 0n : AMOUNT,
       gas: GAS,
       gasPrice: BigInt(price),
     });
@@ -238,15 +279,20 @@ export class GuestPayer extends DurableObject<Env> {
   /** Gives a payment to the nodes, one after the other, until one takes it. */
   async #offer(account: PrivateKeyAccount, payment: Payment, again: boolean): Promise<Outcome> {
     const serializedTransaction = await this.#sign(account, payment);
-    let outcome: Outcome = 'refused';
-    for (const node of await this.#nodes()) {
+    const nodes = await this.#nodes();
+    // A node that is not there now may have it from before.
+    let outcome: Outcome = again && nodes.length < this.#urls().length ? 'unclear' : 'refused';
+    for (const node of nodes) {
       try {
         await node.sendRawTransaction({ serializedTransaction });
         return 'sent';
       } catch (error) {
         // Its number is used up: by itself, if it was offered before.
-        if (isKnown(error) || ((again || outcome === 'unclear') && isPast(error))) return 'sent';
-        if (!isRefusal(error)) outcome = 'unclear';
+        if (isKnown(error) || ((again || outcome === 'unclear' || outcome === 'rejected') && isPast(error))) {
+          return 'sent';
+        }
+        if (!isAnswer(error)) outcome = 'unclear';
+        else if (!isRefusal(error)) outcome = outcome === 'unclear' ? outcome : 'rejected';
         else if (outcome === 'refused' && lacksMoney(error)) outcome = 'no-money';
       }
     }
@@ -254,21 +300,30 @@ export class GuestPayer extends DurableObject<Env> {
   }
 
   /**
-   * Brings the records up to date and offers every payment again that no block has taken, at a higher price once it is
-   * stuck. Nothing new may be sent unless all of them are taken, so a code is returned if one is not.
+   * Brings the records up to date and offers the oldest payments again that no block has taken, at a higher price once
+   * they are stuck. Nothing new may be sent unless they are taken, so a code is returned if one is not.
    */
   async #settle(account: PrivateKeyAccount) {
     const state = await this.#state(account.address);
     if (!state) return 'chain-silent';
-    for (const payment of this.#onTheWay(account.address)) {
+    // A payment that a block has lost is on its way again.
+    await this.#lookLater(account.address);
+    const change = (payment: Payment, to: Partial<Payment>) => {
+      this.#change(account.address, payment, to);
+    };
+    for (const payment of this.#onTheWay(account.address).slice(0, MOST_ON_THE_WAY)) {
       const now = Date.now();
       const price = Number(priceAgain(BigInt(payment.price), state.network, now - payment.at));
-      if (price !== payment.price) {
-        Object.assign(payment, { price, at: now });
-        const query = 'UPDATE payments SET price = ?, at = ? WHERE payer = ? AND nonce = ?';
-        this.#sql.exec(query, price, now, account.address, payment.nonce);
+      if (price !== payment.price) change(payment, { price, at: now });
+      let outcome = await this.#offer(account, payment, true);
+      const isHopeless = (outcome === 'refused' || outcome === 'rejected') && now - payment.since >= GIVE_UP;
+      if (isHopeless && !payment.replaced) {
+        // With the same number, so that a block can take only one of the two, whatever became of the payment.
+        const above = Number(priceAbove(BigInt(payment.price), state.network));
+        change(payment, { price: above, at: now, replaced: 1 });
+        outcome = await this.#offer(account, payment, true);
       }
-      const outcome = await this.#offer(account, payment, true);
+      change(payment, { failed: outcome === 'sent' ? 0 : 1 });
       if (outcome !== 'sent') return outcome === 'no-money' ? outcome : 'chain-silent';
     }
     return state;
@@ -283,7 +338,9 @@ export class GuestPayer extends DurableObject<Env> {
       hash: keccak256(await this.#sign(account, payment)),
     });
     const earlier = this.#paymentTo(payer, address);
-    if (earlier) return sent(earlier);
+    // Of a payment that was replaced it may be open which one a block takes, so there is never another.
+    if (earlier) return earlier.replaced ? { code: 'used' } : sent(earlier);
+    if (this.#onTheWay(payer).length >= MOST_ON_THE_WAY) return { code: 'chain-silent' };
     if (!this.#canPay(payer, state)) return { code: 'no-money' };
 
     const { next } = this.#sql
@@ -294,13 +351,16 @@ export class GuestPayer extends DurableObject<Env> {
       nonce: Math.max(state.count, next),
       address: address.toLowerCase() as Address,
       price: Number(priceFor(state.network)),
+      since: at,
       at,
       mined: 0,
+      failed: 0,
+      replaced: 0,
     };
     // Written down and counted first. Cloudflare holds back what is sent until this is stored.
     const count = this.ctx.storage.transactionSync(() => {
-      const add = 'INSERT INTO payments (payer, nonce, address, price, at) VALUES (?, ?, ?, ?, ?)';
-      this.#sql.exec(add, payer, payment.nonce, payment.address, payment.price, at);
+      const add = 'INSERT INTO payments (payer, nonce, address, price, since, at) VALUES (?, ?, ?, ?, ?, ?)';
+      this.#sql.exec(add, payer, payment.nonce, payment.address, payment.price, at, at);
       return this.#sql
         .exec<{ id: number }>('INSERT INTO counts (visitor, at) VALUES (?, ?) RETURNING id', visitor, at)
         .one().id;
@@ -310,7 +370,10 @@ export class GuestPayer extends DurableObject<Env> {
     const outcome = await this.#offer(account, payment, false);
     if (outcome === 'sent') return sent(payment);
     // It may be on its way, so it stays, and is offered again until a block takes it.
-    if (outcome === 'unclear') return { code: 'chain-silent' };
+    if (outcome === 'unclear' || outcome === 'rejected') {
+      this.#change(payer, payment, { failed: 1 });
+      return { code: 'chain-silent' };
+    }
     // Every node refused it, so surely nothing was sent.
     this.ctx.storage.transactionSync(() => {
       this.#sql.exec('DELETE FROM payments WHERE payer = ? AND nonce = ?', payer, payment.nonce);

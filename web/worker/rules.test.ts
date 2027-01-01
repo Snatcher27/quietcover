@@ -1,3 +1,4 @@
+import { BaseError, HttpRequestError, RpcRequestError } from 'viem';
 import { expect, test } from 'vitest';
 
 import { GAS_PRICE } from '../src/lib/network';
@@ -5,9 +6,11 @@ import {
   AMOUNT,
   DAY,
   GAS,
+  isAnswer,
   isRefusal,
   limitReached,
   nextLook,
+  priceAbove,
   priceAgain,
   priceFor,
   usableSeed,
@@ -47,13 +50,28 @@ test('a stuck payment is offered at a quarter more, or at the price of the netwo
   expect(priceAgain(100n, 50n, 60_000)).toBe(125n);
   expect(priceAgain(100n, 500n, 60_000)).toBe(500n);
   expect(priceAgain(50n * GAS_PRICE, GAS_PRICE, DAY)).toBe(50n * GAS_PRICE);
+  // What replaces a payment costs more even then, and is not lowered later.
+  expect(priceAbove(50n * GAS_PRICE, 900n * GAS_PRICE)).toBe((125n * GAS_PRICE) / 2n);
+  expect(priceAgain(60n * GAS_PRICE, GAS_PRICE, DAY)).toBe(60n * GAS_PRICE);
 });
 
 test('only a clear refusal counts as surely not sent', () => {
   expect(isRefusal(new Error('transaction underpriced'))).toBe(true);
   expect(isRefusal(new Error('insufficient funds for gas * price + value'))).toBe(true);
+  expect(isRefusal(new Error('sender or to in black list'))).toBe(true);
   expect(isRefusal(new Error('The request took too long to respond.'))).toBe(false);
   expect(isRefusal(new Error('Internal error'))).toBe(false);
+});
+
+test('a node has answered only if the error is its own, and not one of its server', () => {
+  const url = 'https://node.example';
+  const own = (code: number, status?: number) =>
+    new BaseError('x', { cause: new RpcRequestError({ body: {}, error: { code, message: 'no' }, status, url }) });
+  expect(isAnswer(own(-32000))).toBe(true);
+  expect(isAnswer(own(-32005))).toBe(false);
+  expect(isAnswer(own(-32000, 503))).toBe(false);
+  expect(isAnswer(new HttpRequestError({ url }))).toBe(false);
+  expect(isAnswer(new Error('no'))).toBe(false);
 });
 
 test('records are looked at soon while a payment is on its way, and otherwise when one is a day old', () => {

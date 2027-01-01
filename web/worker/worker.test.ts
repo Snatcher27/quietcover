@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { createTestClient, http, parseEther, publicActions, type Address, type Hex } from 'viem';
+import { createTestClient, http, parseEther, parseTransaction, publicActions, type Address, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { createTestHarness, experimental_readRawConfig, type TestHarness } from 'wrangler';
@@ -22,6 +22,12 @@ let sending: [Sending, Sending] = ['works', 'works'];
 let nodeDown = false;
 let chainId: Hex | undefined;
 const asked: string[] = [];
+/** What both nodes answer to a payment to this address. `passed on` is a node that fails after it has taken it. */
+let trouble: { to: Address; how: 'an error' | 'an error, but passed on' | 'no answer' } | undefined;
+/** The first node does not know of anything that happened on the chain. */
+let behind = false;
+/** Everything that the nodes were asked to send. */
+const offered: Hex[] = [];
 
 let hardhat: ChildProcess;
 let node: Server;
@@ -59,21 +65,34 @@ const startNode = (upstream: string) =>
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(chunk as Buffer);
         const body = Buffer.concat(chunks).toString();
-        const { method, id } = JSON.parse(body) as { method: string; id: number };
+        const { method, id, params } = JSON.parse(body) as { method: string; id: number; params: Hex[] };
         asked.push(method);
+        const reply = (answer: object) => response.end(JSON.stringify({ jsonrpc: '2.0', id, ...answer }));
         const does = method === 'eth_sendRawTransaction' ? sending[request.url === '/0' ? 0 : 1] : 'works';
         if (nodeDown || does === 'is down') return response.writeHead(502).end();
         if (does === 'refuses') {
-          const error = { code: -32000, message: 'transaction underpriced: needed 1, permitted 0' };
-          return response.end(JSON.stringify({ jsonrpc: '2.0', id, error }));
+          return reply({ error: { code: -32000, message: 'transaction underpriced: needed 1, permitted 0' } });
         }
         if (method === 'eth_chainId' && chainId) {
-          return response.end(JSON.stringify({ jsonrpc: '2.0', id, result: chainId }));
+          return reply({ result: chainId });
+        }
+        if (behind && request.url === '/0' && /^eth_get(TransactionCount|Balance)$/.test(method)) {
+          return reply({ result: '0x0' });
         }
         const headers = { 'Content-Type': 'application/json' };
-        const reply = await fetch(upstream, { method: 'POST', headers, body });
+        const pass = () => fetch(upstream, { method: 'POST', headers, body });
+        if (method === 'eth_sendRawTransaction') {
+          offered.push(params[0]!);
+          const { to } = parseTransaction(params[0]!);
+          if (trouble && to?.toLowerCase() === trouble.to.toLowerCase()) {
+            if (trouble.how === 'no answer') return response.writeHead(502).end();
+            if (trouble.how === 'an error, but passed on') await pass();
+            return reply({ error: { code: -32000, message: 'something nobody has heard of' } });
+          }
+        }
+        const passed = await pass();
         if (does === 'loses the answer') return response.writeHead(502).end();
-        return response.writeHead(200, headers).end(await reply.text());
+        return response.writeHead(200, headers).end(await passed.text());
       };
       void answer();
     });
@@ -152,6 +171,8 @@ beforeEach(async () => {
   sending = ['works', 'works'];
   nodeDown = false;
   chainId = undefined;
+  trouble = undefined;
+  behind = false;
   await chain.setAutomine(true);
   await chain.mine({ blocks: 1 });
   await sql('DELETE FROM counts');
@@ -159,6 +180,7 @@ beforeEach(async () => {
   await chain.setBalance({ address: payer, value: parseEther('1') });
   await restart();
   asked.length = 0;
+  offered.length = 0;
 });
 
 test('pays a new address once, and says so without secrets', async () => {
@@ -255,6 +277,145 @@ test('only a payment that every node refuses is not counted', async () => {
   sending = ['works', 'works'];
   expect((await pay(address)).code).toBe('sent');
   expect(await sql('SELECT count(*) AS n FROM counts')).toEqual([{ n: 1 }]);
+});
+
+/** Makes a payment look as old as that, as time here cannot be moved. */
+const age = (address: Address, seconds: number) => {
+  const ms = String(seconds * 1_000);
+  return sql(`UPDATE payments SET since = since - ${ms} WHERE address = '${address.toLowerCase()}'`);
+};
+
+test('an address that every node refuses for a reason of its own does not stop the guests after it', async () => {
+  const address = newAddress();
+  const before = await chain.getTransactionCount({ address: payer });
+  trouble = { to: address, how: 'an error' };
+  expect(await pay(address)).toEqual({ code: 'chain-silent' });
+  expect(await status(newIp())).toEqual({ address: payer, ready: false, code: 'chain-silent' });
+  // Not given up at once: the nodes may only be unwell.
+  expect(await pay(newAddress(), newIp())).toEqual({ code: 'chain-silent' });
+
+  await age(address, 181);
+  const next = newAddress();
+  expect((await pay(next, newIp())).code).toBe('sent');
+  expect(await chain.getBalance({ address: next })).toBe(AMOUNT);
+  expect(await chain.getTransactionCount({ address: payer })).toBe(before + 2);
+  expect((await status(newIp())).code).toBe('ready');
+
+  // In its place, for more, went nothing to ourselves. The address is not paid again.
+  const [first, instead] = [offered[0]!, offered.at(-2)!].map((raw) => parseTransaction(raw));
+  expect(instead).toMatchObject({ to: payer.toLowerCase(), nonce: first!.nonce });
+  expect(instead!.value ?? 0n).toBe(0n);
+  expect(instead!.gasPrice! > first!.gasPrice!).toBe(true);
+  trouble = undefined;
+  expect(await pay(address, newIp())).toEqual({ code: 'used' });
+  expect(await chain.getBalance({ address })).toBe(0n);
+});
+
+test('a payment that is replaced, but was taken after all, is made once', async () => {
+  await chain.setAutomine(false);
+  const address = newAddress();
+  trouble = { to: address, how: 'an error' };
+  await pay(address);
+  const original = offered[0]!;
+  await age(address, 181);
+  expect((await pay(newAddress(), newIp())).code).toBe('sent');
+  trouble = undefined;
+  // While it is open which of the two a block will take, there is no third.
+  expect(await pay(address, newIp())).toEqual({ code: 'used' });
+
+  // The block takes the original.
+  const pending = await chain.getBlock({ blockTag: 'pending', includeTransactions: true });
+  for (const { hash } of pending.transactions) await chain.dropTransaction({ hash });
+  await chain.sendRawTransaction({ serializedTransaction: original });
+  await chain.mine({ blocks: 1 });
+  await chain.setAutomine(true);
+  expect(await chain.getBalance({ address })).toBe(AMOUNT);
+  expect(await pay(address, newIp())).toEqual({ code: 'funded' });
+  expect((await pay(newAddress(), newIp())).code).toBe('sent');
+  expect(await chain.getBalance({ address })).toBe(AMOUNT);
+});
+
+test('a payment that fails after it was passed on is not replaced once a block has it', async () => {
+  const address = newAddress();
+  trouble = { to: address, how: 'an error, but passed on' };
+  expect(await pay(address)).toEqual({ code: 'chain-silent' });
+  await age(address, 181);
+  expect((await pay(newAddress(), newIp())).code).toBe('sent');
+  expect(offered.some((raw) => parseTransaction(raw).to === payer.toLowerCase())).toBe(false);
+  expect(await chain.getBalance({ address })).toBe(AMOUNT);
+});
+
+test('a payment is not replaced because a node does not answer, or only one refuses', async () => {
+  const address = newAddress();
+  trouble = { to: address, how: 'no answer' };
+  await pay(address);
+  await age(address, 3_600);
+  expect(await pay(newAddress(), newIp())).toEqual({ code: 'chain-silent' });
+  trouble = { to: address, how: 'an error' };
+  sending = ['is down', 'works'];
+  expect(await pay(newAddress(), newIp())).toEqual({ code: 'chain-silent' });
+  trouble = undefined;
+  sending = ['works', 'works'];
+  expect((await pay(address, newIp())).code).toBe('sent');
+  expect(await chain.getBalance({ address })).toBe(AMOUNT);
+});
+
+test('the addresses that every BSC node refuses are refused here, before anything else', async () => {
+  for (const address of [
+    '0x489A8756C18C0b8B24EC2a2b9FF3D4d447F79BEc',
+    '0xfd6042df3d74ce9959922fec559d7995f3933c55',
+    '0xdb789Eb5BDb4E559beD199B8b82dED94e1d056C9',
+  ] as const) {
+    expect(await pay(address)).toEqual({ code: 'bad-request' });
+  }
+  expect(offered).toEqual([]);
+});
+
+test('a payment that a block had and lost is sent again', async () => {
+  const snapshot = await chain.snapshot();
+  const address = newAddress();
+  await pay(address);
+  expect((await status()).code).toBe('ready');
+  await chain.revert({ id: snapshot });
+  expect(await chain.getBalance({ address })).toBe(0n);
+
+  const next = newAddress();
+  expect((await pay(next, newIp())).code).toBe('sent');
+  expect(await chain.getBalance({ address })).toBe(AMOUNT);
+  expect(await chain.getBalance({ address: next })).toBe(AMOUNT);
+});
+
+test('a first node that is behind does not matter', async () => {
+  const address = newAddress();
+  await pay(address);
+  behind = true;
+  offered.length = 0;
+  expect((await status()).code).toBe('ready');
+  expect(await pay(address)).toEqual({ code: 'funded' });
+  const next = newAddress();
+  expect((await pay(next)).code).toBe('sent');
+  expect(offered).toHaveLength(1);
+  expect(await chain.getBalance({ address: next })).toBe(AMOUNT);
+});
+
+test('with many payments on their way nothing new goes out, and only the oldest are offered again', async () => {
+  await chain.setAutomine(false);
+  const all = Array.from({ length: 5 }, newAddress);
+  for (const address of all) expect((await pay(address, newIp())).code).toBe('sent');
+  offered.length = 0;
+  expect(await pay(newAddress(), newIp())).toEqual({ code: 'chain-silent' });
+  expect(offered).toHaveLength(5);
+  expect((await status(newIp())).code).toBe('chain-silent');
+  await chain.mine({ blocks: 1 });
+  expect((await pay(newAddress(), newIp())).code).toBe('sent');
+});
+
+test('only so many wait in line', async () => {
+  const answers = await Promise.all(Array.from({ length: 30 }, () => pay(newAddress(), newIp())));
+  const count = (wanted: string) => answers.filter(({ code }) => code === wanted).length;
+  expect(count('sent')).toBeGreaterThanOrEqual(10);
+  expect(count('chain-silent')).toBeGreaterThan(0);
+  expect(count('sent') + count('chain-silent')).toBe(30);
 });
 
 test('3 a day for one visitor, in which one IPv6 network is one visitor', async () => {
