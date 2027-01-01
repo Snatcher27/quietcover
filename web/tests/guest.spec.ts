@@ -128,6 +128,7 @@ test('without a wallet, from the first page to the payout in three presses', asy
   await expect(title(page, 'Try it now, without a wallet')).toBeVisible();
   await expect(main(page)).toContainText('Free demo, about 3 minutes');
   await expect(main(page)).toContainText('You buy 1,000 of protection for 20, in test money.');
+  await expect(main(page)).toContainText('If the price stays low, it pays you 1,000.');
   await expect(button(page, 'Use my own wallet')).toHaveClass(/button--quiet/);
   await shot(page, '01-start');
   await main(page).getByText('Change', { exact: true }).click();
@@ -859,6 +860,17 @@ test('a step that never ends has a way on', async ({ page }) => {
   await expect(title(page, 'Now let the price fall')).toBeVisible(SOON);
 });
 
+/** Goes to where too little of the round's time is left for the price to stay low. */
+async function almostOver(id: number) {
+  const [{ expiry }] = await chain.readContract({
+    address: DEPLOYMENT.quietCover,
+    abi: quietCoverAbi,
+    functionName: 'getRound',
+    args: [BigInt(id)],
+  });
+  await passTime(expiry - Number((await chain.getBlock()).timestamp) - 100);
+}
+
 test('giving up a run that still goes says first what is lost', async ({ page }) => {
   test.setTimeout(120_000);
   const id = await demoRound();
@@ -867,19 +879,48 @@ test('giving up a run that still goes says first what is lost', async ({ page })
   await payGuests(page);
   const account = await buy(page);
   await finishClosing(id);
-  const [{ expiry }] = await chain.readContract({
-    address: DEPLOYMENT.quietCover,
-    abi: quietCoverAbi,
-    functionName: 'getRound',
-    args: [BigInt(id)],
-  });
-  await passTime(expiry - Number((await chain.getBlock()).timestamp) - 100);
+  await almostOver(id);
   await expect(title(page, 'No payout in this round')).toBeVisible(SOON);
   await expect(main(page)).toContainText('this browser forgets this guest wallet and the test money in it');
   await shot(page, '32-no-payout');
   await button(page, 'Give this run up and begin a new one').click();
   await expect(title(page, 'Try it now, without a wallet')).toBeVisible(SOON);
   expect(await guestOf(page)).not.toBe(account);
+});
+
+test('with the day’s runs used up, nobody is invited to give up a run that can still be finished', async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await demoRound();
+  await demoRound({ cutoffIn: 8 * 86_400, expiryIn: 9 * 86_400 });
+  const endpoint = await payGuests(page);
+  await buy(page);
+  endpoint.status = 'limit-visitor';
+  await page.reload();
+  await finishClosing(id);
+  await almostOver(id);
+  await expect(title(page, 'No payout in this round')).toBeVisible(SOON);
+  await expect(main(page)).toContainText('You can finish when your protection ends.');
+  await expect(main(page)).toContainText('You have had today’s free runs');
+  await expect(button(page, /^Give this run up/)).toHaveCount(0);
+  await expect(main(page)).not.toContainText(/begin (again|a new run)/);
+  await shot(page, '36-no-payout-no-more-today');
+});
+
+test('a guest wallet that is used up is not replaced where no new one is paid for', async ({ page }) => {
+  await demoRound();
+  const endpoint = await payGuests(page);
+  endpoint.pays = 10n ** 12n;
+  await page.goto('/#/try');
+  await expect(button(page, 'Buy protection')).toBeVisible();
+  endpoint.status = 'limit-today';
+  await button(page, 'Buy protection').click();
+  await page.reload();
+  await expect(title(page, 'This guest wallet is used up')).toBeVisible(SOON);
+  await expect(main(page)).toContainText('Today’s free runs are used up');
+  await expect(button(page, /^Start again/)).toHaveCount(0);
+  await expect(main(page).getByRole('link', { name: 'See a real run' })).toBeVisible();
+  await expect(button(page, 'Use my own wallet')).toBeVisible();
+  await shot(page, '37-used-up-no-more-today');
 });
 
 for (const { width, height } of [
@@ -889,7 +930,7 @@ for (const { width, height } of [
   test(`at ${String(width)}x${String(height)} each new screen stands at its top, with its heading and progress in sight`, async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(170_000);
     await page.setViewportSize({ width, height });
     await demoRound();
     await payGuests(page);
@@ -928,6 +969,15 @@ for (const { width, height } of [
     await inSight('The price is falling', 'Starting your protection');
     await letGo(page, 'publicAnswer');
     await inSight('The price has fallen', 'Watching the price for you');
+    await waitOut(page);
+    await inSight('Your payout is ready', 'You can press the button now.');
+    await hold(page, 'opening');
+    await press('Collect');
+    await inSight('Opening your result', 'Opening it, for you alone');
+    await letGo(page, 'opening');
+    await expect(title(page, RESULT)).toBeInViewport({ ratio: 1, ...SOON });
+    await expect(button(page, 'Do it again').or(main(page).getByText(/You can do it again/))).toBeInViewport();
+    expect(await page.evaluate(() => scrollY)).toBe(0);
   });
 }
 
@@ -993,6 +1043,12 @@ test('a guest who has had the day’s runs is told so beside the result, with tw
   await button(page, 'Collect').click(SOON);
   await expect(title(page, RESULT)).toBeVisible(SOON);
   await expect(main(page)).toContainText('You have had today’s free runs', SOON);
+  // The buttons say what can be done instead.
+  await expect(main(page)).not.toContainText('or use a wallet of your own');
+  // All of it is in sight at once on a usual laptop.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(button(page, 'Use my own wallet')).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
   // Neither the price nor the next round is what it waits for.
   await expect(main(page)).not.toContainText('You can do it again');
   await expect(button(page, 'Do it again')).toHaveCount(0);

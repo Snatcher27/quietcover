@@ -134,6 +134,8 @@ const whyOf = (code: FeeAnswer | null | undefined): Why | null =>
   !code || code === 'sent' || code === 'funded' || code === 'ready' ? null : code === 'used' ? 'not-ready' : code;
 
 const LATER = 'You can see a real run that is over, or use a wallet of your own.';
+/** Said in their own words, or soon over. */
+const WITHOUT_LATER: readonly Why[] = ['no-round', 'paused'];
 const WHY: Record<Why, { title: string; text: string }> = {
   'no-round': {
     title: 'No demo round is open right now',
@@ -145,36 +147,52 @@ const WHY: Record<Why, { title: string; text: string }> = {
   },
   'no-price': {
     title: 'There is no fresh price right now',
-    text: `Nobody can buy protection without one. This page goes on by itself once there is one. ${LATER}`,
+    text: 'Nobody can buy protection without one. This page goes on by itself once there is one.',
   },
   late: {
     title: 'Our payment has not arrived yet',
-    text: `We sent your guest wallet the money for its network fees, and the test network does not show it yet. We keep looking, and this page goes on by itself. ${LATER}`,
+    text: 'We sent your guest wallet the money for its network fees, and the test network does not show it yet. We keep looking, and this page goes on by itself.',
   },
   'limit-visitor': {
     title: 'You have had today’s free runs',
-    text: `We pay for three guests a day on each internet connection. Come back tomorrow. ${LATER}`,
+    text: 'We pay for three guests a day on each internet connection. Come back tomorrow.',
   },
   'limit-today': {
     title: 'Today’s free runs are used up',
-    text: `We pay for a fixed number of guests a day. Come back tomorrow. ${LATER}`,
+    text: 'We pay for a fixed number of guests a day. Come back tomorrow.',
   },
-  'no-money': { title: 'Guest mode is taking a break', text: `Our wallet that pays for guests is empty. ${LATER}` },
-  'not-ready': { title: 'Guest mode is not open yet', text: LATER },
-  'bad-request': { title: 'Guest mode does not work here', text: LATER },
+  'no-money': { title: 'Guest mode is taking a break', text: 'Our wallet that pays for guests is empty.' },
+  'not-ready': { title: 'Guest mode is not open yet', text: '' },
+  'bad-request': { title: 'Guest mode does not work here', text: '' },
   'chain-silent': {
     title: 'The test network is not answering',
-    text: `We keep asking, and this page goes on by itself. ${LATER}`,
+    text: 'We keep asking, and this page goes on by itself.',
   },
   silent: {
     title: 'Our server is not answering',
-    text: `Check your internet connection. We keep asking, and this page goes on by itself. ${LATER}`,
+    text: 'Check your internet connection. We keep asking, and this page goes on by itself.',
   },
   dear: {
     title: 'The test network is too busy right now',
-    text: `Its fees are higher than we can pay. This page goes on by itself once they are lower. ${LATER}`,
+    text: 'Its fees are higher than we can pay. This page goes on by itself once they are lower.',
   },
 };
+
+/** Why a new guest would not get a run right now, if that is known, and whether one surely would. */
+function useLimit() {
+  const status = useGuestStatus();
+  return {
+    isKnown: status !== undefined,
+    isOpen: status === 'ready',
+    limit: status && !isPassing(status) ? whyOf(status) : null,
+  };
+}
+
+const Limit = ({ why }: { why: Why }) => (
+  <>
+    <strong>{WHY[why].title}.</strong> {WHY[why].text}
+  </>
+);
 
 interface CannotProps {
   why: Why;
@@ -203,7 +221,9 @@ function Cannot({ why, heading, seconds, where = START, story = UP, more }: Cann
       status={<p className="hidden">{WHY[why].title}</p>}
       more={more}
     >
-      <p className="guide__lead">{WHY[why].text}</p>
+      <p className="guide__lead">
+        {WHY[why].text} {!WITHOUT_LATER.includes(why) && LATER}
+      </p>
       {seconds != null && <Countdown title="It opens again in" seconds={seconds} />}
     </Guide>
   );
@@ -293,7 +313,8 @@ function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amou
       {price && (
         <div className="guide__choice">
           <p>
-            You buy <strong>{price.amount} of protection</strong> for <strong>{price.cost}</strong>, in test money.
+            You buy <strong>{price.amount} of protection</strong> for <strong>{price.cost}</strong>, in test money. If
+            the price stays low, it pays you {price.amount}.
           </p>
           <details>
             <summary>Change</summary>
@@ -565,6 +586,77 @@ const isStepOf = (kind: Kind, number: number) =>
 let renewals = 0;
 const MOST_RENEWALS = 2;
 
+interface SpentProps extends Pick<StoppedProps, 'heading'> {
+  where: ReturnType<typeof at>;
+  story: Story;
+  isNew: boolean;
+  startOver: () => Promise<void>;
+  startProblem: ReturnType<typeof useStartOver>['problem'];
+}
+
+function Spent({ where, heading, story, isNew, startOver, startProblem }: SpentProps) {
+  const { isKnown, limit } = useLimit();
+  return (
+    <Guide
+      {...where}
+      {...{ heading, story }}
+      title="This guest wallet is used up"
+      act={
+        <Acts>
+          {limit ? (
+            <>
+              <Tour />
+              <OwnWallet />
+            </>
+          ) : (
+            <>
+              <Button busy={!isKnown} onClick={() => void startOver()}>
+                Start again with a new one
+              </Button>
+              <Tour quiet />
+            </>
+          )}
+        </Acts>
+      }
+      status={startProblem ? startProblem : <p className="hidden">You can press the button now.</p>}
+    >
+      <p className="guide__lead" role="alert">
+        It has too little left to pay the network fees.{' '}
+        {isNew ? 'Nothing was bought with it.' : 'What it bought stays behind in this round. It was only test money.'}
+      </p>
+      {limit && (
+        <p>
+          <Limit why={limit} />
+        </p>
+      )}
+    </Guide>
+  );
+}
+
+/** For a run that only has to wait for its end. It is given up only for a new one that is sure to be paid for. */
+function GiveUp({ startOver, startProblem }: Pick<SpentProps, 'startOver' | 'startProblem'>) {
+  const { isOpen, limit } = useLimit();
+  if (!isOpen) {
+    return (
+      <p className="fine">
+        {limit && <Limit why={limit} />} <Link to="/tour">See a real run meanwhile</Link>
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="fine">
+        If you begin a new run, this browser forgets this guest wallet and the test money in it, and you cannot open how
+        this run ended.
+      </p>
+      <Button quiet onClick={() => void startOver()}>
+        Give this run up and begin a new one
+      </Button>
+      {startProblem}
+    </>
+  );
+}
+
 interface OneRunProps extends Guest {
   account: Address;
   tx: Transactions;
@@ -738,27 +830,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
       />
     );
   }
-  if (isSpent) {
-    return (
-      <Guide
-        {...where}
-        {...{ heading, story }}
-        title="This guest wallet is used up"
-        act={
-          <Acts>
-            <Button onClick={() => void startOver()}>Start again with a new one</Button>
-            <Tour quiet />
-          </Acts>
-        }
-        status={startProblem || <p className="hidden">You can press the button now.</p>}
-      >
-        <p className="guide__lead" role="alert">
-          It has too little left to pay the network fees.{' '}
-          {isNew ? 'Nothing was bought with it.' : 'What it bought stays behind in this round. It was only test money.'}
-        </p>
-      </Guide>
-    );
-  }
+  if (isSpent) return <Spent {...{ heading, where, story, isNew, startOver, startProblem }} />;
   if (why) {
     return <Cannot {...{ why, heading, where, story }} seconds={pause?.until != null ? pause.until - now : null} />;
   }
@@ -837,16 +909,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
         ) : isHeld ? (
           <Countdown title={waiting.title} seconds={waiting.until - now}>
             {step.wait?.why === 'late' && next ? (
-              <>
-                <p className="fine">
-                  If you begin a new run, this browser forgets this guest wallet and the test money in it, and you
-                  cannot open how this run ended.
-                </p>
-                <Button quiet onClick={() => void startOver()}>
-                  Give this run up and begin a new one
-                </Button>
-                {startProblem}
-              </>
+              <GiveUp {...{ startOver, startProblem }} />
             ) : (
               <p className="fine">
                 <Link to="/tour">See a real run meanwhile</Link>
@@ -969,7 +1032,7 @@ function wordsFor(number: number, round: Round, now: number, wait?: string): Wor
     return {
       title: 'No payout in this round',
       doing: 'No payout in this round',
-      text: 'Too little time is left for the price to stay low. You can finish when your protection ends, or begin again.',
+      text: 'Too little time is left for the price to stay low. You can finish when your protection ends.',
       button: '',
     };
   }
@@ -1083,15 +1146,8 @@ function Result({ round, position, next, now, ...guest }: ResultProps) {
   const { opening, problem } = opener;
   const { status } = useConnection();
   const { startOver, problem: startProblem } = useStartOver(guest);
-  const fees = useGuestStatus();
-  const limit = fees && !isPassing(fees) ? whyOf(fees) : null;
-  const later = limit ? (
-    <>
-      <strong>{WHY[limit].title}.</strong> {WHY[limit].text}
-    </>
-  ) : (
-    whenAgain(next, now)
-  );
+  const { limit } = useLimit();
+  const later = limit ? <Limit why={limit} /> : whenAgain(next, now);
   const isTooLong = useTooLong('open', opening !== null);
   const isOn = goesOn(press, STEPS, round.id);
   const isDue = isOn && !result && opening === null && status === 'connected';

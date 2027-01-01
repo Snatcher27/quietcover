@@ -884,6 +884,10 @@ main:has(.guide) + .footer {
   gap: 28px;
   margin-top: 20px;
 }
+.notes > :only-child {
+  grid-column: 1 / -1;
+  max-width: 68ch;
+}
 
 /* The guided demo and the tour: one thing at a time, large, beside the picture. */
 .guide-wait {
@@ -1001,7 +1005,7 @@ main:has(.guide) + .footer {
   border: 1px solid var(--edge);
   border-radius: var(--radius);
 }
-.guide__wait strong {
+.guide__wait > p:first-child strong {
   display: block;
   font-size: 1.5rem;
   line-height: 1.25;
@@ -1037,6 +1041,10 @@ main:has(.guide) + .footer {
   font-weight: 620;
   border: 1px solid var(--edge);
   border-radius: var(--radius);
+}
+/* Small enough for a line each, so that every button below is in sight. */
+.guide h1:has(.guide__received) {
+  font-size: clamp(2.1rem, 3.2vw, 2.6rem);
 }
 .guide__received {
   display: block;

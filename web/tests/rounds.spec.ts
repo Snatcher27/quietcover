@@ -498,7 +498,8 @@ test('the first page says what it is and how it works in three steps, and leads 
   // What can still be guessed is one tap away.
   await main.getByRole('link', { name: 'What others can still see' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'What is public, and what is sealed' })).toBeVisible();
-  await expect(main).toContainText('the six wallets already in it are ours');
+  // In sight, and not behind a fold.
+  await expect(main.getByText('the six wallets already in it are ours')).toBeVisible();
 });
 
 test('each open round has one thing to do in sight, and the rest behind its details', async ({ page }) => {

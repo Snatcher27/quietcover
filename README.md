@@ -7,7 +7,7 @@ you joined, but not whether you bought protection or sold it, or for how much. I
 **[Live demo](https://quietcover.snatcher.workers.dev)** · **[Video](VIDEO_URL)** · [Contracts](#contracts) ·
 [Test run on BNB testnet](docs/measurements.md) · [Design](docs/design.md)
 
-![The public view page of round 1. On the left, what everyone sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, what its owner sees: a buyer who asked for 500 of cover, paid 10 and received 500.](docs/images/public-view.png)
+![The public view page of round 1. On the left, what everyone sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, what its owner sees: a buyer who asked for 500 of protection, paid 10 and received 500.](docs/images/public-view.png)
 
 _The site showing round 1, read from BNB testnet without a wallet. The wallet is one of our own, so the
 site can show what its owner sees. On the chain, its amounts are only references to encrypted numbers._
@@ -15,18 +15,20 @@ site can show what its owner sees. On the chain, its amounts are only references
 ## Who it is for
 
 A fund, a company or a person holding a lot of USDT may want to be paid if it falls below $0.97. On a public blockchain,
-buying that protection tells everyone how much they hold and what they fear. Selling it shows how much they are ready to lose.
+buying that protection tells everyone how much they hold and what they fear. Selling it shows how much they are ready to
+lose.
 
-In QuietCover both sides send the same transaction, with the side and the amount encrypted. The contract limits the protection (in
-its code: cover) to the money behind it and works out every payout on the encrypted numbers. So nobody has to publish their position, and
-nobody has to trust an operator's word that the protection is backed.
+In QuietCover both sides send the same transaction, with the side and the amount encrypted. The contract limits the
+protection (in its code: cover) to the money behind it and works out every payout on the encrypted numbers. So nobody
+has to publish their position, and nobody has to trust an operator's word that the protection is backed.
 
 ## Try it
 
 **No wallet needed:** press **Try it** on the [live demo](https://quietcover.snatcher.workers.dev). Three presses take you
 through a real round on the test network in about 3 minutes:
 
-1. **Buy protection.** Your browser makes a guest wallet, gets free test money, and seals what you buy before sending it.
+1. **Buy protection.** Your browser makes a guest wallet, gets free test money, and seals what you buy before sending
+   it.
 2. **Let the price fall.** This lowers a demo price. The page waits while it stays low, and has it checked.
 3. **Collect.** You see your result, and beside it what everyone else sees.
 
@@ -35,40 +37,44 @@ limited number of runs a day. If none is left, the page says so, and the other t
 
 **In a minute:** **How it works** tells the story of a real finished round in five screens.
 
-**With your own wallet:** choose **Use my own wallet** under **Try it**. You send every step yourself, eight transactions
-in all: get test money, allow the payment, seal and join, close joining, lower the demo price, check it, open the payout,
-collect. The page finds your step again after a reload. The checks need you to stay for about two minutes.
+**With your own wallet:** choose **Use my own wallet** under **Try it**. You send every step yourself, eight
+transactions in all: get test money, allow the payment, seal and join, close joining, lower the demo price, check it,
+open the payout, collect. The page finds your step again after a reload. The checks need you to stay for about two
+minutes.
 
 All eight cost about 0.001 tBNB at a gas price of 0.1 gwei. tBNB is free: send your address to BNB Chain's Telegram bot,
 @bnbchain_official_bot, named in [its documentation](https://docs.bnbchain.org/bnb-smart-chain/developers/faucet/).
 On 27 December 2026 it sent us 0.1 tBNB within a minute. The test USDC is free, on the site.
 
 A demo round has seven places. Six are taken by our own wallets, so we can work out your side and nearly your amount.
-Strangers outside the round cannot. While anyone's drop lasts, 10 minutes, nobody can join. If no demo round is open, the
-page says so.
+Strangers outside the round cannot. While anyone's drop lasts, 10 minutes, nobody can join. If no demo round is open,
+the page says so.
 
 ## How a round works
 
 ```mermaid
 flowchart LR
   J["Join<br/>encrypted side and amount"] --> C["Close<br/>encrypted totals"]
-  C -->|"public yes: 3 buyers and 3 investors paid"| A["Cover runs<br/>price readings"]
+  C -->|"public yes: 3 buyers and 3 investors paid"| A["Protection runs<br/>price readings"]
   C -->|"no, or too late"| R["Cancelled<br/>full refunds"]
   A -->|"low for long enough"| S["Settle<br/>encrypted division"]
-  A -->|"end of cover"| S
+  A -->|"end of protection"| S
   S --> P["Collect<br/>one encrypted payment each"]
 ```
 
-- **Terms are public and fixed**: trigger price, premium rate, limits, times and price sources. The owner can open new
-  rounds, but cannot change one, move its money or open anyone's amounts, and the contract cannot be upgraded.
-- **Buyers** pay a premium, 2% of the cover in all rounds so far. **Investors** put up the money and earn the premiums.
-- **Too much cover asked?** Every buyer gets the same share of what they asked for, and the rest of the premium back.
-- **Payout.** If the price stays at or below $0.97 for the whole required time, buyers receive their cover and investors
-  share what is left. Otherwise investors get their money back plus the premiums.
+- **Terms are public and fixed**: the price limit, what protection costs, smallest and largest amounts, times and price
+  sources. The owner can open new rounds, but cannot change one, move its money or open anyone's amounts, and the
+  contract cannot be upgraded.
+- **Buyers** pay a share of the protection they ask for, 2% in all rounds so far. **Investors** put up the money and
+  earn what buyers pay.
+- **Too much protection asked?** Every buyer gets the same share of what they asked for, and what they paid for the rest
+  back.
+- **Payout.** If the price stays at or below $0.97 for the whole required time, buyers receive their protection and
+  investors share what is left. Otherwise investors get their money back plus what buyers paid.
 
-In our [test round 1](docs/measurements.md#payouts-test-usdc), three buyers paid 20 in premiums for 1,000 of cover on
-10,000 of capital. The price fell, the buyers received 1,000, and the investors shared 9,019.78. The missing 0.22 is
-rounding, which stays in the contract.
+In our [test round 1](docs/measurements.md#payouts-test-usdc), three buyers paid 20 in all for 1,000 of protection, with
+10,000 invested behind it. The price fell, the buyers received 1,000, and the investors shared 9,019.78. The missing
+0.22 is rounding, which stays in the contract.
 
 FHEVM can divide an encrypted number only by a public one. To share a pool whose size nobody may know,
 [EncryptedRatio.sol](contracts/EncryptedRatio.sol) does long division on two encrypted numbers, 15 steps in one
@@ -79,8 +85,8 @@ transaction.
 | Information                                                                       | Who can open it                                    |
 | --------------------------------------------------------------------------------- | -------------------------------------------------- |
 | Whether you bought or invested, your amount and what you paid                     | Only you                                           |
-| How much cover you got, and your payout                                           | Only you                                           |
-| Total capital, cover and premiums, and the number of buyers and investors         | Nobody: the contract never gives anyone permission |
+| How much protection you got, and your payout                                      | Only you                                           |
+| Total invested, protection and payments, and the number of buyers and investors   | Nobody: the contract never gives anyone permission |
 | Whether at least 3 buyers and 3 investors paid                                    | Everyone, as one yes or no                         |
 | Your address, when you joined and collected, round terms, price readings, outcome | Public                                             |
 | Amounts of test USDC made private or turned back                                  | Public                                             |
@@ -99,22 +105,23 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 
 **Privacy**
 
-- **Your own result says something about the others.** An investor's return gives a precise ratio of premiums or payouts
-  to all capital. With round amounts, that can be enough to estimate the totals. Someone who controls every other wallet
-  in a round can estimate yours.
+- **Your own result says something about the others.** An investor's return gives a precise ratio of buyers' payments or
+  payouts to all money invested. With round amounts, that can be enough to estimate the totals. Someone who controls
+  every other wallet in a round can estimate yours.
 - **In a demo round we can work out what you did**, because the six other wallets are ours and you are the only unknown:
   your side for certain (unless you entered only a few tokens), and your amount to within a few tokens if you bought and
   a few hundred if you invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot.
 - **Small rounds hide little.** In a larger round, a stranger who also joins can often tell that a lone other person
-  bought cover, and roughly how much. In our [simulation](docs/design.md#limits-that-remain) the stranger was over 90%
-  sure in 11% of rounds at 1,000 of cover, 64% at 5,000 and 100% at 10,000. More people in a round make this harder.
+  bought protection, and roughly how much. In our [simulation](docs/design.md#limits-that-remain) the stranger was over
+  90% sure in 11% of rounds at 1,000 of protection, 64% at 5,000 and 100% at 10,000. More people in a round make this
+  harder.
 - **In a round of six, the public "yes" means exactly three of each side.** And someone who controls all other wallets
   can set them to 2 buyers and 3 investors, so that the answer says whether the last one is a paying buyer.
-- **Not collecting can show a side.** Where nothing was paid out and all cover was filled, buyers are owed exactly
+- **Not collecting can show a side.** Where nothing was paid out and all protection was filled, buyers are owed exactly
   nothing, so a wallet that never collects is probably a buyer. Collect even to receive zero.
 - **Making money private shows the amount**, and so does turning it back into ordinary USDC, which the token allows but
-  the site has no button for. The site offers 100, 1,000 and 10,000, so that these look alike. Asking for your filled
-  cover is also visible, and buyers have more reason to ask.
+  the site has no button for. The site offers 100, 1,000 and 10,000, so that these look alike. Asking how much
+  protection you got is also visible, and buyers have more reason to ask.
 
 **Price and payout**
 
@@ -127,8 +134,8 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 - **No late buying once the price slips, but only then.** Nobody can join while a source is at or below $0.99, or while
   it is stale. News that the price does not show yet still favours a buyer who waits, and Chainlink's testnet feed
   publishes only about once a day.
-- **The end of cover is strict.** A fall that starts less than the required low time before it (6 hours in the Chainlink
-  rounds) can never pay.
+- **The end of protection is strict.** A fall that starts less than the required low time before it (6 hours in the
+  Chainlink rounds) can never pay.
 - **The owner chooses each new round's price sources**, and sets the price of the owner's demo feed outright. It cannot
   change a round that exists: check a round's source before you join.
 
@@ -138,7 +145,8 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
   a demo round one such wallet takes the free place. We keep several rounds open, but open at most 8 a day within a
   spending cap, so a few unpaid joins can leave up to a day without a free place.
 - One entry per address does not mean one per person.
-- Money is locked until the round ends. If closing never completes, anyone can cancel 7 days after the end of cover.
+- Money is locked until the round ends. If closing never completes, anyone can cancel 7 days after the end of
+  protection.
 - Buyers do not have to own USDT.
 - **This is testnet software without an external audit.** Do not use it with real money.
 
@@ -242,7 +250,7 @@ money:
 4. **Larger rounds.** Raise the minimum of 3 per side and lower the largest entry compared with the pool, using the
    simulation above to set both. Make unpaid joins cost something.
 5. **Operations.** Several independent keepers with alerts, and a multisig as the owner that opens rounds.
-6. **Legal review.** Cover of this kind may count as insurance or a derivative, depending on the country.
+6. **Legal review.** Protection of this kind may count as insurance or a derivative, depending on the country.
 
 ## License
 

@@ -764,7 +764,7 @@ const DropMore = ({ step, round, timer }: { step: DemoStep; round: Round; timer:
       </p>
     )}
     {step.advance?.dropPrice === false || step.wait?.why === 'late' ? (
-      <p>Without a payout, what a buyer paid for protection is spent.</p>
+      <p>Without a payout, what a buyer paid for the protection they got is spent.</p>
     ) : (
       <>
         <p>

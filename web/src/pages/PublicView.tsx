@@ -471,8 +471,8 @@ function Letter({ ref, id, position, join, source, isSearching, account, hasMine
       <div className="letter__foot">
         <div className="letter__notes">
           <p className="fine">
-            <strong>Why the side stays hidden.</strong> Every wallet has both protection and an investment. At least one
-            of them is zero, and it does not show which.
+            <strong>Why the side stays hidden.</strong> Every record has a place for protection and one for an
+            investment. At least one of them holds zero, and it does not show which.
           </p>
           <p className="fine">
             <strong>What the letters and numbers are.</strong> For each amount, the contract stores only this reference

@@ -122,8 +122,7 @@ export function Opening() {
               <div>
                 <h2>1. Buy protection</h2>
                 <p>
-                  You pay a little now. Everyone can see that you joined a round, but not what you bought. That is
-                  sealed.
+                  You pay a little now. Everyone can see that you took part, but not what you bought. That is sealed.
                 </p>
                 <p>
                   <Link to="/privacy">What others can still see</Link>

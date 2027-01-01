@@ -29,8 +29,21 @@ export default function Privacy() {
           </ul>
         </div>
       </div>
+      <div className="notes">
+        <div>
+          <h2>What can still be worked out</h2>
+          <p>
+            If you invest, your own return lets you work out quite exactly how the buyers’ payments, or the payouts,
+            compare with all the money invested. When amounts are round numbers, that can be enough to estimate the
+            totals. If your protection can only be partly filled, you learn the share every buyer got. Someone who
+            controlled every other wallet in a round could estimate your amount. In a demo round with one place left,
+            that is us: the six wallets already in it are ours, so we can work out the side, and nearly the amount, of a
+            visitor who is the only other one.
+          </p>
+        </div>
+      </div>
       <details>
-        <summary>Who holds the key, and what can still be worked out</summary>
+        <summary>How it works while sealed, and who holds the key</summary>
         <div className="notes">
           <div>
             <h2>How it works while sealed</h2>
@@ -46,17 +59,6 @@ export default function Privacy() {
               Zama’s network does, split between its operators. They open a value only for someone the contract allows,
               and you prove that is you with a wallet signature. You are trusting that enough of them do not break this
               rule together. Private balances are kept by Zama’s test token, which Zama can update.
-            </p>
-          </div>
-          <div>
-            <h2>What can still be worked out</h2>
-            <p>
-              If you invest, your own return lets you work out quite exactly how the buyers’ payments, or the payouts,
-              compare with all the money invested. When amounts are round numbers, that can be enough to estimate the
-              totals. If your protection can only be partly filled, you learn the share every buyer got. Someone who
-              controlled every other wallet in a round could estimate your amount. In a demo round with one place left,
-              that is us: the six wallets already in it are ours, so we can work out the side, and nearly the amount, of
-              a visitor who is the only other one.
             </p>
           </div>
         </div>

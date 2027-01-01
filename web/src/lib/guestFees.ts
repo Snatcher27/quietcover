@@ -54,7 +54,8 @@ export function useGuestStatus(): FeeAnswer | undefined {
     queryKey: ['guest'],
     queryFn: askStatus,
     staleTime: 30_000,
-    refetchInterval: ({ state }) => (state.data && isPassing(state.data) ? 10_000 : false),
+    // A page may stay open until the day's runs are used up, or there are new ones.
+    refetchInterval: ({ state }) => (state.data && isPassing(state.data) ? 10_000 : 60_000),
   });
   return data;
 }
