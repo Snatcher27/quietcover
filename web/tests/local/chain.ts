@@ -165,6 +165,11 @@ export const send = async (step: Step, id: number, account: Address = DEPLOYER) 
 /** Joins without the site. `money` is what the wallet has: by default more than enough. */
 export async function joinAs(account: Address, id: number, side: 'buy' | 'invest', amount: bigint, money = 10_000n) {
   await prepare(account, money);
+  return mined(await sendJoin(account, id, side, amount));
+}
+
+/** Only sends the join of a wallet that has its money. With higher `fees` it comes before others in the next block. */
+export async function sendJoin(account: Address, id: number, side: 'buy' | 'invest', amount: bigint, fees = {}) {
   const { encryptedValues, inputProof } = await zama.encrypt({
     values: [
       { type: 'ebool', value: side === 'buy' },
@@ -175,7 +180,7 @@ export async function joinAs(account: Address, id: number, side: 'buy' | 'invest
   });
   const [sealedSide, sealedAmount] = encryptedValues;
   const args = [BigInt(id), sealedSide!, sealedAmount!, inputProof] as const;
-  return mined(await chain.writeContract({ ...quietCover, functionName: 'join', args, account }));
+  return chain.writeContract({ ...quietCover, functionName: 'join', args, account, gas: 6_000_000n, ...fees });
 }
 
 /** Three buyers and three investors, as in rounds 2 and 3 on BNB testnet. Returns the wallets in this order. */

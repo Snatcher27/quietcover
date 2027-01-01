@@ -742,6 +742,43 @@ test('when the price falls while a guest is sealing, it goes on in a round whose
   expect(await sent(account)).toBe(4);
 });
 
+test('a purchase that was refused because the price fell: it goes on in another round, and says who paid the fee', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const [first, second] = await twoPrices();
+  const endpoint = await payGuests(page);
+  await page.goto('/#/try');
+  await hold(page, 'sealing');
+  await button(page, 'Buy protection').click();
+  await expect(main(page).getByRole('status')).toContainText('Sealing what you buy', SOON);
+  await chain.setAutomine(false);
+  await letGo(page, 'sealing');
+  const account = endpoint.asked[0]!;
+  await expect
+    .poll(() => chain.getTransactionCount({ address: account, blockTag: 'pending' }), SOON)
+    .toBe((await sent(account)) + 1);
+  // So that the news can be read before it is bought again.
+  await hold(page, 'sealing');
+  await chain.writeContract({
+    address: DEPLOYMENT.publicDemoFeed,
+    abi: publicDemoFeedAbi,
+    functionName: 'drop',
+    account: DEPLOYER,
+    gasPrice: 50_000_000_000n,
+  });
+  await chain.mine({ blocks: 1 });
+  await chain.setAutomine(true);
+  await expect(main(page).getByRole('alert')).toHaveText(
+    `The price in round ${String(first)} was low, so you go on with round ${String(second)}. The purchase was refused, and only the network fee was used. We paid that.`,
+    SOON,
+  );
+  await shot(page, '41-refused-goes-on');
+  await letGo(page, 'sealing');
+  await expect(title(page, 'Now let the price fall')).toBeVisible(SOON);
+  expect([await hasJoined(first, account), await hasJoined(second, account)]).toEqual([false, true]);
+});
+
 test('with every price low, it counts down to the one that is back up first', async ({ page }) => {
   const [first, second] = await twoPrices();
   await payGuests(page);

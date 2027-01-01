@@ -790,7 +790,7 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
   const where = at(part, Math.max(0, number - 1));
   const news =
     gone !== null && number <= 3
-      ? `${gone.why === 'low' ? `The price in round ${String(gone.round)} was low` : `Someone else took the last place in round ${String(gone.round)}`}, so you go on with round ${String(round.id)}. Nothing was charged.`
+      ? `${gone.why === 'low' ? `The price in round ${String(gone.round)} was low` : `Someone else took the last place in round ${String(gone.round)}`}, so you go on with round ${String(round.id)}. ${gone.refused ? 'The purchase was refused, and only the network fee was used. We paid that.' : 'Nothing was charged.'}`
       : null;
 
   if (isUnread) {

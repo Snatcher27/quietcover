@@ -7,13 +7,15 @@ import { pickDemo } from './demo';
 import { visitorRound } from './drop';
 import { usePositions } from './positions';
 import { joinPause } from './roundStatus';
-import { useTransactions } from './transactions';
+import { isRefusedJoin, useTransactions } from './transactions';
 import { useSteady } from './useSteady';
 
 /** A round that was on offer, and why it is not any more. */
 export interface Gone {
   round: number;
   why: 'taken' | 'low';
+  /** A join of it was sent and refused, which cost the network fee. */
+  refused: boolean;
 }
 
 /** The round in which `account` does the demo, by the page's address and the chain, and what it is doing there. */
@@ -43,9 +45,8 @@ export function useDemo(account: Address, snapshot: Snapshot) {
     const isLow =
       before !== undefined && visitorRound([before], now) !== undefined && joinPause(before, now)?.reason === 'low';
     // Of a round that only the address names, and that took no joins from the start, there is nothing to tell.
-    setGone(
-      before && before.id !== current && (isLow || seen) ? { round: before.id, why: isLow ? 'low' : 'taken' } : null,
-    );
+    const hasGone = before && before.id !== current && (isLow || seen);
+    setGone(hasGone ? { round: before.id, why: isLow ? 'low' : 'taken', refused: isRefusedJoin(tx, before.id) } : null);
   }
   useEffect(() => {
     if (wanted !== undefined && current !== undefined && wanted !== current) {

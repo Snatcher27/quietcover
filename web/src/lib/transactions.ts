@@ -217,6 +217,10 @@ export type Call = Pick<WriteContractParameters, 'address' | 'abi' | 'functionNa
 
 export type Transactions = ReturnType<typeof useTransactions>;
 
+/** Whether the last transaction was a join of that round that the contract refused. */
+export const isRefusedJoin = ({ subject, ended }: Pick<Transactions, 'subject' | 'ended'>, round: number) =>
+  ended?.how === 'reverted' && subject?.kind === 'join' && subject.round === round;
+
 /** Whether the last transaction is one of `kinds`, about `round`. */
 export const isAbout = ({ subject }: Transactions, kinds: readonly Kind[], round?: number) =>
   subject !== null && kinds.includes(subject.kind) && subject.round === round;

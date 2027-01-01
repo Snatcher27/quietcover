@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { zeroHash, type Address, type Hex } from 'viem';
 
-import { quietCoverAbi } from '../src/lib/abi.ts';
+import { publicDemoFeedAbi, quietCoverAbi } from '../src/lib/abi.ts';
 import { DROP_SECONDS, REST_SECONDS } from '../src/lib/feed.ts';
 import {
   chain,
@@ -18,8 +18,9 @@ import {
   passTime,
   prepare,
   send,
+  sendJoin,
 } from './local/chain.ts';
-import { DEPLOYMENT, RPC_URLS } from './local/network.ts';
+import { DEPLOYER, DEPLOYMENT, RPC_URLS } from './local/network.ts';
 import { countDraws, scene } from './local/scene.ts';
 import { breakReads, expectKeptWhileRetrying, isPositionsRead, isWalletRead } from './local/unread.ts';
 import { addWallet } from './local/wallet.ts';
@@ -532,6 +533,52 @@ test('a round on another price: money, the fall and the checks are its own, and 
   expect(await droppedUntil(DEPLOYMENT.publicDemoFeed)).toBe(before);
   expect(await sent(account)).toBe(5);
 });
+
+for (const why of ['low', 'taken'] as const) {
+  test(`a join refused because its round is ${why}: the page says that it cost a fee, and goes on in another round`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const first = await demoRound();
+    const second = await demoRound({ sources: [OTHER_FEED], cutoffIn: 5.5 * 86_400 });
+    const account = await newAccount();
+    await addWallet(page, account);
+    await page.goto(`/#/try/${String(first)}`);
+    await button(page, 'Get test money').click();
+    await button(page, 'Allow for one hour').click();
+    await at(page, 3);
+    const rival = await newAccount();
+    await prepare(rival, 10_000n);
+    await chain.setAutomine(false);
+    try {
+      await button(page, 'Seal and join').click();
+      await expect(page.getByText('Waiting for the network.')).toBeVisible(SOON);
+      // It is mined first.
+      const fees = { maxPriorityFeePerGas: 10n ** 10n, maxFeePerGas: 10n ** 11n };
+      if (why === 'low') {
+        const call = { address: DEPLOYMENT.publicDemoFeed, abi: publicDemoFeedAbi, functionName: 'drop' } as const;
+        await chain.writeContract({ ...call, ...fees, account: DEPLOYER, gas: 80_000n });
+      } else {
+        await sendJoin(rival, first, 'invest', 10n, fees);
+      }
+    } finally {
+      await chain.mine({ blocks: 1 });
+      await chain.setAutomine(true);
+    }
+    await expect(page).toHaveURL(new RegExp(`/try/${String(second)}$`), SOON);
+    await expect(main(page).getByRole('alert')).toHaveText(
+      `${why === 'low' ? `The price in round ${String(first)} was low` : `Round ${String(first)} takes no more joins`}, so you go on with round ${String(second)}. Your join was refused, and only the network fee was used.`,
+    );
+    await expect(main(page)).not.toContainText('Nothing was charged');
+    await expect(main(page)).not.toContainText('You are not in this round');
+    expect(await sent(account)).toBe(3);
+    await shot(page, `refused-${why}`);
+    // A later transaction does not take it back.
+    await button(page, 'Seal and join').click();
+    await at(page, 4);
+    expect(await sent(account)).toBe(4);
+  });
+}
 
 test('money from another helper: a wallet that starts on another price gets it too', async ({ page }) => {
   const id = await demoRound({ sources: [OTHER_FEED] });

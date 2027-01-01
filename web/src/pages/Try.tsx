@@ -27,7 +27,7 @@ import { OURS } from '../lib/ours';
 import type { Position } from '../lib/positions';
 import { NOT_CHARGED, resultOf } from '../lib/result';
 import { isTooLate, joinPause, MIN_PER_SIDE, Phase, statusOf, type Round } from '../lib/roundStatus';
-import { isAbout, type Transactions } from '../lib/transactions';
+import { isAbout, isRefusedJoin, type Transactions } from '../lib/transactions';
 import { useChoice } from '../lib/useChoice';
 import { useCopy } from '../lib/useCopy';
 import { useDemo, type Gone } from '../lib/useDemo';
@@ -385,10 +385,13 @@ function Step({
           </div>
           {!busy && note?.failed && <Notice title="Nothing was sent">{note.text}</Notice>}
           {!stage && problem && (!problem.passing || pause) && <Notice title={problem.title}>{problem.text}</Notice>}
-          {/* "Done" would be odd below the news that the step has to be done again. */}
-          {isOurs(tx, round.id) && !isUndone && working === null && (stage === null || isSending) && (
-            <TransactionStatus tx={tx} fate={tx.ended?.overtaken ? 'done' : 'due'} />
-          )}
+          {/* "Done" would be odd below the news that the step has to be done again, and a refusal in the round before is
+              in the news already. */}
+          {isOurs(tx, round.id) &&
+            !isUndone &&
+            !(gone && isRefusedJoin(tx, gone.round)) &&
+            working === null &&
+            (stage === null || isSending) && <TransactionStatus tx={tx} fate={tx.ended?.overtaken ? 'done' : 'due'} />}
         </>
       }
       more={
@@ -427,7 +430,8 @@ function Step({
           {gone.why === 'low'
             ? `The price in round ${String(gone.round)} was low`
             : `Round ${String(gone.round)} takes no more joins`}
-          , so you go on with round {round.id}. Nothing was charged.
+          , so you go on with round {round.id}.{' '}
+          {gone.refused ? 'Your join was refused, and only the network fee was used.' : 'Nothing was charged.'}
         </p>
       )}
       {number === 1 && !busy && <ChoiceLine {...{ round, choice, setChoice }} startOpen={isChanging} />}
