@@ -152,11 +152,12 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
   shows source health.
 - The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
-- Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on `PublicDemoFeed`,
-  including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds
-  on the owner's `DemoPriceFeed`. While a drop lasts, nobody can join a round on `PublicDemoFeed`, so one visitor's
-  drop keeps others from joining for 10 minutes, and by dropping the price again and again a stranger can keep people
-  out of demo rounds for 10 of every 12 minutes.
+- Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on that `PublicDemoFeed`,
+  including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds on the
+  owner's `DemoPriceFeed`. While a drop lasts, nobody can join a round on the same feed. With one feed, one visitor's
+  drop keeps all others from joining for 10 minutes. With further copies of it, new demo rounds are spread over them,
+  and the site sends a visitor to a round whose price is up. By dropping the prices again and again, a transaction for
+  each, a stranger can still keep people out of demo rounds for 10 of every 12 minutes.
 - The 6 pre-joined wallets of a visitor round are ours, so the round shows how the product works, not that
   strangers are in it.
 - **We can work out what a lone visitor did.** We know our six amounts and read our own returns, and the visitor is
@@ -259,20 +260,26 @@ keeps no money and needs no permission from anyone:
 - `testMoney(amount)` mints free test USDC and makes it private for the caller. This replaces three transactions.
 - `advance(id, dropPrice, cleartexts, proof)` takes every step that is possible now: finish closing, lower the price if
   asked, read it, and settle once the round has triggered or cover has ended. It works only for rounds whose one source
-  is `PublicDemoFeed`, and goes on if someone else has taken a step first. If the feed refuses the drop, all
-  of it is undone.
+  is the `PublicDemoFeed` it was made for, and goes on if someone else has taken a step first. If the feed refuses the
+  drop, all of it is undone.
 
 The visitor calls `testMoney`, `setOperator`, `join` and `closeJoining`, then `advance` three times (start, check,
 finish), then `collect`. Joining, closing and collecting go to `QuietCover` directly. The heaviest `advance` reads and
 settles, with 7.74M computation units in total and 3.64M in sequence. `node scripts/deploy.ts demo-helper` adds the
 contract to a deployment.
 
+`node scripts/deploy.ts demo-pairs` adds further demo prices, each a copy of `PublicDemoFeed` with a `DemoHelper` of its
+own, up to six in all with the first: one for each round that is kept open. They are listed as `demoPairs` in
+`deployments/97.json`. Run again, it goes on where it stopped and deploys none twice. A pair takes 1.1M gas, so five
+more cost about 0.00055 tBNB at 0.1 gwei. Without the list, everything works on the first pair alone.
+
 `node scripts/visitor.ts maintain 6`, run from time to time, keeps 6 such rounds with a free place and at least a day
 left to join, so each serves for 4 days or until somebody takes its place. It also serves every other round: it closes,
 finishes and settles, and reads a price only while it is low, or once to clear a running timer when the price is back
 up, as no other reading changes anything. A full round with a stranger in it is theirs first: the script takes a step
-there only once it has seen that step waiting for 10 minutes. While the demo price is dropped it opens no round and
-tries again the next time. It opens at most 8 a day.
+there only once it has seen that step waiting for 10 minutes. A new round goes on the demo price with the fewest rounds
+that can still be joined. While that price is dropped it opens no round and tries again the next time. It opens at most
+8 a day.
 
 Opening and filling a visitor round cost 0.00093 tBNB on BNB testnet (three rounds, 0.0028 tBNB at 0.1 gwei), and
 closing, finishing and settling one is about 0.0005 tBNB more. With no visitor that is 48 rounds, about 0.07 tBNB, in

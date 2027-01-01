@@ -47,8 +47,9 @@ All eight cost about 0.001 tBNB at a gas price of 0.1 gwei. tBNB is free: send y
 On 27 December 2026 it sent us 0.1 tBNB within a minute. The test USDC is free, on the site.
 
 A demo round has seven places. Six are taken by our own wallets, so we can work out your side and nearly your amount.
-Strangers outside the round cannot. While anyone's drop lasts, 10 minutes, nobody can join. If no demo round is open,
-the page says so.
+Strangers outside the round cannot. While anyone's drop lasts, 10 minutes, nobody can join a round on that price. Each
+new demo round goes on the demo price with the fewest open rounds, and the page picks a round whose price is up if there
+is one. If no demo round is open, it says so.
 
 ## How a round works
 
@@ -129,8 +130,9 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
   a payout, and a stale one stops readings. The contract accepts up to three sources, which must all agree.
 - **The timer counts readings, not continuous time.** Someone must send readings, at most a set time apart. A recovery
   between two of them goes unseen, and the same Chainlink update counts again until it is too old.
-- **Anyone can trigger demo rounds.** One drop lowers the price for all rounds on the public demo feed, including yours
-  if you wanted to see one end without a payout. It also keeps everyone from joining them while it lasts.
+- **Anyone can trigger demo rounds.** One drop lowers the price for all rounds on the same demo feed, including yours if
+  you wanted to see one end without a payout. It also keeps everyone from joining them while it lasts. Where there are
+  further copies of the feed, new demo rounds are spread over them.
 - **No late buying once the price slips, but only then.** Nobody can join while a source is at or below $0.99, or while
   it is stale. News that the price does not show yet still favours a buyer who waits, and Chainlink's testnet feed
   publishes only about once a day.
@@ -152,7 +154,9 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 
 ## Contracts
 
-BNB Smart Chain testnet, chain 97. All five of ours are verified on Sourcify.
+BNB Smart Chain testnet, chain 97. All five of ours in this table are verified on Sourcify. Further copies of
+PublicDemoFeed and DemoHelper, where there are any, are listed as `demoPairs` in
+[deployments/97.json](deployments/97.json), and the foot of every page of the site leads to them.
 
 | Contract                                                                                  | Address                                                                                                                      | Source                                                                                        |
 | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
