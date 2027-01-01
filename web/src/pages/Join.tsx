@@ -177,7 +177,8 @@ const STEP_NAMES = ['connect a wallet', 'get private money', 'give permission', 
 
 function Progress({ step }: { step: JoinStep }) {
   const done = step === 'switch' ? 0 : STEPS.indexOf(step);
-  const label = `Step ${String(done + 1)} of ${String(STEPS.length)}: ${STEP_NAMES[done] ?? ''}`;
+  const name = step === 'switch' ? 'switch the network' : STEP_NAMES[done];
+  const label = `Step ${String(done + 1)} of ${String(STEPS.length)}: ${name ?? ''}`;
   return <Where label={label} done={done} of={STEPS.length} />;
 }
 

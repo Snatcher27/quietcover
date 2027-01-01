@@ -397,6 +397,19 @@ test('a wallet on another network is asked to switch, and stays connected after 
   await expect(page.getByRole('button', { name: /^Your wallet, 0x0000/ })).toBeVisible();
 });
 
+test('on another network, the first step of joining is to switch, and its name says so', async ({ page }) => {
+  await addWallet(page);
+  await mock(page, chain());
+  await page.goto('/#/join/0');
+  const main = page.getByRole('main');
+  await expect(main.getByText('Step 1 of 4: connect a wallet', { exact: true })).toBeVisible();
+  await main.getByRole('button', { name: 'Connect wallet' }).click();
+  await page.getByRole('button', { name: 'Test wallet' }).click();
+  await expect(main.getByRole('heading', { name: 'Switch your wallet to BNB testnet' })).toBeVisible();
+  await expect(main.getByText('Step 1 of 4: switch the network', { exact: true })).toBeVisible();
+  await expect(main.getByText('connect a wallet')).toHaveCount(0);
+});
+
 test('a declined connection says so', async ({ page }) => {
   await addWallet(page, { refuses: true });
   await mock(page, chain());
