@@ -62,5 +62,33 @@ jobs:
           node -e "console.log('CHROMIUM_PATH=' + require('@playwright/test').chromium.executablePath())" >> "$GITHUB_ENV"
       # Builds the site, then tests it in the browser against a mock of the chain.
       - run: npm run test:browser
-      # Builds it for a local chain and tests joining, following and collecting there. Nothing here uses a public network.
-      - run: npm run test:join
+
+  # Builds the site for a local chain and uses it there, from joining to collecting. Nothing here uses a public network.
+  # Tests that share a chain and its clock run one after another, so each group has a chain of its own.
+  chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [demo.spec, guest.spec, join.spec drop.spec, positions.spec]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          check-latest: true
+      # The local chain is the repository root's Hardhat, with the compiled contracts.
+      - run: npm ci && npm run compile
+        working-directory: .
+      - run: npm ci
+      - name: Install the browser
+        run: |
+          npx playwright install --with-deps --no-shell chromium
+          node -e "console.log('CHROMIUM_PATH=' + require('@playwright/test').chromium.executablePath())" >> "$GITHUB_ENV"
+      - run: npm run test:join -- ${{ matrix.suite }}
