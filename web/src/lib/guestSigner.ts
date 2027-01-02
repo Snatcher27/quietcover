@@ -4,7 +4,7 @@ import { createClient, hexToBigInt, http, isHex, keccak256, type Address, type H
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { ADDRESSES, CHAIN, DEMO_PAIRS, GAS, GAS_PRICE, MOST_GAS_PRICE, RPC_URLS } from './config';
-import { GUEST_KEY, tellAccounts } from './guest';
+import { elsewhere, GUEST_KEY, tellAccounts } from './guest';
 
 /** For browsers that refuse to store anything. Then the wallet lives until the page closes. */
 let memory: Hex | null = null;
@@ -45,7 +45,10 @@ export function renewGuest() {
 
 // Another tab may have taken a new one.
 globalThis.addEventListener('storage', ({ key, newValue }: StorageEvent) => {
-  if (key === GUEST_KEY && isKey(newValue)) tellAccounts([privateKeyToAccount(newValue).address]);
+  if (key !== GUEST_KEY || !isKey(newValue)) return;
+  // First, so that the page never sees the new one with what was pressed for the old one.
+  elsewhere.count++;
+  tellAccounts([privateKeyToAccount(newValue).address]);
 });
 
 /** Nothing was signed, or every node refused it: see `isSurelyUnsent`. */

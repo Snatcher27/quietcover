@@ -495,11 +495,33 @@ test('the first page says what it is and how it works in three steps, and leads 
   await expect(page.getByRole('article')).toHaveCount(0);
   const height = await page.evaluate(() => document.querySelector('main')!.scrollHeight / innerHeight);
   expect(height).toBeLessThanOrEqual(4);
+  // What seals it, who can open it, and why that matters.
+  await expect(main).toContainText('On an ordinary public contract, buying protection shows everyone what you fear.');
+  await expect(main).toContainText('Here Zama’s encryption seals it, and only you can open it.');
+  await expect(main).toContainText('Our other test wallets had put that money up before.');
   // What can still be guessed is one tap away.
   await main.getByRole('link', { name: 'What others can still see' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'What is public, and what is sealed' })).toBeVisible();
   // In sight, and not behind a fold.
   await expect(main.getByText('the six wallets already in it are ours')).toBeVisible();
+  await expect(main.getByText('so everyone can tell that it is a guest')).toBeVisible();
+  await expect(main.getByText('split between its operators')).toBeVisible();
+  await expect(main.getByText('a scrambled code made from your internet address')).toBeVisible();
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Source code and design' })).toHaveAttribute(
+    'href',
+    'https://github.com/Snatcher27/quietcover',
+  );
+});
+
+test('the demo leads to the tour while the nodes do not answer, and the tour works without them', async ({ page }) => {
+  await mock(page, chain(), { now: true });
+  await page.goto('/#/try');
+  await expect(page.getByRole('alert')).toContainText('BNB testnet is not answering');
+  await expect(page.getByRole('alert').getByRole('button')).toHaveText('Try again');
+  await page.getByRole('main').getByRole('link', { name: 'See a real run' }).click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Buying protection shows everyone what you fear' }),
+  ).toBeVisible();
 });
 
 test('each open round has one thing to do in sight, and the rest behind its details', async ({ page }) => {
@@ -654,6 +676,7 @@ for (const width of [360, 390, 1280]) {
       'Rounds',
       'Your positions',
       'Public view',
+      'What is private',
     ]);
     for (const one of [...(await nav.getByRole('link').all()), more]) {
       const box = (await one.boundingBox())!;
@@ -670,6 +693,7 @@ for (const width of [360, 390, 1280]) {
       ['Rounds', 'rounds', true],
       ['Your positions', 'positions', true],
       ['Public view', 'public', true],
+      ['What is private', 'privacy', true],
     ] as const) {
       await page.evaluate(() => {
         scrollTo(0, document.body.scrollHeight);

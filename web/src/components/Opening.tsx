@@ -121,8 +121,10 @@ export function Opening() {
             <div className="opening__text">
               <div>
                 <h2>1. Buy protection</h2>
+                <p>You pay a little now. Everyone can see that you took part, but not what you bought.</p>
                 <p>
-                  You pay a little now. Everyone can see that you took part, but not what you bought. That is sealed.
+                  On an ordinary public contract, buying protection shows everyone what you fear. Here Zama’s encryption
+                  seals it, and only you can open it.
                 </p>
                 <p>
                   <Link to="/privacy">What others can still see</Link>
@@ -157,7 +159,8 @@ export function Opening() {
                 <h2>3. You get paid</h2>
                 <p>
                   In round {OWN_EXAMPLE.round}, our own wallet paid {formatAmount(OWN_EXAMPLE.paid)} and received{' '}
-                  {formatAmount(OWN_EXAMPLE.received)}, in test money. Others had put that money up before.
+                  {formatAmount(OWN_EXAMPLE.received)}, in test money. Our other test wallets had put that money up
+                  before.
                 </p>
                 <div className="opening__acts">{start}</div>
               </div>

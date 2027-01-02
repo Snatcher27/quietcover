@@ -155,7 +155,7 @@ const WHY: Record<Why, { title: string; text: string }> = {
   },
   'limit-visitor': {
     title: 'You have had today’s free runs',
-    text: 'We pay for three guests a day on each internet connection. Come back tomorrow.',
+    text: 'We pay for five guests a day on each internet connection. Come back tomorrow.',
   },
   'limit-today': {
     title: 'Today’s free runs are used up',
@@ -295,13 +295,14 @@ function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amou
               that, the price has to stay low.
             </p>
             <p>
-              Your browser makes a guest wallet for you. Its key stays in this browser, and we do not get it. We pay its
-              network fees, so we can see its address. It is only for this demo, so do not send anything to it.
+              Your browser makes a guest wallet for you. Its key stays in this browser, and we do not get it. It is only
+              for this demo, so do not send anything to it.
             </p>
             <p>
-              What you buy is sealed in your browser before it is sent. In a real round the other wallets would belong
-              to strangers. Strangers outside the round cannot work out what you bought, though they may guess{' '}
-              {formatAmount(1_000_000_000n)}, as most guests leave it at that.
+              We pay its network fees from the one address that pays for every guest, which is how anyone can tell. How
+              much you buy is sealed in your browser before it is sent. Others may still guess{' '}
+              {formatAmount(1_000_000_000n)}, as that is what this page starts with. In a real round the six other
+              wallets would belong to strangers.
             </p>
           </Fold>
         </>
@@ -337,7 +338,10 @@ function Start({ round, now, isPaid, isBusy, problem, onBuy, more, isFresh, amou
           </details>
         </div>
       )}
-      <p>The six other wallets in this demo are ours, so we can work out that you bought, and nearly how much.</p>
+      <p>
+        Everyone can tell that a guest buys, but not how much. We can nearly work that out, as the six other wallets in
+        this demo are ours.
+      </p>
     </Guide>
   );
 }
@@ -389,7 +393,7 @@ export function GuestStart({ snapshot, ...guest }: Guest & { snapshot: Snapshot 
 function Seen({ amount, round, isSent }: { amount: string | null; round: Round; isSent: boolean }) {
   const price = amount === null ? null : priceOf(amount, round);
   const everyone = isSent ? <Sealed /> : 'Nothing yet';
-  const own = (value?: string) => value ?? 'Only you can open it';
+  const own = (value?: string) => value ?? 'Sealed until the end';
   return (
     <Compare
       caption="Who sees what you bought"
@@ -933,8 +937,8 @@ function Run({ account, tx, now, demo, gone, next, isNew, ...guest }: OneRunProp
           <Fold>
             {part === 1 ? (
               <p>
-                Your guest wallet gets test money, pays for your protection, and takes the last place in the round. Side
-                and amount are sealed in your browser first, so others see that this wallet joined, but not what it
+                Your guest wallet gets test money, pays for your protection, and takes the last place in the round. The
+                amounts are sealed in your browser first, so others see that this wallet joined, but not how much it
                 bought.
               </p>
             ) : part === 2 ? (
@@ -1237,12 +1241,13 @@ function Result({ round, position, next, now, ...guest }: ResultProps) {
             {isCancelled
               ? 'The round was cancelled, so you got back what you paid.'
               : round.triggered
-                ? `The demo price stayed low for ${formatDuration(round.lowFor)}, so the round paid out. The money came from others, who had put it up before your protection started.`
+                ? `The demo price stayed low for ${formatDuration(round.lowFor)}, so the round paid out. The money came from our other test wallets, which had put it up before your protection started.`
                 : 'There was no payout in this round, so what you paid for the protection is spent.'}
           </p>
           <p>
-            All amounts are test money, worth nothing. Only you can open them. But the six other wallets in this round
-            are ours, so we can work out that you bought, and nearly how much. Strangers outside the round cannot.
+            All amounts are test money, worth nothing. Everyone can see that we paid this wallet’s fees, so they can
+            tell that it is a guest, and that it bought. How much stays sealed, though others may guess{' '}
+            {formatAmount(1_000_000_000n)}. We can nearly work it out, as the six other wallets in this round are ours.
           </p>
           {!later && <p>Doing it again makes a new guest wallet, and this browser forgets this one.</p>}
         </Fold>
@@ -1256,6 +1261,9 @@ function Result({ round, position, next, now, ...guest }: ResultProps) {
           { label: 'Received', you: formatAmount(received), everyone: <Sealed /> },
         ]}
       />
+      <p>
+        Zama’s encryption sealed your amounts, and only you can open them. <Link to="/privacy">What is private</Link>
+      </p>
       {later && <p>{later}</p>}
     </Guide>
   );

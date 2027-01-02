@@ -136,9 +136,7 @@ test('without a wallet, from the first page to the payout in three presses', asy
   await main(page).getByText('Change', { exact: true }).click();
   await main(page).getByText('Good to know').click();
   await expect(main(page)).toContainText('Its key stays in this browser, and we do not get it.');
-  await expect(main(page)).toContainText(
-    'The six other wallets in this demo are ours, so we can work out that you bought',
-  );
+  await expect(main(page)).toContainText('We pay its network fees from the one address that pays for every guest');
   await shot(page, '02-start-details');
 
   await hold(page, 'sealing');
@@ -189,7 +187,14 @@ test('without a wallet, from the first page to the payout in three presses', asy
   await expect(title(page, RESULT)).toBeVisible();
   await expect(page.getByRole('row', { name: /^Received/ })).toHaveText(/1,000Sealed$/);
   await coinIs('back');
+  await expect(main(page)).toContainText('Zama’s encryption sealed your amounts, and only you can open them.');
+  await expect(main(page).getByRole('link', { name: 'What is private' })).toHaveAttribute('href', '#/privacy');
   await shot(page, '09-result');
+  await main(page).getByText('More about this result').click();
+  await expect(main(page)).toContainText('The money came from our other test wallets');
+  await expect(main(page)).toContainText('can tell that it is a guest, and that it bought');
+  await expect(main(page)).not.toContainText('Strangers');
+  await shot(page, '09-result-details');
   expect(await sent(account)).toBe(8);
   await expect(main(page).getByRole('alert')).toHaveCount(0);
 
@@ -593,7 +598,7 @@ test('another amount is bought as chosen, is never written down, and is asked fo
   await choose();
   await expect(title(page, 'Now let the price fall')).toBeVisible(SOON);
   await page.reload();
-  await expect(page.getByRole('row', { name: /^Protection/ })).toHaveText(/Only you can open itSealed$/, SOON);
+  await expect(page.getByRole('row', { name: /^Protection/ })).toHaveText(/Sealed until the endSealed$/, SOON);
 });
 
 test('where nothing can be stored, it works until the page closes, and says so', async ({ page }) => {
@@ -899,6 +904,39 @@ test('a new guest wallet in another tab does not take the place of one’s own w
   await expect(page.getByRole('button', { name: /^Your guest wallet/ })).toHaveCount(0);
 });
 
+test('after a new guest wallet in another tab, nothing is bought here without a press', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  // Three, so that it is not for want of a round that nothing is bought.
+  for (const days of [5, 5.5, 5.6]) await demoRound({ cutoffIn: days * 86_400 });
+  const endpoint = await payGuests(page);
+  const first = await buy(page);
+  expect(endpoint.asked).toEqual([first]);
+  // As "Do it again" in the other tab: the press is forgotten, and the new wallet takes the place of the old one.
+  const other = await context.newPage();
+  await other.goto('/#/tour');
+  const renew = (key: string) =>
+    other.evaluate((next) => {
+      localStorage.removeItem('quietcover:guest:press');
+      localStorage.setItem('quietcover:guest', next);
+    }, key);
+  await renew(`0x${'12'.repeat(32)}`);
+  await expect(title(page, 'Try it now, without a wallet')).toBeVisible(SOON);
+  await page.waitForTimeout(3_000);
+  expect(endpoint.asked).toEqual([first]);
+  await expect(button(page, 'Buy protection')).toBeVisible();
+
+  // A press here counts for the wallet that is there now, and for no later one.
+  await button(page, 'Buy protection').click();
+  await expect(title(page, 'Now let the price fall')).toBeVisible(SOON);
+  const second = await guestOf(page);
+  expect(second).not.toBe(first);
+  expect(endpoint.asked).toEqual([first, second]);
+  await renew(`0x${'34'.repeat(32)}`);
+  await expect(title(page, 'Try it now, without a wallet')).toBeVisible(SOON);
+  await page.waitForTimeout(3_000);
+  expect(endpoint.asked).toEqual([first, second]);
+});
+
 test('a step that the network refuses is not paid for again without being asked', async ({ page }) => {
   test.setTimeout(90_000);
   await demoRound();
@@ -964,12 +1002,14 @@ test('without a fresh price, it says so and leads on', async ({ page }) => {
   await shot(page, '14-no-price');
 });
 
-test('before the purchase, it says in plain sight that we can work out what was bought', async ({ page }) => {
+test('before the purchase, it says in plain sight who can tell what', async ({ page }) => {
   await demoRound();
   await payGuests(page);
   await page.goto('/#/try');
   await expect(
-    main(page).getByText(/six other wallets in this demo are ours, so we can work out that you bought/),
+    main(page).getByText(
+      'Everyone can tell that a guest buys, but not how much. We can nearly work that out, as the six other wallets in this demo are ours.',
+    ),
   ).toBeVisible();
   await hold(page, 'sealing');
   await button(page, 'Buy protection').click();

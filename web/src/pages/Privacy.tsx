@@ -40,25 +40,37 @@ export default function Privacy() {
             that is us: the six wallets already in it are ours, so we can work out the side, and nearly the amount, of a
             visitor who is the only other one.
           </p>
+          <p>
+            If you try the demo without a wallet, one public address of ours pays your guest wallet’s fees, so everyone
+            can tell that it is a guest. The guest demo only buys protection, so they know that too. How much you buy
+            stays sealed.
+          </p>
+        </div>
+        <div>
+          <h2>Who holds the key</h2>
+          <p>
+            Zama’s network does, split between its operators. They open a value only for someone the contract allows,
+            and you prove that is you with a wallet signature. You are trusting that enough of them do not break this
+            rule together. Private balances are kept by Zama’s test token, which Zama can update.
+          </p>
+        </div>
+        <div>
+          <h2>What we keep when we pay for a guest</h2>
+          <p>
+            Our server counts free runs by internet connection. For a day it keeps a scrambled code made from your
+            internet address with a secret key, the address of your guest wallet, and the time. Then it deletes them. It
+            does not keep the internet address itself.
+          </p>
         </div>
       </div>
       <details>
-        <summary>How it works while sealed, and who holds the key</summary>
+        <summary>How it works while sealed</summary>
         <div className="notes">
           <div>
-            <h2>How it works while sealed</h2>
             <p>
               The contract adds up the totals, checks that protection never exceeds the money behind it, and works out
               every payout on the encrypted numbers. It never opens them, and no one, including us, can change it to let
               someone in.
-            </p>
-          </div>
-          <div>
-            <h2>Who holds the key</h2>
-            <p>
-              Zama’s network does, split between its operators. They open a value only for someone the contract allows,
-              and you prove that is you with a wallet signature. You are trusting that enough of them do not break this
-              rule together. Private balances are kept by Zama’s test token, which Zama can update.
             </p>
           </div>
         </div>

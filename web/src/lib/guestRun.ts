@@ -2,6 +2,8 @@
 // demo.ts alone. A press is kept for an hour, so that the work goes on after a reload.
 import { useCallback, useState } from 'react';
 
+import { elsewhere } from './guest';
+
 export const PARTS = 3;
 export type Part = 1 | 2 | 3;
 export const partOf = (number: number): Part => (number <= 4 ? 1 : number <= 7 ? 2 : 3);
@@ -51,16 +53,19 @@ function stored<T>(access: () => T): T | null {
   }
 }
 
+/** A press counts for the guest wallet that was there, or that it made, and not for one that another tab has taken since. */
 export function usePress() {
-  const [press, set] = useState(() =>
-    parsePress(
+  const [last, set] = useState(() => ({
+    press: parsePress(
       stored(() => localStorage.getItem(KEY)),
       Date.now(),
     ),
-  );
+    when: elsewhere.count,
+  }));
+  const press = last.when === elsewhere.count ? last.press : null;
   const [isFresh, setFresh] = useState(false);
   const setPress = useCallback((next: Press | null) => {
-    set(next);
+    set({ press: next, when: elsewhere.count });
     setFresh(true);
     stored(() => {
       if (next) localStorage.setItem(KEY, toStored(next));

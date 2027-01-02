@@ -70,6 +70,11 @@ function TryPage() {
       {isFailing(query) && (
         <div className="page">
           <NotAnswering query={query} />
+          {!data && (
+            <Link className="button button--quiet" to="/tour">
+              See a real run
+            </Link>
+          )}
         </div>
       )}
       {!data ? (

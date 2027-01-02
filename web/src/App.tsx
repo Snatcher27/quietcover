@@ -23,7 +23,10 @@ const MORE = [
   { to: ROUNDS, label: 'Rounds' },
   { to: '/positions', label: 'Your positions' },
   { to: '/public', label: 'Public view' },
+  { to: '/privacy', label: 'What is private' },
 ];
+
+const REPOSITORY = 'https://github.com/Snatcher27/quietcover';
 
 const CONTRACTS = [
   { name: 'QuietCover', address: ADDRESSES.quietCover },
@@ -244,6 +247,11 @@ function Site() {
           </p>
           <div>
             <Contracts label="Contracts" list={CONTRACTS} />
+            <p>
+              <a className="contracts__more" href={REPOSITORY}>
+                Source code and design
+              </a>
+            </p>
             {MORE_PAIRS.length > 0 && (
               <p>
                 <Link className="contracts__more" to="/contracts">

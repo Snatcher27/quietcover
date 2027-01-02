@@ -16,6 +16,9 @@ export function hasGuest(): boolean {
   }
 }
 
+/** How often another tab has taken a new guest wallet, as far as this page knows. */
+export const elsewhere = { count: 0 };
+
 type Tell = (accounts: readonly string[]) => void;
 const listeners = new Set<Tell>();
 /** Whether this page uses the guest wallet right now. wagmi.ts knows. */
