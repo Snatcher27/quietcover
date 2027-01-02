@@ -737,7 +737,7 @@ test('on a wide screen, More opens and closes with the keyboard', async ({ page 
   await expect(more).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(first).toBeVisible();
-  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Tab');
   await expect(first).toBeHidden();
   await more.click();
   await page.mouse.click(200, 600);

@@ -1144,6 +1144,8 @@ test('a guest wallet that is used up is not replaced where no new one is paid fo
   await expect(button(page, 'Buy protection')).toBeVisible();
   endpoint.status = 'limit-today';
   await button(page, 'Buy protection').click();
+  // A reload before there is a guest wallet would leave nothing to go on with.
+  await expect.poll(() => endpoint.asked.length).toBeGreaterThan(0);
   await page.reload();
   await expect(title(page, 'This guest wallet is used up')).toBeVisible(SOON);
   await expect(main(page)).toContainText('Today’s free runs are used up');
