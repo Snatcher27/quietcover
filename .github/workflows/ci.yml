@@ -92,3 +92,6 @@ jobs:
           npx playwright install --with-deps --no-shell chromium
           node -e "console.log('CHROMIUM_PATH=' + require('@playwright/test').chromium.executablePath())" >> "$GITHUB_ENV"
       - run: npm run test:join -- ${{ matrix.suite }}
+      - name: Show what the page said where a test failed
+        if: failure()
+        run: tail -n +1 build/test-results/*/error-context.md
