@@ -32,9 +32,9 @@ test('a visitor is an IPv4 address or the network half of an IPv6 address', () =
   expect(visitorOf('::1')).toBe('0:0:0:0');
 });
 
-test('3 payments a day for one visitor, 40 in all', () => {
-  expect(limitReached(2, 39)).toBeUndefined();
-  expect(limitReached(3, 39)).toBe('limit-visitor');
+test('5 payments a day for one visitor, 40 in all', () => {
+  expect(limitReached(4, 39)).toBeUndefined();
+  expect(limitReached(5, 39)).toBe('limit-visitor');
   expect(limitReached(0, 40)).toBe('limit-today');
 });
 

@@ -418,18 +418,19 @@ test('only so many wait in line', async () => {
   expect(count('sent') + count('chain-silent')).toBe(30);
 });
 
-test('3 a day for one visitor, in which one IPv6 network is one visitor', async () => {
-  for (const end of ['1', '2', '3']) expect((await pay(newAddress(), `2001:db8:0:1::${end}`)).code).toBe('sent');
-  expect(await pay(newAddress(), '2001:db8:0:1:ffff::4')).toEqual({ code: 'limit-visitor' });
-  expect(await status('2001:db8:0:1::5')).toEqual({ address: payer, ready: false, code: 'limit-visitor' });
+test('5 a day for one visitor, in which one IPv6 network is one visitor', async () => {
+  for (const end of ['1', '2', '3', '4', '5'])
+    expect((await pay(newAddress(), `2001:db8:0:1::${end}`)).code).toBe('sent');
+  expect(await pay(newAddress(), '2001:db8:0:1:ffff::6')).toEqual({ code: 'limit-visitor' });
+  expect(await status('2001:db8:0:1::7')).toEqual({ address: payer, ready: false, code: 'limit-visitor' });
   expect((await pay(newAddress(), '2001:db8:0:2::1')).code).toBe('sent');
   await sql('UPDATE counts SET at = at - 86400001');
   expect((await pay(newAddress(), '2001:db8:0:1::4')).code).toBe('sent');
 });
 
-test('4 at once from one visitor are 3 payments', async () => {
-  const codes = (await Promise.all([1, 2, 3, 4].map(() => pay(newAddress())))).map(({ code }) => code);
-  expect(codes.sort()).toEqual(['limit-visitor', 'sent', 'sent', 'sent']);
+test('6 at once from one visitor are 5 payments', async () => {
+  const codes = (await Promise.all([1, 2, 3, 4, 5, 6].map(() => pay(newAddress())))).map(({ code }) => code);
+  expect(codes.sort()).toEqual(['limit-visitor', 'sent', 'sent', 'sent', 'sent', 'sent']);
 });
 
 test('40 a day in all', async () => {
@@ -437,6 +438,41 @@ test('40 a day in all', async () => {
     INSERT INTO counts (visitor, at) SELECT 'v' || i, ${String(Date.now())} FROM n`);
   expect((await pay(newAddress(), newIp())).code).toBe('sent');
   expect(await pay(newAddress(), newIp())).toEqual({ code: 'limit-today' });
+});
+
+test('asked for its state again and again, it asks the nodes once in 10 seconds, or after a payment', async () => {
+  const all = await Promise.all(Array.from({ length: 20 }, () => status(newIp())));
+  expect(all.every(({ code }) => code === 'ready')).toBe(true);
+  const count = () => asked.filter((method) => method === 'eth_gasPrice').length;
+  // One question to each of the two nodes.
+  expect(count()).toBe(2);
+  // What is kept is what the nodes said, and not what one visitor was told.
+  for (let i = 0; i < 5; i++) await pay(newAddress());
+  asked.length = 0;
+  expect((await status()).code).toBe('limit-visitor');
+  expect(asked).toEqual([]);
+
+  // Silence is kept as well.
+  await restart();
+  nodeDown = true;
+  for (let i = 0; i < 5; i++) expect((await status(newIp())).code).toBe('chain-silent');
+  // The object has just started, so it asks for the chain first, and gets no further.
+  expect(asked).toEqual(['eth_chainId', 'eth_chainId']);
+  nodeDown = false;
+  await new Promise((resolve) => setTimeout(resolve, 10_100));
+  expect((await status(newIp())).code).toBe('ready');
+}, 30_000);
+
+test('one visitor can make it ask the nodes only so often in a minute, whatever the answer was', async () => {
+  const [address, ip] = [newAddress(), newIp()];
+  expect((await pay(address, ip)).code).toBe('sent');
+  for (let i = 1; i < 10; i++) expect(await pay(address, ip)).toEqual({ code: 'funded' });
+  asked.length = 0;
+  for (let i = 0; i < 5; i++) expect(await pay(address, ip)).toEqual({ code: 'chain-silent' });
+  expect(asked).toEqual([]);
+  // Others are not held up, and none of it counts as a payment.
+  expect((await pay(newAddress(), newIp())).code).toBe('sent');
+  expect(await sql('SELECT count(*) AS n FROM counts')).toEqual([{ n: 2 }]);
 });
 
 test('an address that was used and is empty gets nothing', async () => {

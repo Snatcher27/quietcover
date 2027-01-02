@@ -9,8 +9,14 @@ export const AMOUNT = parseEther('0.0015');
 export const GAS = 21_000n;
 
 export const DAY = 24 * 60 * 60 * 1_000;
-const PER_VISITOR = 3;
+const PER_VISITOR = 5;
 const PER_DAY = 40;
+/** For so long a GET is answered from what the nodes said last. */
+export const STATE_LASTS = 10_000;
+/** So often in a minute one visitor's POSTs may lead to questions to the nodes. The site asks again every 5 seconds at
+ * the most, and only while it waits. */
+export const MINUTE = 60_000;
+export const PER_MINUTE = 10;
 
 /** A payment that no block has taken after this long is sent again at a higher price. In ms, as all times here. */
 export const STUCK = 60_000;

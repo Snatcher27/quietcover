@@ -16,6 +16,7 @@ import {
   checkSeed,
   confirmationCode,
   giveBack,
+  GUEST_PAYER,
   handOver,
   runnerKeys,
   runRounds,
@@ -258,6 +259,60 @@ void describe('the runner on GitHub Actions', async function () {
     await runRounds(made.options({ daily: 1 }));
     assert.equal(await made.count(), 9n);
     assert.match(made.lines.join('\n'), /::warning::1 visitor rounds in the last 24 hours/);
+  });
+
+  void it('opens more than 8 rounds a day, and stops at 24', async () => {
+    const made = await prepared();
+    await made.own();
+    await made.fund();
+    // Six were opened by others. A free place is taken in all six that are open, three times.
+    for (const first of [2n, 8n, 14n]) {
+      for (let id = first; id < first + 6n; id++) await made.visit(id);
+      await runRounds(made.options());
+    }
+    assert.equal(await made.count(), 26n);
+    assert.doesNotMatch(made.lines.join('\n'), /in the last 24 hours/);
+    await made.visit(20n);
+    await runRounds(made.options());
+    assert.equal(await made.count(), 26n);
+    assert.match(made.lines.join('\n'), /::warning::24 visitor rounds in the last 24 hours/);
+  });
+
+  void it('warns when its wallet or that of the guests runs low, and changes nothing else', async () => {
+    const made = await prepared();
+    await made.own();
+    const low = parseEther('0.02');
+    const payer = (value: bigint) => testClient.setBalance({ address: GUEST_PAYER, value });
+    const warnings = async (client?: PublicClient) => {
+      made.lines.length = 0;
+      await runRounds(made.options({}, client));
+      return made.lines.filter((line) => line.startsWith('::warning::'));
+    };
+    await made.fund(low);
+    await payer(low);
+    assert.deepEqual(await warnings(), []);
+
+    await payer(low - 1n);
+    const [guests, ...none] = await warnings();
+    assert.ok(guests.includes(GUEST_PAYER) && guests.includes('0.019999999999999999'));
+    assert.deepEqual(none, []);
+
+    await made.fund(low - 1n);
+    await payer(low);
+    const sent = await transactions(made.account.address);
+    const [own, ...more] = await warnings();
+    assert.ok(own.includes(made.account.address));
+    assert.deepEqual(more, []);
+    assert.equal(await transactions(made.account.address), sent);
+
+    // A wallet that cannot be looked at stops nothing either.
+    await made.fund();
+    const silent = {
+      ...publicClient,
+      getBalance: (asked: { address: Address }) =>
+        asked.address === GUEST_PAYER ? Promise.reject(new Error('no answer')) : publicClient.getBalance(asked),
+    };
+    assert.deepEqual(await warnings(silent as PublicClient), []);
   });
 
   void it('fails, once it has owned the contract, if it loses the contract or all its money', async () => {

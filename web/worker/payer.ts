@@ -18,11 +18,14 @@ import {
   lacksMoney,
   limitReached,
   LONGEST_LINE,
+  MINUTE,
   MOST_ON_THE_WAY,
   nextLook,
+  PER_MINUTE,
   priceAbove,
   priceAgain,
   priceFor,
+  STATE_LASTS,
   STUCK,
   usableSeed,
   visitorOf,
@@ -48,6 +51,8 @@ const PATIENCE = 3_000;
 const KEY_LABEL = 'quietcover guest fees v1';
 const VISITOR_LABEL = 'quietcover guest visitors v1';
 
+/** Of our own wallet, and the gas price of the network. */
+type State = { count: number; balance: bigint; network: bigint };
 type Keys = { account: PrivateKeyAccount; visitors: Uint8Array };
 /** A payment. Signing it again gives the same transaction. */
 type Payment = {
@@ -78,6 +83,10 @@ export class GuestPayer extends DurableObject<Env> {
   readonly #checked = new Map<string, PublicClient>();
   #last: Promise<unknown> = Promise.resolve();
   #waiting = 0;
+  /** What the nodes said last, for those who only ask how things are. */
+  #recent: { at: number; state: Promise<State | undefined> } | undefined;
+  /** How often each visitor had the nodes asked in this minute, whatever came of it. */
+  #minute = { since: 0, by: new Map<string, number>() };
   readonly #sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -104,6 +113,7 @@ export class GuestPayer extends DurableObject<Env> {
     const limit = () => (this.#paymentTo(payer, address) ? undefined : this.#limit(visitor));
     const reached = limit();
     if (reached) return { code: reached };
+    if (this.#asksTooOften(visitor)) return { code: 'chain-silent' };
 
     const held = await this.#ask((node) =>
       Promise.all([node.getBalance({ address }), node.getTransactionCount({ address })]),
@@ -128,7 +138,7 @@ export class GuestPayer extends DurableObject<Env> {
     const { address } = keys.account;
     let code: Code = this.#limit(await this.#visitor(keys, ip)) ?? 'ready';
     if (code === 'ready') {
-      const state = await this.#state(address);
+      const state = await this.#recentState(address);
       if (!state) code = 'chain-silent';
       else if (!this.#canPay(address, state)) code = 'no-money';
       else if (this.#isStuck(address)) code = 'chain-silent';
@@ -184,6 +194,16 @@ export class GuestPayer extends DurableObject<Env> {
       )
       .one();
     return limitReached(mine, every);
+  }
+
+  #asksTooOften(visitor: string): boolean {
+    const now = Date.now();
+    if (now - this.#minute.since >= MINUTE) this.#minute = { since: now, by: new Map() };
+    const { by } = this.#minute;
+    const asked = by.get(visitor) ?? 0;
+    if (asked >= PER_MINUTE) return true;
+    by.set(visitor, asked + 1);
+    return false;
   }
 
   #paymentTo(payer: Address, address: Address): Payment | undefined {
@@ -243,7 +263,7 @@ export class GuestPayer extends DurableObject<Env> {
     return answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
   }
 
-  async #state(payer: Address) {
+  async #state(payer: Address): Promise<State | undefined> {
     const states = await this.#ask((node) =>
       Promise.all([
         node.getTransactionCount({ address: payer }),
@@ -259,6 +279,13 @@ export class GuestPayer extends DurableObject<Env> {
     // in a block are offered once more, which does nothing: their numbers are used up.
     this.#sql.exec('UPDATE payments SET mined = (nonce < ?) WHERE payer = ?', count, payer);
     return { count, balance, network };
+  }
+
+  /** The same for anyone who asks within 10 seconds, unless something was sent since. */
+  #recentState(payer: Address) {
+    const now = Date.now();
+    if (!this.#recent || now - this.#recent.at >= STATE_LASTS) this.#recent = { at: now, state: this.#state(payer) };
+    return this.#recent.state;
   }
 
   #canPay(payer: Address, { balance, network }: { balance: bigint; network: bigint }): boolean {
@@ -282,6 +309,7 @@ export class GuestPayer extends DurableObject<Env> {
   async #offer(account: PrivateKeyAccount, payment: Payment, again: boolean): Promise<Outcome> {
     const serializedTransaction = await this.#sign(account, payment);
     const nodes = await this.#nodes();
+    this.#recent = undefined;
     // A node that is not there now may have it from before.
     let outcome: Outcome = again && nodes.length < this.#urls().length ? 'unclear' : 'refused';
     for (const node of nodes) {

@@ -1,5 +1,6 @@
 // Keeps the rounds going from GitHub Actions (.github/workflows/rounds.yml), with wallets of its own
-// that are all derived from one secret, RUNNER_SEED. It does what `visitor.ts maintain 6` does.
+// that are all derived from one secret, RUNNER_SEED. It does what
+// `visitor.ts maintain 6 --daily 24` does.
 // Run: node scripts/runner.ts addresses                the runner's seven addresses, and nothing else
 //      node scripts/runner.ts run                      one pass, once it owns the contract and has money
 //      node scripts/runner.ts hand-over <address> <tBNB> <code>
@@ -47,6 +48,12 @@ const MIN_DIFFERENT = 16;
 /** The six wallets that take part, and one more that the keys file has room for. */
 const WALLETS = 7;
 const ROUNDS_OPEN = 6;
+/** In any 24 hours. What they cost also has to fit DAILY_SPEND_BNB in the workflow. */
+const ROUNDS_A_DAY = 24;
+/** A wallet of ours that holds less than this needs more soon. */
+const LOW_MONEY = parseEther('0.02');
+/** Pays the fees of guest wallets (web/worker). Its key comes from GUEST_SEED: another seed is another address. */
+export const GUEST_PAYER: Address = '0xeedE29dD0AeE8D0E7E9F6E376CeDF5EB27d2B862';
 
 export interface RunnerKeys {
   owner: Hex;
@@ -185,6 +192,19 @@ async function transfer(context: Context, deployment: Deployment, to: Address, n
   await sender.send(name, account, { to: deployment.quietCover, data }, { repeat: true });
 }
 
+/** Only says so: nothing else depends on it, not even on whether the nodes answer. */
+async function warnOfLowMoney({ account, publicClient, log }: Context): Promise<void> {
+  for (const [whose, address] of [
+    ['this runner', account.address],
+    ['the guest payer', GUEST_PAYER],
+  ] as const) {
+    const held = await publicClient.getBalance({ address }).catch(() => undefined);
+    if (held !== undefined && held < LOW_MONEY) {
+      log(`::warning::the wallet of ${whose}, ${address}, holds only ${formatEther(held)} BNB: send it test BNB`);
+    }
+  }
+}
+
 /**
  * One pass, or a quiet line while the runner has not been set up. Once it has owned the contract,
  * losing it or all its money is a failure.
@@ -198,6 +218,7 @@ export async function runRounds(options: VisitorOptions): Promise<void> {
     log(`${account.address} does not own ${of} yet: nothing to do`);
     return;
   }
+  await warnOfLowMoney(options);
   if ((await sender.read((at) => publicClient.getBalance({ address: account.address, ...at }))) === 0n) {
     if (owned) throw new Error(`${account.address} has no money left: send it test BNB`);
     log(`${account.address} has no money yet: nothing to do`);
@@ -205,7 +226,7 @@ export async function runRounds(options: VisitorOptions): Promise<void> {
   }
   sender.note(ownedKey(deployment), 'yes');
   try {
-    await maintain({ ...options, wanted: ROUNDS_OPEN });
+    await maintain({ daily: ROUNDS_A_DAY, ...options, wanted: ROUNDS_OPEN });
   } catch (error) {
     // Everything was served; only no further round may be opened today.
     if (!(error instanceof DailyLimitError)) throw error;

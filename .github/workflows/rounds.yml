@@ -4,8 +4,8 @@ name: Rounds
 # Only people with write access to the repository can start it by hand, give-back included.
 on:
   schedule:
-    # Every 2 hours, to fit a private repository's free minutes. Public repository: '*/10 * * * *'.
-    - cron: '17 */2 * * *'
+    # Every 10 minutes is what is asked for. GitHub starts scheduled runs late, hours apart at times.
+    - cron: '*/10 * * * *'
   workflow_dispatch:
     inputs:
       command:
@@ -56,10 +56,11 @@ jobs:
         env:
           RUNNER_SEED: ${{ secrets.RUNNER_SEED }}
           TO: ${{ inputs.to }}
-          # In BNB: over the journal's life, which lasts past 28 February at 5 visitor rounds a day,
-          # and in one day. What the wallet holds is the real limit.
-          MAX_SPEND_BNB: '1'
-          DAILY_SPEND_BNB: '0.02'
+          # In BNB: over the journal's life, and in one day. 24 visitor rounds cost about 0.035 a day, and the
+          # first limit lasts past 28 February even at the second one every day. What the wallet holds is the
+          # real limit.
+          MAX_SPEND_BNB: '3'
+          DAILY_SPEND_BNB: '0.05'
         run: node scripts/runner.ts "$COMMAND" "$TO"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && env.COMMAND != 'addresses'
