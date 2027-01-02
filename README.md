@@ -4,8 +4,12 @@ Private protection for the day a stablecoin, a digital dollar such as USDT, lose
 you joined, but not whether you bought protection or sold it, or for how much. It runs on BNB Smart Chain testnet with free test money, on
 [Zama's FHEVM](https://docs.zama.org/protocol).
 
-**[Live demo](https://quietcover.snatcher.workers.dev)** · **[Video](VIDEO_URL)** · [Contracts](#contracts) ·
-[Test run on BNB testnet](docs/measurements.md) · [Design](docs/design.md)
+**[Live demo](https://quietcover.snatcher.workers.dev)** ·
+[What stays encrypted, and who can open it](#what-stays-encrypted-and-who-can-open-it) · [Contracts](#contracts) ·
+[Test run on BNB testnet](docs/measurements.md) · [Design](docs/design.md) ·
+[Path to production](#path-to-production)
+
+<!-- The link to the video goes into the line above once there is one. -->
 
 ![The public view page of round 1. On the left, what everyone sees of one wallet: its address, when it joined, and rows of letters and numbers in place of its amounts. On the right, what its owner sees: a buyer who asked for 500 of protection, paid 10 and received 500.](docs/images/public-view.png)
 
@@ -32,8 +36,10 @@ through a real round on the test network in about 3 minutes:
 2. **Let the price fall.** This lowers a demo price. The page waits while it stays low, and has it checked.
 3. **Collect.** You see your result, and beside it what everyone else sees.
 
-We pay the guest wallet's network fees, so we can see its address, but its key never leaves your browser. We pay for a
-limited number of runs a day. If none is left, the page says so, and the other two ways still work.
+The guest wallet's key never leaves your browser. We pay its network fees, and one public address pays them for every
+guest. So everyone can tell that the wallet is a guest, and that it bought, as the guest demo only buys. How much it
+bought stays sealed, though others may guess the 1,000 that the page starts with. We pay for a limited number of runs a
+day. If none is left, the page says so, and the other two ways still work.
 
 **In a minute:** **How it works** tells the story of a real finished round in five screens.
 
@@ -47,7 +53,7 @@ All eight cost about 0.001 tBNB at a gas price of 0.1 gwei. tBNB is free: send y
 On 27 December 2026 it sent us 0.1 tBNB within a minute. The test USDC is free, on the site.
 
 A demo round has seven places. Six are taken by our own wallets, so we can work out your side and nearly your amount.
-Strangers outside the round cannot. While anyone's drop lasts, 10 minutes, nobody can join a round on that price. Each
+With a wallet of your own, strangers outside the round cannot. While anyone's drop lasts, 10 minutes, nobody can join a round on that price. Each
 new demo round goes on the demo price with the fewest open rounds, and the page picks a round whose price is up if there
 is one. If no demo round is open, it says so.
 
@@ -111,7 +117,8 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
   every other wallet in a round can estimate yours.
 - **In a demo round we can work out what you did**, because the six other wallets are ours and you are the only unknown:
   your side for certain (unless you entered only a few tokens), and your amount to within a few tokens if you bought and
-  a few hundred if you invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot.
+  a few hundred if you invested ([figures](docs/design.md#limits-that-remain)). Strangers outside the round cannot,
+  except that a guest wallet is known to have bought.
 - **Small rounds hide little.** In a larger round, a stranger who also joins can often tell that a lone other person
   bought protection, and roughly how much. In our [simulation](docs/design.md#limits-that-remain) the stranger was over
   90% sure in 11% of rounds at 1,000 of protection, 64% at 5,000 and 100% at 10,000. More people in a round make this
@@ -131,8 +138,8 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 - **The timer counts readings, not continuous time.** Someone must send readings, at most a set time apart. A recovery
   between two of them goes unseen, and the same Chainlink update counts again until it is too old.
 - **Anyone can trigger demo rounds.** One drop lowers the price for all rounds on the same demo feed, including yours if
-  you wanted to see one end without a payout. It also keeps everyone from joining them while it lasts. Where there are
-  further copies of the feed, new demo rounds are spread over them.
+  you wanted to see one end without a payout. It also keeps everyone from joining them while it lasts. New
+  demo rounds are spread over six copies of the feed.
 - **No late buying once the price slips, but only then.** Nobody can join while a source is at or below $0.99, or while
   it is stale. News that the price does not show yet still favours a buyer who waits, and Chainlink's testnet feed
   publishes only about once a day.
@@ -144,8 +151,9 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 **Use**
 
 - A join that did not pay still takes one of the round's places, so someone could fill a round for the cost of fees. In
-  a demo round one such wallet takes the free place. We keep several rounds open, but open at most 8 a day within a
-  spending cap, so a few unpaid joins can leave up to a day without a free place.
+  a demo round one such wallet takes the free place. We keep six rounds open, but open at most 24 in any
+  24 hours, within a spending cap, and our script may start hours late. So unpaid joins can leave hours without a free
+  place.
 - One entry per address does not mean one per person.
 - Money is locked until the round ends. If closing never completes, anyone can cancel 7 days after the end of
   protection.
@@ -154,9 +162,9 @@ the rule. Private balances are kept by Zama's test token, which Zama can upgrade
 
 ## Contracts
 
-BNB Smart Chain testnet, chain 97. All five of ours in this table are verified on Sourcify. Further copies of
-PublicDemoFeed and DemoHelper, where there are any, are listed as `demoPairs` in
-[deployments/97.json](deployments/97.json), and the foot of every page of the site leads to them.
+BNB Smart Chain testnet, chain 97. All five of ours in this table are verified on Sourcify. So are five further copies
+each of PublicDemoFeed and DemoHelper, so that one visitor's drop does not stop all demo rounds. They are listed as
+`demoPairs` in [deployments/97.json](deployments/97.json), and the foot of every page of the site leads to them.
 
 | Contract                                                                                  | Address                                                                                                                      | Source                                                                                        |
 | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -177,7 +185,16 @@ the test run. Version 1 of the contract, without the join price or the early clo
 payout was decrypted by its owner and matched a separate calculation. [measurements.md](docs/measurements.md) has the
 results, gas and times, and [rehearsal.json](docs/rehearsal.json) lists all 83 transactions.
 
-On 30 December 2026 a scripted Chromium browser with a new wallet took demo round 6 through **Try it**, from
+**Without a wallet**, the way most people will try it: on 2 January 2027 a scripted Chromium browser took demo round 16
+on the live site in three presses, from
+[test money](https://testnet.bscscan.com/tx/0x729cb1e7ce53cdcf1dcb797046f59c7edf41d26cac68fb1963dcc1fc3a314bee) over
+[joining](https://testnet.bscscan.com/tx/0x24ebfed9b32b87c53b2c5f4efe4de8043a667280f57a8533289b36384f611e5b) to
+[collecting](https://testnet.bscscan.com/tx/0x4bbc621e20f8a1032f098675de8c869c812f329bf4fb896c8a014deca94c4c01): 8
+transactions, 0.00077 tBNB in fees that we paid, under three minutes. It paid 20 and received 1,000 test USDC. Minutes
+before, two other guests had run side by side in rounds 11 and 12, and each received 1,000. The price of those rounds
+was still low, and round 16 was open all the same, as it is on another demo price.
+
+**With a wallet of its own**, now **Use my own wallet**: on 30 December 2026 such a browser took demo round 6, from
 [test money](https://testnet.bscscan.com/tx/0x5bccae26f22c171f2f7162e728edcd0a8d1dab4976153072074e75d98f9ed244) over
 [joining](https://testnet.bscscan.com/tx/0xb87b755ca93f356c20e239374437367666f0fe323ecb905c0c336e5efb83e65b) to
 [collecting](https://testnet.bscscan.com/tx/0x7bc44656f63b6e9e389e0aa9217ec6b535afe45ef0ba01d4d338ee0c23667f0c): 8
@@ -228,19 +245,42 @@ browser tests use Chromium and a scripted wallet, not every wallet on the market
 | [test/](test), `web/tests` | Tests                                                                     |
 
 The scripts send transactions on BNB testnet. Each explains its commands in its first lines. They read the main key from
-`DEPLOYER_PRIVATE_KEY`, never from a file, and stop at the spending limit in `MAX_SPEND_BNB`. For a deployment of your
-own, point `DEPLOYMENT_FILE` at a new file. Once a round is open it does not depend on our script: the site has a button
-for every step that moves it forward.
+`DEPLOYER_PRIVATE_KEY`, never from a file, and stop at the spending limit in `MAX_SPEND_BNB`. Once a round is open it
+does not depend on our script: the site has a button for every step that moves it forward.
 
 So that demo rounds stay open through judging, a scheduled GitHub Actions workflow
-([rounds.yml](.github/workflows/rounds.yml)) runs [runner.ts](scripts/runner.ts) every 2 hours while the repository is
-private, with test wallets of its own derived from one repository secret. It starts to work once those wallets have been
-given the contract and test money. A full round is replaced at the next pass, which can be 2 hours later, or longer when
-GitHub is slow to start it.
+([rounds.yml](.github/workflows/rounds.yml)) runs [runner.ts](scripts/runner.ts), with test wallets of its own derived
+from one repository secret. It asks for a run every 10 minutes, but GitHub starts scheduled runs late, hours apart at
+times. A full round is replaced at the next run. Each run warns in its log when its wallet, or the one that pays for
+guests, runs low.
 
 The host, Cloudflare, also runs [web/worker/](web/worker): `/api/guest` pays the network fees of a guest wallet with
-0.0015 tBNB, 3 times a day for one visitor and 40 times in all. Its wallet comes from the secret `GUEST_SEED`, at least
-40 characters made by a password manager, set in Cloudflare. Without it the endpoint answers that it is not ready.
+0.0015 tBNB, 5 times a day for one visitor and 40 times in all. [The design](docs/design.md#guest-mode) says what it
+keeps about a visitor, and for how long.
+
+### Run your own copy
+
+On BNB testnet, with Node.js, a wallet with test BNB, and the steps under [Run and test](#run-and-test) done:
+
+1. **Contracts.** Set `DEPLOYER_PRIVATE_KEY`, `MAX_SPEND_BNB` and `DEPLOYMENT_FILE`, the path of a new file. Run
+   `node scripts/deploy.ts`, then the same with `demo-helper`, then with `demo-pairs` for five further demo prices.
+   `npx hardhat verify sourcify --network bscTestnet <address>`, followed by what the contract was created with, makes
+   the site's links to their source work.
+2. **The site's contracts.** The site and the workflow always read `deployments/97.json`, so copy your file over it. In
+   `web/src/lib/network.ts`, put your test wallets in `OWN_WALLETS` and set `OWN_EXAMPLE` to `null`, as it describes our
+   round 1. Without it the home page is shorter, and the tour leads to the public view. In `web/`, run
+   `npm run joins -- <block>`, with a block from just before your contract was created.
+3. **Demo rounds.** Set `REHEARSAL_KEYS_FILE` to a new file outside the repository, for the six wallets that the script
+   makes, and run `node scripts/visitor.ts maintain 6` now and then.
+4. **Or on a schedule**, in a repository of your own. Put its name in `rounds.yml`, and in the test that checks it. It
+   runs on the branch `main` only. Set the repository secret `RUNNER_SEED`, a password of at least 40 characters from a
+   password manager. Start the workflow by hand with `addresses`, then give the contract to the runner, with the owner's
+   address and code that it prints: `node scripts/runner.ts hand-over <address> <tBNB> <code>`.
+5. **The site.** In `web/`, run `npm run build`, then `npx wrangler deploy` with the options in the first lines of
+   `wrangler.jsonc` and your own name after `--name`, signed in to your Cloudflare account.
+6. **Guests.** Set the secret `GUEST_SEED` in Cloudflare, made like the one above but another one. `GET /api/guest` then
+   shows the address that pays: send it test BNB, and put it in `GUEST_PAYER` in `scripts/runner.ts`. Without the secret
+   the endpoint answers that it is not ready, and the site offers the tour and one's own wallet.
 
 ## Path to production
 

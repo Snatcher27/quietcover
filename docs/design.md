@@ -152,6 +152,9 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - Requiring several sources to agree reduces false payouts, but a broken source can block a real one. The site
   shows source health.
 - The live round relies on one source, Chainlink: a wrong price there can trigger or block its payout.
+- **Everyone can tell a guest wallet, and that it bought.** One public address pays the fees of all guest wallets, and
+  the guest demo only buys. How much stays sealed, though many guests may leave the amount at the 1,000 it starts with.
+  This does not hold for a wallet of one's own.
 - Strangers can trigger demo rounds: one `drop()` lowers the price for every active round on that `PublicDemoFeed`,
   including rounds someone else joined to see run to expiry. They cannot trigger the Chainlink round, or rounds on the
   owner's `DemoPriceFeed`. While a drop lasts, nobody can join a round on the same feed. With one feed, one visitor's
@@ -171,7 +174,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   A visitor who invests only 10 tokens can be taken for a buyer in up to 2% of rounds. Amounts of a few tokens hide the
   side better: at 1 token, buying or investing, we are certain of it in 75% of rounds with a payout and 49% without; for
   an investment of 5, in 99% and 87%. The figures come from `premium = cover x 2%`, the contract's rounding and our
-  ranges. Nobody outside the round learns this: all 7 places are taken, so no stranger has a return to read. They see
+  ranges. Nobody outside the round learns this, except that a guest bought: all 7 places are taken, so no stranger has a return to read. They see
   the address, the times, and the public amounts the visitor made private or turned back, which bound the amount (the
   site offers 100, 1,000 and 10,000).
 - **In a larger round a stranger can learn much about one other.** Where our six are in a round with 20 places, as in
@@ -206,9 +209,9 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
   joining time, and investors earn no more for it. Wallets that pay nothing also take places, so someone with enough of
   them can fill such a round for the network fees and start its cover early. When one place is free, as in a visitor
   round, a single unpaid wallet is enough, and it shuts out the visitor the place was meant for. We keep 6 such rounds
-  open and replace a full one when our script next runs, but it opens at most 8 a day, and none once its spending cap or
-  the wallet runs short. A few unpaid joins can therefore leave up to a day without a free place: after 8 rounds in 24
-  hours the script opens nothing until the oldest of them is a day old. If fewer than 3 on either side have paid,
+  open and replace a full one when our script next runs, which may be hours later. It opens at most 24 in any 24 hours,
+  and none once its spending cap or the wallet runs short. Unpaid joins can therefore leave hours without a free place:
+  after 24 rounds the script opens nothing until the oldest of them is a day old. If fewer than 3 on either side have paid,
   filling the round gets it cancelled at once, with refunds. Rounds without that term always start their cover after the
   cutoff.
 
@@ -222,7 +225,7 @@ finishing, settling and collecting have all run (see `docs/measurements.md`).
 - Local test token for tests only.
 
 **Guest endpoint** (`web/worker`, a Cloudflare Worker with one Durable Object): pays a guest wallet's network fees. See
-[the guest mode design](superpowers/specs/2027-01-01-guest-mode-design.md#paying-its-fees).
+[Guest mode](#guest-mode).
 
 **Website** (React, Vite, `@zama-fhe/react-sdk` 3.10)
 - *Rounds*: open rounds, terms, status, real or demo price badge.
@@ -279,7 +282,8 @@ finishes and settles, and reads a price only while it is low, or once to clear a
 up, as no other reading changes anything. A full round with a stranger in it is theirs first: the script takes a step
 there only once it has seen that step waiting for 10 minutes. A new round goes on the demo price with the fewest rounds
 that can still be joined. While that price is dropped it opens no round and tries again the next time. A price
-that cannot be read is left out, and if none can be, the run fails. It opens at most 8 a day.
+that cannot be read is left out, and if none can be, the run fails. It opens at most 8 in any 24 hours, or as many as
+`--daily` says.
 
 Opening and filling a visitor round cost 0.00093 tBNB on BNB testnet (three rounds, 0.0028 tBNB at 0.1 gwei), and
 closing, finishing and settling one is about 0.0005 tBNB more. With no visitor that is 48 rounds, about 0.07 tBNB, in
@@ -314,20 +318,54 @@ existing rounds, and opens a new one only within the daily limit and if the spen
 all unfinished rounds. `MAX_SPEND_BNB` counts per journal, and the deploy, keeper, rehearsal and visitor scripts each
 keep their own.
 
-**On a schedule.** `.github/workflows/rounds.yml` does what `maintain 6` does from GitHub Actions
+**On a schedule.** `.github/workflows/rounds.yml` does what `maintain 6 --daily 24` does from GitHub Actions
 (`scripts/runner.ts`). Its owner key and six test wallets are derived from the repository secret `RUNNER_SEED`: scrypt
 with a fixed salt and a high cost, then HMAC-SHA256 with a label for each key. No key is sent to anyone. During a run
 the test wallets' keys are in a temporary file outside the checkout, which is removed when the run ends, also after an
 error. Between runs it keeps only the journal, in the Actions cache: round numbers, times, sums spent and signed
-transactions, which are public once sent. Losing it opens no more rounds than the daily limit of 8, which is counted
+transactions, which are public once sent. Losing it opens no more rounds than the daily limit of 24, which is counted
 from the chain, and the wallet's balance bounds all spending; a round that was half filled at that moment stays with too
-few of our wallets. Every 2 hours fits a private repository's free minutes, and a public one can run it every 10.
-Between two passes nobody replaces a full round or does a visitor's steps for them, so a visitor has at least
+few of our wallets. 24 rounds cost about 0.035 tBNB, and the workflow allows 0.05 a day. A run warns in its log when its
+wallet, or the one that pays for guests, holds less than 0.02 tBNB. The workflow asks for a run every 10 minutes, but
+GitHub starts scheduled runs late, hours apart at times. Between two passes nobody replaces a full round or does a visitor's steps for them, so a visitor has at least
 10 minutes, and in practice until the second pass after them. Whoever has write access to the repository can have the
 runner give the contract back to another wallet.
 
 The timer counts readings, not new publications: while a price is within its stale limit, the same publication
 counts again at every reading.
+
+### Guest mode
+
+The demo with a wallet asks for a wallet app, tBNB and eight confirmations, and people who only want to see what
+QuietCover does stop there. A guest presses three buttons, and the same eight transactions run for real. A server that
+joins for the guest was ruled out, as it would see the side and amount. A replay alone would not be real, and the tour is
+one already.
+
+**The wallet.** Its key is random, made in the visitor's browser, kept in that browser's storage, and never sent. It
+signs without asking, so it signs only what the demo needs (`web/src/lib/guestSigner.ts`):
+
+- plain transactions on chain 97 that carry no tBNB, within limits for gas and its price, to `QuietCover`, the two test
+  tokens, and the demo prices with their helpers. It checks the contract, not which function is called;
+- Zama's request to open one's own numbers in `QuietCover` and the private test token.
+
+A press counts only for the guest wallet of its time. If another tab takes a new one, this tab waits for a new press.
+
+**Paying its fees.** `POST /api/guest` with an address sends it 0.0015 tBNB, only on chain 97, and only if the address is
+empty and has sent nothing. The whole demo costs at most 0.00134. All payments go through one object, in order, and each
+is written down before it is sent, so an address is never paid twice. The limits are 5 a day for one visitor and 40 in
+all, and the paying wallet holds little, which bounds what can be lost. One visitor can make it ask the nodes at most 10
+times a minute. `GET /api/guest` gives the address that pays and whether it is ready, from an answer up to 10 seconds
+old. The key comes from the secret `GUEST_SEED`, set in Cloudflare.
+
+**What it keeps.** For a visitor whose guest is paid: an HMAC-SHA256 of the IP address (of an IPv6 address, the first
+half) under a key from the same secret, with the time. For each payment: the guest's address, its number, gas price and
+times. Both are deleted after a day, a payment only once a block has it. The IP address itself is never stored, and the
+Worker writes no log of requests. In memory it also counts each visitor's requests of the last minute, under the same
+HMAC.
+
+**When it cannot run**, because no round is open, the price is low, a limit is reached, the money is gone or nothing
+answers, the page says which, and offers the tour, which shows a real finished round, or one's own wallet. It never shows
+a made-up run.
 
 ## Checked on BNB testnet
 
