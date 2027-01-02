@@ -10,6 +10,9 @@ export default defineConfig({
   // They share the chain and its clock.
   workers: 1,
   timeout: 45_000,
+  // A machine without a graphics chip draws the picture slowly. Still shorter than the 15 seconds after which a page looks
+  // again by itself, so that a step that only shows then is found.
+  expect: { timeout: 10_000 },
   use: { ...base.use, baseURL: 'http://127.0.0.1:4175' },
   webServer: [
     {

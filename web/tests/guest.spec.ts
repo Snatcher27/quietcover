@@ -277,11 +277,14 @@ test('a reload at any point goes on where it was, without another press and with
   const waits = async (count: number) => {
     const noted = () =>
       page.evaluate((key) => localStorage.getItem(key), `quietcover:pending:${account.toLowerCase()}`);
-    await expect.poll(noted, SOON).not.toBeNull();
-    const before = await noted();
+    const given = () => chain.getTransactionCount({ address: account, blockTag: 'pending' });
+    // It is noted a moment before it is sent. After a reload between the two, nothing would be waiting for a block yet.
+    await expect.poll(given, SOON).toBe(count);
     await page.reload();
     await page.waitForTimeout(1_000);
-    expect(await chain.getTransactionCount({ address: account, blockTag: 'pending' })).toBe(count);
+    expect(await given()).toBe(count);
+    const before = await noted();
+    expect(before).not.toBeNull();
     await chain.mine({ blocks: 1 });
     // The next one may be on its way at once.
     await expect.poll(noted, SOON).not.toBe(before);

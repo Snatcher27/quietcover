@@ -143,8 +143,7 @@ for (const terms of [NEW, OLD]) {
     await coinIs('line');
     await shot(page, 'step-5-waiting-for-zama');
     const before = await draws();
-    await page.waitForTimeout(300);
-    expect(await draws()).toBeGreaterThan(before);
+    await expect.poll(draws).toBeGreaterThan(before);
     await page.evaluate(() => {
       (window as unknown as { answer: () => void }).answer();
     });
