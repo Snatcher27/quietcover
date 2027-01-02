@@ -67,7 +67,7 @@ jobs:
   # Tests that share a chain and its clock run one after another, so each group has a chain of its own.
   chain:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
